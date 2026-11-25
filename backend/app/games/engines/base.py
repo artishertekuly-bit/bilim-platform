@@ -63,6 +63,8 @@ class Ctx:
     now: datetime
     rng: random.Random
     questions: QuestionSource
+    # D100: «Шпион» мен «Бункердің» карталары (term_card / role_card) — бөлме ашылғанда scope-қа жазылады.
+    cards: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass

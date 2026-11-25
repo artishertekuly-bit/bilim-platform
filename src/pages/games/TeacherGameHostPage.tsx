@@ -8,6 +8,7 @@ import { Banner, Button, ButtonLink, ConfirmSheet, LoadingBlock, StateCard } fro
 import AuctionView from '@/components/games/AuctionView';
 import BaigeView from '@/components/games/BaigeView';
 import BattleshipView from '@/components/games/BattleshipView';
+import BunkerView from '@/components/games/BunkerView';
 import CheckersView from '@/components/games/CheckersView';
 import ConquestView from '@/components/games/ConquestView';
 import DebateView from '@/components/games/DebateView';
@@ -15,9 +16,11 @@ import EscapeRoomView from '@/components/games/EscapeRoomView';
 import FactCheckView from '@/components/games/FactCheckView';
 import { ActionError, JoinQr, type ResultRow } from '@/components/games/GameUi';
 import { PlayerGrid, Podium } from '@/components/games/RoomParts';
+import SpyfallView from '@/components/games/SpyfallView';
+import TowerDefenseView from '@/components/games/TowerDefenseView';
 import type { GameViewProps } from '@/components/games/types';
-import { GAME_TITLE, GamesApiError, SEAT_COLORS, useGamesApi, useLiveRoom, type GameType } from '@/lib/games-api';
-import { FINISH_REASON } from '@/lib/games-ui';
+import { GAME_TITLE, GamesApiError, MIN_PLAYERS_HINT, SEAT_COLORS, useGamesApi, useLiveRoom, type GameType } from '@/lib/games-api';
+import { FINISH_REASON, scoreUnit } from '@/lib/games-ui';
 
 const VIEWS: Record<GameType, (props: GameViewProps) => JSX.Element> = {
   conquest: ConquestView,
@@ -28,6 +31,9 @@ const VIEWS: Record<GameType, (props: GameViewProps) => JSX.Element> = {
   auction: AuctionView,
   fact_check: FactCheckView,
   escape_room: EscapeRoomView,
+  tower_defense: TowerDefenseView,
+  spyfall: SpyfallView,
+  bunker: BunkerView,
 };
 
 type Standing = { seat: number; name: string; score?: number; left?: boolean };
@@ -201,6 +207,7 @@ export default function TeacherGameHostPage() {
             >
               {ready ? 'Ойынды бастау' : `Кемінде ${room.min_players} ойыншы керек`}
             </button>
+            {MIN_PLAYERS_HINT[room.game_type] && !ready ? <Banner tone="info">{MIN_PLAYERS_HINT[room.game_type]}</Banner> : null}
             <ActionError message={error} />
           </section>
         </main>
@@ -217,7 +224,7 @@ export default function TeacherGameHostPage() {
         <main className="mx-auto flex w-full max-w-[960px] flex-col items-center gap-6 px-4 py-8 lg:px-8 lg:py-10">
           {winner ? <h2 className="m-0 text-center text-[32px] font-bold tracking-[-0.02em] lg:text-[40px]">{winner.name} жеңді</h2> : null}
           {reason && FINISH_REASON[reason] ? <p className="m-0 text-base text-bl-ink3">{FINISH_REASON[reason]}</p> : null}
-          <div className="w-full max-w-[600px]">{results.length ? <Podium rows={results} /> : null}</div>
+          <div className="w-full max-w-[600px]">{results.length ? <Podium rows={results} unit={scoreUnit(room.game_type)} /> : null}</div>
           <p className="m-0 text-center text-base text-bl-ink2">Ойын нәтижесі емтихан бағасына әсер етпейді.</p>
           <div className="flex flex-wrap justify-center gap-3">
             <ButtonLink to="/teacher/games" full={false}>

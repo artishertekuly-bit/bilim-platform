@@ -9,7 +9,9 @@ import { supabase } from '@/integrations/supabase/client';
 import { getAiApiBaseUrl } from '@/lib/ai-api';
 import { useAuth } from '@/lib/auth-context';
 
-export type GameType = 'conquest' | 'checkers' | 'battleship' | 'debate' | 'baige' | 'auction' | 'fact_check' | 'escape_room';
+export type GameType =
+  | 'conquest' | 'checkers' | 'battleship' | 'debate' | 'baige' | 'auction' | 'fact_check' | 'escape_room'
+  | 'tower_defense' | 'spyfall' | 'bunker';
 export type GameMode = 'multi' | 'bot' | 'solo';
 export type RoomStatus = 'lobby' | 'playing' | 'finished' | 'abandoned';
 
@@ -38,7 +40,19 @@ export const GAMES: GameInfo[] = [
     summary: 'Тұжырым дұрыс па? Қатесін тауып, түзетсең — толық ұпай.' },
   { type: 'escape_room', title: 'Эскейп рум', players: '1–6 ойыншы', modes: ['multi', 'solo'],
     summary: 'Бес құлыпты кезекпен аш, шығыс кодын жинап, бөлмеден бірінші шық.' },
+  { type: 'tower_defense', title: 'Тауер дефенс', players: '1–12 ойыншы', modes: ['multi', 'solo'],
+    summary: 'Дұрыс жауаппен тиын жина, мұнара қой, жау толқындарынан базаңды қорға.' },
+  { type: 'spyfall', title: 'Шпион', players: '3–12 ойыншы', modes: ['multi'],
+    summary: 'Бәрі құпия терминді біледі, біреуі ғана білмейді. Шпионды тап — не шпион болсаң, сөзді тап.' },
+  { type: 'bunker', title: 'Бункер', players: '3–10 ойыншы', modes: ['multi'],
+    summary: 'Апаттан тек бірнеше элемент аман қалады. Өз элементіңді дәлелмен қорға.' },
 ];
+
+/** D100: «Шпион» мен «Бункер» кемінде 3 ойыншымен басталады — лобби мен мұғалім бетіндегі түсініктеме. */
+export const MIN_PLAYERS_HINT: Partial<Record<GameType, string>> = {
+  spyfall: '«Шпион» кемінде 3 ойыншымен басталады: біреуі кездейсоқ шпион болады.',
+  bunker: '«Бункер» кемінде 3 ойыншымен басталады: әркім бір элементті қорғайды.',
+};
 
 export const GAME_TITLE: Record<GameType, string> = Object.fromEntries(GAMES.map((g) => [g.type, g.title])) as Record<
   GameType,
@@ -129,7 +143,11 @@ export interface SourcePreview {
   ready: boolean;
   from_cache?: number;
   from_bank?: number;
+  /** D100: карта ойындарында (Шпион, Бункер) саналатыны — сұрақ емес, элемент. */
+  unit?: 'cards';
 }
+
+export type TowerType = 'arrow' | 'frost' | 'cannon';
 
 export type GameAction =
   | { type: 'pick'; cell: number }
@@ -144,7 +162,13 @@ export type GameAction =
   | { type: 'bet'; amount: number }
   | { type: 'verdict'; choice: 'true' } | { type: 'verdict'; choice: 'false'; option: string }
   | { type: 'next' }
-  | { type: 'code'; code: string };
+  | { type: 'code'; code: string }
+  | { type: 'place'; cell: number; option: TowerType }
+  | { type: 'upgrade'; cell: number }
+  | { type: 'launch' }
+  | { type: 'guess'; option: string }
+  | { type: 'call_vote' }
+  | { type: 'vote'; seat: number };
 
 export class GamesApiError extends Error {
   constructor(message: string, readonly status: number, readonly code: string) {

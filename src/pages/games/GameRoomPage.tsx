@@ -8,6 +8,7 @@ import { Banner, BareScreen, Button, ButtonLink, ConfirmSheet, LoadingBlock, Sta
 import AuctionView from '@/components/games/AuctionView';
 import BaigeView from '@/components/games/BaigeView';
 import BattleshipView from '@/components/games/BattleshipView';
+import BunkerView from '@/components/games/BunkerView';
 import CheckersView from '@/components/games/CheckersView';
 import ConquestView from '@/components/games/ConquestView';
 import DebateView from '@/components/games/DebateView';
@@ -15,9 +16,11 @@ import EscapeRoomView from '@/components/games/EscapeRoomView';
 import FactCheckView from '@/components/games/FactCheckView';
 import { ActionError, type ResultRow } from '@/components/games/GameUi';
 import { PlayerGrid, Podium, ResultsTable, RoomCode } from '@/components/games/RoomParts';
+import SpyfallView from '@/components/games/SpyfallView';
+import TowerDefenseView from '@/components/games/TowerDefenseView';
 import type { GameViewProps } from '@/components/games/types';
-import { GAME_TITLE, GamesApiError, useGamesApi, useLiveRoom, type GameAction, type GameType } from '@/lib/games-api';
-import { FINISH_REASON, FINISH_TITLE } from '@/lib/games-ui';
+import { GAME_TITLE, GamesApiError, MIN_PLAYERS_HINT, useGamesApi, useLiveRoom, type GameAction, type GameType } from '@/lib/games-api';
+import { FINISH_REASON, FINISH_TITLE, scoreUnit } from '@/lib/games-ui';
 
 const VIEWS: Record<GameType, (props: GameViewProps) => JSX.Element> = {
   conquest: ConquestView,
@@ -28,8 +31,10 @@ const VIEWS: Record<GameType, (props: GameViewProps) => JSX.Element> = {
   auction: AuctionView,
   fact_check: FactCheckView,
   escape_room: EscapeRoomView,
+  tower_defense: TowerDefenseView,
+  spyfall: SpyfallView,
+  bunker: BunkerView,
 };
-
 
 export default function GameRoomPage() {
   const { roomId } = useParams<{ roomId: string }>();
@@ -149,6 +154,11 @@ export default function GameRoomPage() {
           {room.game_type === 'debate' ? (
             <p className="m-0 text-sm leading-[1.45] text-bl-ink2">Позициялар ойын басталғанда кездейсоқ беріледі. Мәтін модерациядан өтеді.</p>
           ) : null}
+          {MIN_PLAYERS_HINT[room.game_type] && !ready ? (
+            <Banner tone="info">
+              {MIN_PLAYERS_HINT[room.game_type]} Қазір {seated.length} / {room.min_players}.
+            </Banner>
+          ) : null}
           {room.scope.labels.length ? <p className="m-0 text-[13px] text-bl-ink2">Тақырыптар: {room.scope.labels.join(', ')}</p> : null}
           <ActionError message={error} />
         </div>
@@ -184,7 +194,7 @@ export default function GameRoomPage() {
         <div className="flex flex-col gap-[18px] px-4 pb-5 pt-2">
           {winner ? <h1 className="m-0 text-[28px] font-bold leading-[1.2]">{meWon ? 'Сіз жеңдіңіз' : `${winner.name} жеңді`}</h1> : null}
           {reason && FINISH_REASON[reason] ? <p className="m-0 text-sm text-bl-ink3">{FINISH_REASON[reason]}</p> : null}
-          {results.length >= 3 ? <Podium rows={results} meSeat={view.me.seat} /> : null}
+          {results.length >= 3 ? <Podium rows={results} meSeat={view.me.seat} unit={scoreUnit(room.game_type)} /> : null}
           {results.length ? <ResultsTable rows={results} meSeat={view.me.seat} /> : null}
           {view.public ? <GameView view={view} act={act} busy={busy} /> : null}
           <p className="m-0 text-xs text-bl-ink2">Ойын нәтижесі бағаға да, профильге де кірмейді.</p>

@@ -65,7 +65,7 @@ export function PlayerGrid({
   );
 }
 
-export function Podium({ rows, meSeat }: { rows: ResultRow[]; meSeat?: number | null }) {
+export function Podium({ rows, meSeat, unit = 'ұпай' }: { rows: ResultRow[]; meSeat?: number | null; unit?: string }) {
   const top = [rows.find((r) => r.place === 2), rows.find((r) => r.place === 1), rows.find((r) => r.place === 3)];
   const heights = [110, 150, 80];
   if (!top[1]) return null;
@@ -75,7 +75,7 @@ export function Podium({ rows, meSeat }: { rows: ResultRow[]; meSeat?: number | 
         r ? (
           <div key={i} className="flex flex-col gap-1.5 text-center">
             <span className="truncate text-sm font-semibold">{r.seat !== undefined && r.seat === meSeat ? 'Сіз' : r.name}</span>
-            <span className="text-xs text-bl-ink2">{r.score !== undefined ? `${r.score} ұпай` : ''}</span>
+            <span className="text-xs text-bl-ink2">{r.score !== undefined ? `${r.score} ${unit}` : ''}</span>
             <div
               className="flex items-center justify-center rounded-t-xl text-[30px] font-bold text-white"
               style={{ height: heights[i], background: r.seat !== undefined ? SEAT_COLORS[r.seat % SEAT_COLORS.length] : '#111111' }}

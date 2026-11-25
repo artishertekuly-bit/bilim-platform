@@ -22,7 +22,7 @@ import asyncpg
 
 from . import queries as Q
 from .dto import ActionRequest, CreateRoomRequest, PreviewRequest
-from .engines import ENGINES, MIN_BANK, MODES, debate, deck_format
+from .engines import CARD_GAMES, CARD_MIN, ENGINES, MIN_BANK, MODES, debate, deck_format
 from .provider import (
     INSERT_ANSWERS_SOURCED,
     BankShort,
@@ -141,7 +141,8 @@ class GamesService:
         return self._gateway
 
     def _ctx(self, conn: Any, room: Any = None) -> Ctx:
-        return Ctx(now=self._clock(), rng=self._rng, questions=self._questions(conn, room))
+        cards = ((_json(room["scope"]) or {}).get("cards") if room is not None else None) or []
+        return Ctx(now=self._clock(), rng=self._rng, questions=self._questions(conn, room), cards=list(cards))
 
     def _questions(self, conn: Any, room: Any) -> Any:
         """D98: колодасы бар бөлме сұрақты колодадан алады (үш көз); ескі бөлме — бұрынғыша ойын банкінен."""
@@ -302,7 +303,16 @@ class GamesService:
         # D98: пән банкі мен еркін тақырыптың колодасы бөлмені ашатын байланыстан бұрын құрылады
         # (еркін тақырыпта LLM шақырылуы мүмкін — ол кезде байланыс ұсталмайды).
         scope: dict[str, Any] | None = None
-        if req.source == "bank":
+        if game in CARD_GAMES and req.source == "bank":
+            subject_id = _uuid(req.subject_id)
+            deck = await self._deck(self._bank.bank_cards(subject_id, req.topic_query, fmt=deck_format(game),
+                                                          need=CARD_MIN[game]))
+            scope = deck.scope("bank", subject_id=subject_id, book=None)
+        elif game in CARD_GAMES and req.source == "topic":
+            deck = await self._deck(self._bank.topic_cards(user_id, req.subject_text or "", req.topic_query or "",
+                                                           fmt=deck_format(game), need=CARD_MIN[game]))
+            scope = deck.scope("topic", subject_id=None, book=None)
+        elif req.source == "bank":
             subject_id = _uuid(req.subject_id)
             deck = await self._deck(self._bank.bank_deck(subject_id, req.topic_query, min_bank=MIN_BANK[game]))
             scope = deck.scope("bank", subject_id=subject_id, book=None)
@@ -341,6 +351,10 @@ class GamesService:
         labels = [_label(rows[t]) for t in topic_ids]
         if game == "debate":
             return {"subject_id": subject_id, "book": req.book, "topic_ids": topic_ids, "labels": labels}
+        if game in CARD_GAMES:
+            deck = await self._deck(self._bank.paragraph_cards(conn, subject_id, topic_ids, labels,
+                                                               fmt=deck_format(game), need=CARD_MIN[game]))
+            return deck.scope("paragraphs", subject_id=subject_id, book=req.book)
         deck = await self._deck(self._bank.paragraph_deck(conn, subject_id, topic_ids, labels,
                                                           min_bank=MIN_BANK[game]))
         return deck.scope("paragraphs", subject_id=subject_id, book=req.book)
@@ -350,7 +364,8 @@ class GamesService:
         try:
             return await build
         except BankShort as exc:
-            raise GamesError(409, "BANK_EMPTY", f"Бұл таңдауда ойынға сұрақ жеткіліксіз: {exc.found} / {exc.needed}. "
+            raise GamesError(409, "BANK_EMPTY", f"Бұл таңдауда ойынға {exc.unit} жеткіліксіз: "
+                             f"{exc.found} / {exc.needed}. "
                              "Тақырыпты басқаша жазып көріңіз немесе кеңірек таңдаңыз.") from None
         except GenerationLimit:
             raise GamesError(429, "GENERATION_LIMIT", "Бүгін жаңа сұрақ құру шегі бітті. Дайын пән банкінен не "
@@ -362,6 +377,8 @@ class GamesService:
 
     async def preview(self, req: PreviewRequest) -> dict[str, Any]:
         """Бөлме ашпай: таңдалған көзде қанша сұрақ бар, ойынға қанша керек, генерация керек пе (LLM шақырылмайды)."""
+        if req.game_type in CARD_GAMES:
+            return await self._card_preview(req)
         needed = MIN_BANK[req.game_type]
         if req.source == "bank":
             found = len(await self._bank.bank_pool(_uuid(req.subject_id), req.topic_query, 200))
@@ -380,6 +397,33 @@ class GamesService:
         found = sum(int(r["mcq"]) for r in rows)
         return {"source": "paragraphs", "available": found, "needed": needed, "deficit": 0, "generate": False,
                 "ready": found >= needed}
+
+    async def _card_preview(self, req: PreviewRequest) -> dict[str, Any]:
+        """D100: «Шпион» мен «Бункер» — сұрақ емес, элемент саны. Алдын ала қарауда LLM шақырылмайды."""
+        from .bank.topic import CARD_BATCH
+
+        game, fmt, needed = req.game_type, deck_format(req.game_type), CARD_MIN[req.game_type]
+        generate, deficit = False, 0
+        try:
+            if req.source == "bank":
+                deck = await self._bank.bank_cards(_uuid(req.subject_id), req.topic_query, fmt=fmt, need=needed)
+            elif req.source == "topic":
+                deck = await self._bank.topic_cards("", req.subject_text or "", req.topic_query or "", fmt=fmt,
+                                                    need=needed, generate=False)
+            else:
+                async with self._pool.acquire() as conn:
+                    rows = await conn.fetch(Q.SCOPE_CHECK, _uuid(req.subject_id), req.book,
+                                            list(dict.fromkeys(req.topic_ids)))
+                    labels = [_label(r) for r in rows]
+                    deck = await self._bank.paragraph_cards(conn, _uuid(req.subject_id), [r["topic_id"] for r in rows],
+                                                            labels, fmt=fmt, need=needed)
+            available = int(deck.meta["card_count"])
+        except BankShort as exc:
+            available = exc.found
+            if req.source == "topic" and on_demand_enabled():
+                generate, deficit = True, CARD_BATCH[fmt]
+        return {"source": req.source, "available": available, "needed": needed, "deficit": deficit,
+                "generate": generate, "ready": available >= needed or generate, "unit": "cards", "game": game}
 
     async def _insert_room(self, conn: Any, game: str, mode: str, user_id: str, role: str, scope: dict,
                            options: dict, multi: bool) -> str:
@@ -522,7 +566,7 @@ class GamesService:
                     action["moderation"] = moderation
                     if moderation != "SAFE":
                         alert = await self._alert(conn, room_id, user_id, action.get("text") or "", moderation,
-                                                  state.get("round"))
+                                                  state.get("round"), game=room["game_type"])
                         if alert:
                             alerts[int(state.get("round") or 1)] = alert
                 try:
@@ -544,12 +588,13 @@ class GamesService:
         return decision.category
 
     @staticmethod
-    async def _alert(conn: Any, room_id: str, user_id: str, text: str, category: str, round_no: Any) -> str | None:
+    async def _alert(conn: Any, room_id: str, user_id: str, text: str, category: str, round_no: Any,
+                     *, game: str = "debate") -> str | None:
         alert_id = str(uuid.uuid4())
         try:
             async with conn.transaction():
                 await conn.execute(Q.ALERT, alert_id, user_id, category, text[:4000],
-                                   json.dumps({"room_id": room_id, "game": "debate", "round": round_no}))
+                                   json.dumps({"room_id": room_id, "game": game, "round": round_no}))
             return alert_id
         except asyncpg.PostgresError as exc:
             logger.warning("games alert was not written: %s", type(exc).__name__)

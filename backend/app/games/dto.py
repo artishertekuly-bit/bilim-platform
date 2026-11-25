@@ -7,7 +7,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-GameType = Literal["conquest", "checkers", "battleship", "debate", "baige", "auction", "fact_check", "escape_room"]
+GameType = Literal["conquest", "checkers", "battleship", "debate", "baige", "auction", "fact_check", "escape_room",
+                   "tower_defense", "spyfall", "bunker"]
 Mode = Literal["multi", "bot", "solo"]
 # D98: сұрақ көзі — оқулық §-тері, дайын пән банкі не еркін тақырып (банк бірінші, тапшылығы генерацияланады).
 Source = Literal["paragraphs", "bank", "topic"]
@@ -62,8 +63,9 @@ class ActionRequest(BaseModel):
 
     client_request_id: uuid.UUID
     type: Literal["pick", "card", "answer", "move", "place", "auto_place", "shoot", "submit", "decide",
-                  "bet", "verdict", "next", "code"]
+                  "bet", "verdict", "next", "code", "upgrade", "launch", "guess", "call_vote", "vote"]
     option: str | None = Field(default=None, max_length=8)
+    seat: int | None = Field(default=None, ge=0, le=63)            # «Шпион», «Бункер»: дауыс берілетін ойыншы
     amount: int | None = Field(default=None, ge=0, le=1_000_000)   # аукцион ставкасы (шегін қозғалтқыш тексереді)
     code: str | None = Field(default=None, max_length=12)          # эскейп румның шығыс коды
     cell: int | None = Field(default=None, ge=0, le=63)

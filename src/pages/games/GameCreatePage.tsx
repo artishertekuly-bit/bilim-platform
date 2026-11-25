@@ -35,6 +35,12 @@ function useDebounced<T>(value: T, ms = 400): T {
 
 /** D98: таңдалған көзде қанша сұрақ бар — бөлме ашпай-ақ көрінеді. */
 function availabilityText(source: GameSource, p: SourcePreview): string {
+  if (p.unit === 'cards') {
+    // D100: «Шпион» мен «Бункер» — сұрақ емес, элемент (тақырыпша, дәуір, ұғым) саналады.
+    if (source === 'topic' && p.generate) return 'Бұл тақырыпқа карталарды ЖИ бір рет құрады — кейін бірден ашылады.';
+    if (!p.ready) return `Элемент жеткіліксіз: ${p.available} / ${p.needed}. Тақырыпты кеңірек таңдаңыз.`;
+    return `Дайын: ${p.available} элемент · карталар бірден құрылады.`;
+  }
   const count = p.available >= POOL_CAP ? `${POOL_CAP}+` : String(p.available);
   if (source === 'topic' && p.generate) {
     return p.available
@@ -54,6 +60,9 @@ const META: Record<GameType, string> = {
   auction: '1–6 ойыншы немесе жеке жаттығу',
   fact_check: '1–6 ойыншы немесе жеке жаттығу',
   escape_room: '1–6 ойыншы немесе жеке жаттығу',
+  tower_defense: '1–12 ойыншы немесе жеке жаттығу',
+  spyfall: '3–12 ойыншы · сыныпта не онлайн',
+  bunker: '3–10 ойыншы · сыныпта не онлайн',
 };
 
 const MODE_LABEL: Record<GameType, Partial<Record<GameMode, string>>> = {
@@ -65,6 +74,9 @@ const MODE_LABEL: Record<GameType, Partial<Record<GameMode, string>>> = {
   auction: { multi: 'Сыныптастармен', solo: 'Жеке жаттығу' },
   fact_check: { multi: 'Сыныптастармен', solo: 'Жеке жаттығу' },
   escape_room: { multi: 'Жарыс', solo: 'Жеке өту' },
+  tower_defense: { multi: 'Сыныптастармен', solo: 'Жеке жаттығу' },
+  spyfall: {},
+  bunker: {},
 };
 
 const NOTES: Record<GameType, string> = {
@@ -76,6 +88,12 @@ const NOTES: Record<GameType, string> = {
   auction: 'Әр ойыншыда 1000 ұпай. Сұрақтың тек тақырыбы мен қиындығын көріп ставка қоясыз: дұрыс жауап ставканы еселейді, қатесі күйдіреді.',
   fact_check: 'Тұжырымға «Сенемін» не «Сенбеймін» дейсіз. Қатесін аңғарсаңыз — жарты ұпай, дұрыс түзетсеңіз — толық ұпай.',
   escape_room: 'Бес құлып кезекпен ашылады: әрқайсысы шығыс кодының бір таңбасын береді. Қате жауап — +10 секунд айыппұл.',
+  tower_defense:
+    'Әр толқын алдында 3 сұрақ: дұрыс жауап — +50 тиын, қатарынан дұрыс — тағы +20. Тиынға мұнара қойып, базаны (100 HP) қорғайсыз.',
+  spyfall:
+    'Бәріне бір құпия термин беріледі, біреуі ғана — шпион — оны білмейді. Талқылап, шпионды дауыспен табыңыз. Кемінде 3 ойыншы.',
+  bunker:
+    'Әр ойыншыға бір элемент беріледі. Әр раундта 1–2 сөйлеммен оны қорғайсыз, сосын ең әлсіз дәлел дауыспен шығады. Кемінде 3 ойыншы.',
 };
 
 function RadioDot({ on }: { on: boolean }) {
@@ -112,6 +130,8 @@ export default function GameCreatePage() {
   const [stages, setStages] = useState(5);
   const [rounds, setRounds] = useState(8);
   const [minutes, setMinutes] = useState(10);
+  const [waves, setWaves] = useState(5);
+  const [talk, setTalk] = useState(4);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -168,9 +188,13 @@ export default function GameCreatePage() {
           ? { rounds }
           : gameType === 'escape_room'
             ? { minutes }
-            : gameType === 'debate'
-              ? {}
-              : { answer_s: answerS };
+            : gameType === 'tower_defense'
+              ? { waves }
+              : gameType === 'spyfall'
+                ? { minutes: talk }
+                : gameType === 'debate' || gameType === 'bunker'
+                  ? {}
+                  : { answer_s: answerS };
 
   const sourceBody =
     source === 'bank'
@@ -499,6 +523,18 @@ export default function GameCreatePage() {
           <section className="flex flex-col gap-2 rounded-2xl border border-bl-line bg-white p-4">
             <span className="text-[13px] text-bl-ink2">Бөлмеден шығуға уақыт, минут</span>
             {seg([5, 10, 15], minutes, setMinutes, 'Уақыт')}
+          </section>
+        ) : null}
+        {gameType === 'tower_defense' ? (
+          <section className="flex flex-col gap-2 rounded-2xl border border-bl-line bg-white p-4">
+            <span className="text-[13px] text-bl-ink2">Толқын саны · соңғысында бас жау</span>
+            {seg([5, 6], waves, setWaves, 'Толқын саны')}
+          </section>
+        ) : null}
+        {gameType === 'spyfall' ? (
+          <section className="flex flex-col gap-2 rounded-2xl border border-bl-line bg-white p-4">
+            <span className="text-[13px] text-bl-ink2">Талқылау уақыты, минут</span>
+            {seg([3, 4, 5, 6], talk, setTalk, 'Талқылау уақыты')}
           </section>
         ) : null}
 

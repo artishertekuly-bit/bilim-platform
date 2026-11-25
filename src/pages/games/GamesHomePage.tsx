@@ -102,6 +102,46 @@ const CARDS: { type: GameType; text: string; art: ReactNode; wide?: boolean }[] 
       </span>
     ),
   },
+  {
+    type: 'tower_defense',
+    text: '1–12 ойыншы. Тиын жина, мұнара қой, базаны қорға.',
+    art: (
+      <svg aria-hidden="true" width="44" height="27" viewBox="0 0 44 27">
+        <polyline points="2,6 16,6 16,21 30,21 30,11 42,11" fill="none" stroke="#ECE9E3" strokeWidth="5" strokeLinejoin="round" />
+        <path d="M9 13 L13 19 L5 19 Z" fill="#111111" />
+        <rect x="21" y="9" width="6" height="6" rx="1" fill="#111111" />
+        <circle cx="36" cy="18" r="3.5" fill="#FFFFFF" stroke="#111111" strokeWidth="1.5" strokeDasharray="2 1.5" />
+      </svg>
+    ),
+  },
+  {
+    type: 'spyfall',
+    text: '3–12 ойыншы. Біреуің — шпион. Кім екенін тап.',
+    art: (
+      <span aria-hidden="true" className="flex h-[27px] items-center gap-[3px]">
+        {[1, 1, 0, 1].map((known, i) => (
+          <i
+            key={i}
+            className={known ? 'flex h-[18px] w-[13px] items-center justify-center rounded-[3px] bg-bl-ink' : 'box-border flex h-[18px] w-[13px] items-center justify-center rounded-[3px] border-2 border-bl-ink text-[10px] font-bold not-italic'}
+          >
+            {known ? '' : '?'}
+          </i>
+        ))}
+      </span>
+    ),
+  },
+  {
+    type: 'bunker',
+    wide: true,
+    text: '3–10 ойыншы. Апаттан тек бірнеше элемент аман қалады — өзіңдікін дәлелде.',
+    art: (
+      <span aria-hidden="true" className="flex w-14 flex-none items-end gap-[3px]">
+        <i className="block h-[22px] w-3 rounded-t-[6px] bg-bl-ink" />
+        <i className="block h-[22px] w-3 rounded-t-[6px] bg-bl-ink" />
+        <i className="box-border block h-[22px] w-3 rounded-t-[6px] border border-dashed border-bl-ink" />
+      </span>
+    ),
+  },
 ];
 
 export default function GamesHomePage() {
