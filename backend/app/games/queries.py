@@ -1,46 +1,5 @@
 """Ойын сервисінің SQL сұраулары. Әрқайсысы `/* games:<атау> */` белгісімен басталады (журнал мен тестке)."""
 
-# Масштаб: сұрағы бар §-тер (geimifikatsiya §5): пән → оқулық → §, әр §-тегі тест пен дебат тақырыбы саны.
-# D98: тест саны — ойын банкі + §-ке байланған емтихан тесттері (көпір функциясы, жол көшірілмейді).
-# § метадерегі RAG базасында (RAG_DATABASE_URL, барлық пән), сұрақ саны Supabase-те: екі сұрау, Python-да біріктіріледі.
-SCOPE_COUNTS = """/* games:scope_counts */
-with gq as (
-  select topic_id, count(*) filter (where kind = 'mcq') as mcq, count(*) filter (where kind = 'debate_topic') as debate
-  from games.game_questions where status = 'active' and topic_id is not null group by topic_id
-), ex as (
-  select topic_id, mcq from games.examiner_paragraph_mcq(null)
-)
-select coalesce(gq.topic_id, ex.topic_id) as topic_id,
-       (coalesce(gq.mcq, 0) + coalesce(ex.mcq, 0))::int as mcq,
-       coalesce(gq.debate, 0)::int as debate
-from gq full join ex on ex.topic_id = gq.topic_id
-"""
-
-SCOPE_PARAGRAPHS = """/* games:scope_paragraphs */
-select p.subject_id, s.name_kk as subject, s.sort_order, p.book, p.book_title, p.grade, p.topic_id,
-       p.paragraph_no, p.paragraph_title, p.chapter_no, p.chapter, p.sort_no
-from corpus.paragraphs p
-join corpus.subjects s on s.id = p.subject_id
-where p.topic_id = any($1::text[])
-order by s.sort_order, p.grade, p.book, p.sort_no, p.paragraph_no
-"""
-
-SCOPE_CHECK_PARAGRAPHS = """/* games:scope_check_paragraphs */
-select p.topic_id, p.paragraph_no, p.paragraph_title
-from corpus.paragraphs p
-where p.subject_id = $1::uuid and p.book = $2 and p.topic_id = any($3::text[])
-"""
-
-SCOPE_CHECK_COUNTS = """/* games:scope_check_counts */
-select t.topic_id,
-       ((select count(*) from games.game_questions q
-          where q.topic_id = t.topic_id and q.status = 'active' and q.kind = 'mcq') + coalesce(ex.mcq, 0))::int as mcq,
-       (select count(*) from games.game_questions q
-         where q.topic_id = t.topic_id and q.status = 'active' and q.kind = 'debate_topic')::int as debate
-from unnest($1::text[]) as t(topic_id)
-left join games.examiner_paragraph_mcq($1::text[]) ex on ex.topic_id = t.topic_id
-"""
-
 DISPLAY_NAME = """/* games:display_name */
 select coalesce(nullif(btrim(full_name), ''), '') as name from public.profiles where user_id = $1::uuid limit 1
 """

@@ -151,7 +151,7 @@ async def _close(state: dict[str, Any], ctx: Ctx) -> Outcome:
             stats["correct"] += 1
         else:
             stats["balance"] = max(0, stats["balance"] - bet)
-        log.append(AnswerLog(question["qid"], uid, correct if option is not None else None))
+        log.append(AnswerLog(question["qid"], uid, correct if option is not None else None, option))
         outcome_by_seat[seats[uid]] = {"ok": correct, "bet": bet, "delta": stats["balance"] - before,
                                        "chosen": option, "auto": uid in state["auto"]}
     state["last"] = {"round": state["round"], "qid": question["qid"], "right_option": question["correct"],

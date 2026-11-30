@@ -72,6 +72,8 @@ class AnswerLog:
     question_id: str
     user_id: str
     correct: bool | None
+    # D102: оқушы дұрыс деп таңдаған нұсқа (типтік қателер мен эталон бағалау үшін). Тек көрсетілсе — None.
+    option: str | None = None
 
 
 @dataclass

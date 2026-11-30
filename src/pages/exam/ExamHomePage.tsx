@@ -62,7 +62,9 @@ export default function ExamHomePage() {
 
   const subjects = useQuery({ queryKey: ['examiner', 'subjects'], queryFn: api.subjects });
   const subject = subjects.data?.find((s) => s.subject_id === sel.subjectId) ?? null;
-  const chosen = Boolean(subject && sel.topic.trim().length >= 2);
+  // D102: тақырып міндетті емес — бос болса, бүкіл пән.
+  const chosen = Boolean(subject);
+  const scopeLabel = subject ? `${subject.title} · ${sel.topic.trim() || 'бүкіл пән'}` : '';
 
   const levels = useQuery({
     queryKey: ['examiner', 'subject-levels', subject?.subject_id],
@@ -107,10 +109,10 @@ export default function ExamHomePage() {
             ) : (
               <Link
                 to="/exam/picker"
-                aria-label={chosen ? `Пән мен тақырыпты ауыстыру: ${subject?.title}, ${sel.topic}` : 'Пән мен тақырыпты таңдау'}
+                aria-label={chosen ? `Пән мен тақырыпты ауыстыру: ${scopeLabel}` : 'Пән мен тақырыпты таңдау'}
                 className="flex min-h-8 min-w-0 items-center gap-1 self-start text-[15px] text-bl-ink2 no-underline"
               >
-                <span className="truncate">{chosen ? `${subject?.title} · ${sel.topic}` : 'Пән мен тақырыпты таңдаңыз'}</span>
+                <span className="truncate">{chosen ? scopeLabel : 'Пән мен тақырыпты таңдаңыз'}</span>
                 <ChevronDownIcon size={16} />
               </Link>
             )}

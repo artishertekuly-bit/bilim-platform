@@ -512,6 +512,30 @@ class ExaminerService:
             raise not_found("Оқулық табылмады.")
         return self._scope(rows, "subject", scope_id, rows[0]["subject_id"], rows[0]["book_title"])
 
+    async def resolve_subject(self, subject_id: str) -> ResolvedScope:
+        """D102: the whole subject when no topic is written: every textbook § of it, all grades. MCQ slots also take
+        a stratified sample of the whole subject bank (an empty query is broad, D96), so unlinked imported tests
+        count too. A subject without textbooks on the RAG database has nothing to generate from: 404."""
+        rows = await self._rag.fetch(
+            """
+            select topic_id, book, subject_id::text as subject_id, grade, book_title
+            from corpus.paragraphs
+            where subject_id = $1::uuid
+            order by grade, sort_no, paragraph_no
+            """,
+            subject_id,
+        )
+        if not rows:
+            raise ExaminerError(404, "SUBJECT_WITHOUT_TEXTBOOK", "Бұл пәннің оқулығы дерекқорда әлі жоқ. "
+                                "«Пән бойынша тест» тапсыра аласыз.")
+        title = await self._pool.fetchval("select name_kk from corpus.subjects where id = $1::uuid", subject_id)
+        first = rows[0]
+        return ResolvedScope(
+            type="subject", api_id=subject_id, db_id=subject_id, title=title or first["book_title"],
+            book=first["book"], book_title=first["book_title"], grade=first["grade"], subject_id=first["subject_id"],
+            topics=tuple(dict.fromkeys(row["topic_id"] for row in rows)), query="",
+        )
+
     @staticmethod
     def _scope(rows: Sequence[asyncpg.Record], scope_type: str, api_id: str, db_id: str, title: str) -> ResolvedScope:
         first = rows[0]
@@ -727,9 +751,12 @@ class ExaminerService:
         # call; examiner_svc closes transactions idle for 30 s).
         topic_text: str | None = None
         topic_id: str | None = None
+        subject_scope: ResolvedScope | None = None
         if request.topic is not None and request.subject_id is not None:
             topic_text = topic_search.clean_query(request.topic)
             topic_id = await self.resolve_topic(str(request.subject_id), topic_text)
+        elif request.subject_id is not None:
+            subject_scope = await self.resolve_subject(str(request.subject_id))  # D102: no topic, the whole subject
         async with self._pool.acquire() as conn:
             try:
                 async with conn.transaction():
@@ -751,6 +778,8 @@ class ExaminerService:
                         extra = {"topic_text": topic_text, "paragraph": scope.title}
                         # The learner sees their own words; MCQ slots also search the subject bank by them (D96).
                         scope = replace(scope, title=topic_text, query=topic_text)
+                    elif subject_scope is not None:
+                        scope = subject_scope
                     else:
                         scope = await self.resolve_scope(conn, str(request.scope_type), str(request.scope_id))
                     if request.lang != "kk":  # D101: served from translations, same question_ids
@@ -1043,7 +1072,7 @@ class ExaminerService:
             include_a_code_levels=(level == 3), code_formats=a_code,
         )
         picker_formats = list(dict.fromkeys(lvl_formats + a_code))
-        if scope.query and "mcq" in picker_formats:
+        if scope.query is not None and "mcq" in picker_formats:  # "" — the whole subject (D102)
             known = {c.question_id for c in candidates}
             candidates += [c for c in await self._hybrid_candidates(conn, student_id, scope, slots, tiers)
                            if c.question_id not in known]
@@ -1153,12 +1182,14 @@ class ExaminerService:
         from ..bank.repository import PgBankRepository
 
         pipeline = BankPipeline(self._gateway(), PgBankRepository(self._pool, rag_pool=self._rag))
+        # D102: a whole-subject scope spans several textbooks; a topic_id is '<book>#…'.
+        books = list(dict.fromkeys(topic.split("#", 1)[0] for topic in topics)) or [scope.book]
         for plan_level, formats, targets in session_targets(level, applicable, deficit):
             if not formats or not targets:
                 continue
             started = asyncio.get_running_loop().time()
             report = await pipeline.generate_now(
-                [scope.book], plan_level, topics=list(topics), formats=formats, targets=targets, rounds=1,
+                books, plan_level, topics=list(topics), formats=formats, targets=targets, rounds=1,
                 warmup=False, concurrency=ON_DEMAND_CONCURRENCY,
                 max_requests=sum(targets.values()) if deficit is not None else None,
             )
@@ -1252,7 +1283,8 @@ class ExaminerService:
 
     async def assemble_mcqs(self, student_id: str, subject_id: str, query_text: str | None,
                             count: int, *, bank_only: bool = False, tiers: Sequence[str] | None = None,
-                            taken: Iterable[str] = (), lang: str = "kk") -> retrieval.McqAssembly:
+                            taken: Iterable[str] = (), lang: str = "kk",
+                            fill_to: int | None = None) -> retrieval.McqAssembly:
         """A custom MCQ set (e.g. 20–50 items) on a subject and an optional written topic (D96).
 
         The bank goes first, generated and imported together. A narrow topic is matched by metadata without any
@@ -1260,7 +1292,9 @@ class ExaminerService:
         deficit (`count − found`): a full bank hit makes no LLM call. New MCQs closer than cosine 0.88 to a chosen
         one are dropped. `bank_only` (D97, the mixed test): no embedding and no generation, a short bank stays
         short. `tiers` keeps only those x_tiers; `taken` are diversity keys already in the set.
-        `lang` (D101): the subject's name in that language is not a topic word, and translated metadata matches."""
+        `lang` (D101): the subject's name in that language is not a topic word, and translated metadata matches.
+        `fill_to` (D102): generation tops the set up to this size only, for a caller that needs a minimum and
+        takes the rest from the bank; 0 generates nothing."""
         if not retrieval.MIN_SET <= count <= retrieval.MAX_SET:
             raise validation(f"Сұрақ саны {retrieval.MIN_SET}–{retrieval.MAX_SET} аралығында болады.",
                              {"fields": ["count"]})
@@ -1290,7 +1324,7 @@ class ExaminerService:
                             if keep is None or row.tier in keep]
                 chosen = retrieval.select(rows, query, count, self._rng, taken=taken)
         from_bank = len(chosen)
-        missing = retrieval.deficit(count, from_bank)
+        missing = retrieval.deficit(count if fill_to is None else min(count, fill_to), from_bank)
         generated = 0
         if missing and on_demand_enabled():
             fresh_ids = list(await self._mcq_generator(subject_id, query, missing))
@@ -1307,6 +1341,20 @@ class ExaminerService:
                 generated = len(added)
         return retrieval.McqAssembly(tuple(row.question_id for row in chosen), from_bank, generated, query.broad,
                                      tuple(row.tier for row in chosen))
+
+    async def on_demand_used_today(self, student_id: str) -> int:
+        """Exam sessions started today that needed generation (the daily cost guard, D93). Game rooms with generated
+        questions are added by their own service against the same limit (D102)."""
+        return int(await self._pool.fetchval(
+            "select count(*)::int from examiner.sessions where student_id = $1::uuid "
+            "and created_at >= date_trunc('day', now()) and composition ? 'on_demand'",
+            student_id,
+        ) or 0)
+
+    async def subjects_with_textbooks(self) -> set[str]:
+        """Subjects whose textbooks are on the RAG database: only they can generate questions (D102)."""
+        rows = await self._rag.fetch("select distinct subject_id::text as subject_id from corpus.paragraphs")
+        return {row["subject_id"] for row in rows}
 
     @staticmethod
     async def _closeness(conn: Any, fresh_ids: Sequence[str], chosen_ids: Sequence[str]) -> dict[str, float]:

@@ -23,13 +23,14 @@ import asyncpg
 from . import queries as Q
 from .dto import ActionRequest, CreateRoomRequest, PreviewRequest
 from .engines import CARD_GAMES, CARD_MIN, ENGINES, MIN_BANK, MODES, debate, deck_format
+from .exam_bank import ExaminerError, examiner_service
 from .provider import (
     INSERT_ANSWERS_SOURCED,
+    SOURCE,
     BankShort,
     DeckQuestions,
     GenerationLimit,
     QuestionBank,
-    on_demand_enabled,
     sources_of,
 )
 from .engines.base import BOT_ID, AnswerLog, Ctx, GameRuleError, Outcome, PlayerInfo, Question, remember_request
@@ -45,6 +46,11 @@ JUDGE_LEASE_S = 90
 SWEEP_INTERVAL_S = 1.0
 SWEEP_BATCH = 20
 NAME_WORDS = 2
+# D102: уақытша жабық ойындар. Дебат тезисі § бойынша ойын банкінен алынатын, ал ол бос; тезис оқулықтан емтихан
+# банкі арқылы құрылатын болғанда қайта ашылады. Бұрын ашылған бөлмелер бұрынғыша аяқталады.
+HIDDEN_GAMES: dict[str, str] = {
+    "debate": "Дебат аренасы уақытша жабық: оның тезистері оқулықтан жаңа тәсілмен дайындалып жатыр.",
+}
 
 
 def _json(value: Any) -> Any:
@@ -71,11 +77,6 @@ def _is_uuid(value: str) -> bool:
 def _short_name(full_name: str, seat: int) -> str:
     words = (full_name or "").split()
     return " ".join(words[:NAME_WORDS])[:80] or f"Ойыншы {seat + 1}"
-
-
-def _label(row: Any) -> str:
-    title = " ".join(str(row["paragraph_title"] or "").split())
-    return (f"§{row['paragraph_no']} {title}".strip())[:120]
 
 
 def _rule_error(exc: GameRuleError) -> GamesError:
@@ -119,16 +120,17 @@ class GamesService:
         gateway: Any = None,
         clock: Callable[[], datetime] | None = None,
         rng: random.Random | None = None,
-        topic_generator: Any = None,
+        examiner: Callable[[], Any] | None = None,
     ) -> None:
         self._pool = pool
-        # § метадерегі (corpus.paragraphs, RAG_DATABASE_URL); берілмесе — games_svc пулының өзі.
+        # Оқулық базасы (corpus.*, RAG_DATABASE_URL); берілмесе — games_svc пулының өзі.
         self._rag = rag_pool or pool
         self._gateway = gateway
         self._clock = clock or (lambda: datetime.now(timezone.utc))
         self._rng = rng or random.Random(secrets.randbits(64))
         self._sweeper: asyncio.Task | None = None
-        self._bank = QuestionBank(pool, gateway=self._llm, rng=self._rng, generator=topic_generator)
+        # D102: тест сұрағы емтихан сервисінің гибридті іздеуімен (сол процесте); тестте — жалған.
+        self._bank = QuestionBank(pool, rag=self._rag, rng=self._rng, examiner=examiner or examiner_service)
 
     # ------------------------------------------------------------------ көмекшілер
 
@@ -235,11 +237,11 @@ class GamesService:
             return
         deck = (_json(room["scope"]) or {}).get("deck")
         if deck:
-            # D98: журналда сұрақтың көзі де жазылады (game / examiner / generated).
+            # D98: журналда сұрақтың көзі де жазылады; D102: және таңдалған нұсқа (типтік қателер, эталон).
             sources = sources_of(deck)
             await conn.execute(INSERT_ANSWERS_SOURCED, room["room_id"], [r.user_id for r in rows],
                                [r.question_id for r in rows], [r.correct for r in rows],
-                               [sources.get(r.question_id, "game") for r in rows])
+                               [sources.get(r.question_id, "game") for r in rows], [r.option for r in rows])
             return
         await conn.execute(Q.INSERT_ANSWERS, room["room_id"], [r.user_id for r in rows],
                            [r.question_id for r in rows], [r.correct for r in rows])
@@ -268,34 +270,24 @@ class GamesService:
             return outcome
         return await engine.start(infos, topics, labels, options, ctx)
 
-    # ------------------------------------------------------------------ масштаб
+    # ------------------------------------------------------------------ «Пәндер» (D102)
 
-    async def scope_rows(self, conn: Any, subject_id: str, book: str, topic_ids: Sequence[str]) -> list[dict[str, Any]]:
-        """Таңдалған §-тер: метадерегі RAG базасынан (пәні мен оқулығы тексеріледі), сұрақ саны Supabase-тен."""
-        paragraphs = await self._rag.fetch(Q.SCOPE_CHECK_PARAGRAPHS, subject_id, book, list(topic_ids))
-        if not paragraphs:
-            return []
-        counts = {r["topic_id"]: r for r in await conn.fetch(Q.SCOPE_CHECK_COUNTS, [p["topic_id"] for p in paragraphs])}
-        return [dict(p) | {"mcq": int(counts[p["topic_id"]]["mcq"]) if p["topic_id"] in counts else 0,
-                           "debate": int(counts[p["topic_id"]]["debate"]) if p["topic_id"] in counts else 0}
-                for p in paragraphs]
+    async def subjects(self) -> list[dict[str, Any]]:
+        """Банкте тесті бар не оқулығы RAG базасында бар пәндер; `can_generate` — тапшылықты оқулықтан құра ала ма."""
+        return [s.to_json() for s in await self._bank.subjects()]
 
-    async def scopes(self) -> list[dict[str, Any]]:
-        async with self._pool.acquire() as conn:
-            counts = {r["topic_id"]: r for r in await conn.fetch(Q.SCOPE_COUNTS)}
-        rows = await self._rag.fetch(Q.SCOPE_PARAGRAPHS, list(counts)) if counts else []
-        subjects: dict[str, dict[str, Any]] = {}
-        for row in rows:
-            count = counts[row["topic_id"]]
-            subject = subjects.setdefault(str(row["subject_id"]), {
-                "subject_id": str(row["subject_id"]), "title": row["subject"], "books": {}})
-            book = subject["books"].setdefault(row["book"], {
-                "book": row["book"], "title": row["book_title"], "grade": row["grade"], "paragraphs": []})
-            book["paragraphs"].append({
-                "topic_id": row["topic_id"], "label": _label(row), "chapter": row["chapter"],
-                "mcq": int(count["mcq"]), "debate": int(count["debate"]),
-            })
-        return [s | {"books": list(s["books"].values())} for s in subjects.values()]
+    async def preview(self, user_id: str, req: PreviewRequest) -> dict[str, Any]:
+        """Бөлме ашпай: банкте қанша сұрақ (не карта элементі) бар, ойынға қанша керек, генерация керек пе.
+        LLM де, вектор да шақырылмайды (тек метадерек), сондықтан нақты бөлмеде табылғаны одан көп болуы мүмкін."""
+        game = req.game_type
+        subject_id = _uuid(req.subject_id)
+        if game in CARD_GAMES:
+            data = await self._bank.card_preview(subject_id, req.topic_query, fmt=deck_format(game),
+                                                 need=CARD_MIN[game])
+            return {"source": SOURCE, "game": game, **data}
+        data = await self._examiner_call(self._bank.preview(user_id, subject_id, req.topic_query,
+                                                            needed=MIN_BANK[game]))
+        return {"source": SOURCE, **data}
 
     # ------------------------------------------------------------------ бөлмелер
 
@@ -312,32 +304,19 @@ class GamesService:
             options = engine.settings(req.settings)
         except GameRuleError as exc:
             raise _rule_error(exc) from None
-        if req.source != "paragraphs" and game == "debate":
-            raise GamesError(409, "DEBATE_NEEDS_TEXTBOOK",
-                             "Дебат тақырыбы оқулық мәтініне сүйенеді: «Оқулық параграфтары» көзін таңдаңыз.")
-        # D98: пән банкі мен еркін тақырыптың колодасы бөлмені ашатын байланыстан бұрын құрылады
-        # (еркін тақырыпта LLM шақырылуы мүмкін — ол кезде байланыс ұсталмайды).
-        scope: dict[str, Any] | None = None
-        if game in CARD_GAMES and req.source == "bank":
-            subject_id = _uuid(req.subject_id)
-            deck = await self._deck(self._bank.bank_cards(subject_id, req.topic_query, fmt=deck_format(game),
-                                                          need=CARD_MIN[game]))
-            scope = deck.scope("bank", subject_id=subject_id, book=None)
-        elif game in CARD_GAMES and req.source == "topic":
-            deck = await self._deck(self._bank.topic_cards(user_id, req.subject_text or "", req.topic_query or "",
-                                                           fmt=deck_format(game), need=CARD_MIN[game]))
-            scope = deck.scope("topic", subject_id=None, book=None)
-        elif req.source == "bank":
-            subject_id = _uuid(req.subject_id)
-            deck = await self._deck(self._bank.bank_deck(subject_id, req.topic_query, min_bank=MIN_BANK[game]))
-            scope = deck.scope("bank", subject_id=subject_id, book=None)
-        elif req.source == "topic":
-            deck = await self._deck(self._bank.topic_deck(user_id, req.subject_text or "", req.topic_query or "",
-                                                          min_bank=MIN_BANK[game], fmt=deck_format(game)))
-            scope = deck.scope("topic", subject_id=None, book=None)
+        if game in HIDDEN_GAMES:
+            raise GamesError(409, "GAME_UNAVAILABLE", HIDDEN_GAMES[game])
+        # D102: колода бөлмені ашатын байланыстан бұрын құрылады (генерация керек болса, LLM шақырылады —
+        # ол кезде games_svc байланысы ұсталмайды).
+        subject_id = _uuid(req.subject_id)
+        if game in CARD_GAMES:
+            deck = await self._deck(self._bank.subject_cards(subject_id, req.topic_query, fmt=deck_format(game),
+                                                             need=CARD_MIN[game]))
+        else:
+            deck = await self._deck(self._bank.subject_deck(user_id, subject_id, req.topic_query,
+                                                            min_bank=MIN_BANK[game]))
+        scope = deck.scope(SOURCE, subject_id=subject_id, book=None)
         async with self._pool.acquire() as conn:
-            if scope is None:
-                scope = await self._paragraph_scope(conn, game, req)
             name = _short_name(await conn.fetchval(Q.DISPLAY_NAME, user_id) or "", 0)
             multi = req.mode == "multi"
             async with conn.transaction():
@@ -353,92 +332,24 @@ class GamesService:
             players = await conn.fetch(Q.PLAYERS, room_id)
         return self._view(room, players, user_id, None, 0)
 
-    async def _paragraph_scope(self, conn: Any, game: str, req: CreateRoomRequest) -> dict[str, Any]:
-        """Оқулық §-тері: ойын банкі мен §-ке байланған емтихан тесттері бірге саналады (D98)."""
-        subject_id = _uuid(req.subject_id)
-        topic_ids = list(dict.fromkeys(req.topic_ids))
-        rows = {r["topic_id"]: r for r in await self.scope_rows(conn, subject_id, req.book, topic_ids)}
-        if len(rows) != len(topic_ids):
-            raise GamesError(422, "INVALID_SCOPE", "Таңдалған § бұл оқулықта жоқ.")
-        if sum(r["mcq"] for r in rows.values()) < MIN_BANK[game] or (
-                game == "debate" and sum(r["debate"] for r in rows.values()) < 1):
-            raise GamesError(409, "BANK_EMPTY", "Бұл тақырыптарға ойын сұрақтары әлі жеткіліксіз.")
-        labels = [_label(rows[t]) for t in topic_ids]
-        if game == "debate":
-            return {"subject_id": subject_id, "book": req.book, "topic_ids": topic_ids, "labels": labels}
-        if game in CARD_GAMES:
-            deck = await self._deck(self._bank.paragraph_cards(conn, subject_id, topic_ids, labels,
-                                                               fmt=deck_format(game), need=CARD_MIN[game]))
-            return deck.scope("paragraphs", subject_id=subject_id, book=req.book)
-        deck = await self._deck(self._bank.paragraph_deck(conn, subject_id, topic_ids, labels,
-                                                          min_bank=MIN_BANK[game]))
-        return deck.scope("paragraphs", subject_id=subject_id, book=req.book)
-
     @staticmethod
-    async def _deck(build: Any) -> Any:
+    async def _examiner_call(call: Any) -> Any:
+        """Емтихан сервисінің қатесі (пән жоқ, сервис қолжетімсіз) ойынның API қатесіне айналады."""
         try:
-            return await build
+            return await call
+        except ExaminerError as exc:
+            raise GamesError(exc.status, exc.code, exc.message, exc.details, retry_after=exc.retry_after) from None
+
+    async def _deck(self, build: Any) -> Any:
+        try:
+            return await self._examiner_call(build)
         except BankShort as exc:
             raise GamesError(409, "BANK_EMPTY", f"Бұл таңдауда ойынға {exc.unit} жеткіліксіз: "
                              f"{exc.found} / {exc.needed}. "
-                             "Тақырыпты басқаша жазып көріңіз немесе кеңірек таңдаңыз.") from None
+                             "Тақырыпты басқаша жазып көріңіз немесе бос қалдырып, бүкіл пәннен ойнаңыз.") from None
         except GenerationLimit:
-            raise GamesError(429, "GENERATION_LIMIT", "Бүгін жаңа сұрақ құру шегі бітті. Дайын пән банкінен не "
-                             "оқулық §-терінен ойнай аласыз, ертең қайта көріңіз.") from None
-
-    async def bank_subjects(self) -> list[dict[str, Any]]:
-        """D98: емтихан банкінде белсенді тесті бар пәндер (оқулығы жоқ «Дүниежүзі тарихы» да)."""
-        return await self._bank.bank_subjects()
-
-    async def preview(self, req: PreviewRequest) -> dict[str, Any]:
-        """Бөлме ашпай: таңдалған көзде қанша сұрақ бар, ойынға қанша керек, генерация керек пе (LLM шақырылмайды)."""
-        if req.game_type in CARD_GAMES:
-            return await self._card_preview(req)
-        needed = MIN_BANK[req.game_type]
-        if req.source == "bank":
-            found = len(await self._bank.bank_pool(_uuid(req.subject_id), req.topic_query, 200))
-            return {"source": "bank", "available": found, "needed": needed, "deficit": 0, "generate": False,
-                    "ready": found >= needed}
-        if req.source == "topic":
-            plan = await self._bank.topic_plan(req.subject_text or "", req.topic_query or "",
-                                               fmt=deck_format(req.game_type))
-            generate = bool(plan.deficit) and on_demand_enabled()
-            return {"source": "topic", "available": plan.found, "needed": needed, "deficit": plan.deficit,
-                    "generate": generate, "ready": plan.found >= needed or generate,
-                    "from_cache": len(plan.cached), "from_bank": len(plan.examiner)}
-        subject_id = _uuid(req.subject_id)
-        async with self._pool.acquire() as conn:
-            rows = await self.scope_rows(conn, subject_id, req.book, list(dict.fromkeys(req.topic_ids)))
-        found = sum(int(r["mcq"]) for r in rows)
-        return {"source": "paragraphs", "available": found, "needed": needed, "deficit": 0, "generate": False,
-                "ready": found >= needed}
-
-    async def _card_preview(self, req: PreviewRequest) -> dict[str, Any]:
-        """D100: «Шпион» мен «Бункер» — сұрақ емес, элемент саны. Алдын ала қарауда LLM шақырылмайды."""
-        from .bank.topic import CARD_BATCH
-
-        game, fmt, needed = req.game_type, deck_format(req.game_type), CARD_MIN[req.game_type]
-        generate, deficit = False, 0
-        try:
-            if req.source == "bank":
-                deck = await self._bank.bank_cards(_uuid(req.subject_id), req.topic_query, fmt=fmt, need=needed)
-            elif req.source == "topic":
-                deck = await self._bank.topic_cards("", req.subject_text or "", req.topic_query or "", fmt=fmt,
-                                                    need=needed, generate=False)
-            else:
-                async with self._pool.acquire() as conn:
-                    rows = await self.scope_rows(conn, _uuid(req.subject_id), req.book,
-                                                 list(dict.fromkeys(req.topic_ids)))
-                    labels = [_label(r) for r in rows]
-                    deck = await self._bank.paragraph_cards(conn, _uuid(req.subject_id), [r["topic_id"] for r in rows],
-                                                            labels, fmt=fmt, need=needed)
-            available = int(deck.meta["card_count"])
-        except BankShort as exc:
-            available = exc.found
-            if req.source == "topic" and on_demand_enabled():
-                generate, deficit = True, CARD_BATCH[fmt]
-        return {"source": req.source, "available": available, "needed": needed, "deficit": deficit,
-                "generate": generate, "ready": available >= needed or generate, "unit": "cards", "game": game}
+            raise GamesError(429, "GENERATION_LIMIT", "Бүгін жаңа сұрақ құру шегі бітті. Банкте сұрағы көп "
+                             "тақырыпты таңдаңыз не тақырыпты бос қалдырыңыз, ертең қайта көріңіз.") from None
 
     async def _insert_room(self, conn: Any, game: str, mode: str, user_id: str, role: str, scope: dict,
                            options: dict, multi: bool) -> str:

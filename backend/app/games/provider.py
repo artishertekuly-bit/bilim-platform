@@ -1,36 +1,24 @@
-"""Ойын сұрақтарының біртұтас көзі (D98, Games 1-кезең).
+"""Ойын сұрақтарының біртұтас көзі: «Пәндер» (D102; бұрын D98–D100).
 
-Бөлме ашылғанда оның «колодасы» (deck) құрылады: сұрақтың көзі, id-і, масштабтағы тақырыбы мен қиындығы ғана.
-Мазмұн мен кілт колодада жоқ: сұрақ ойын кезінде көзінен оқылып, тек сервер күйіне қойылады (кілт клиентке бармайды).
-Көздер:
-  game      — games.game_questions (оқулық § бойынша ойын банкі);
-  examiner  — емтихан банкінің белсенді тесттері, тек оқу көпірі арқылы (games.examiner_* функциялары, D68):
-              ешбір жол көшірілмейді, games_svc-те examiner кестелеріне рұқсат жоқ;
-  generated — games.generated_questions, «Кез келген тақырып» кэші.
+Оқушы не мұғалім пәнді таңдайды, қаласа тақырыпты жазады (бос — бүкіл пән). Бөлме ашылғанда «колода» (deck)
+құрылады: сұрақтың көзі, id-і, масштабтағы аймағы мен қиындығы ғана. Мазмұн мен кілт колодада жоқ: сұрақ ойын кезінде
+көзінен оқылып, тек сервер күйіне қойылады (кілт клиентке бармайды).
 
-Бөлме ашудың үш режимі (`SOURCE_MODES`):
-  paragraphs — оқулық §-тері; ойын банкі мен §-ке байланған емтихан тесттері бірге;
-  bank       — дайын пән банкі (history, world_history, …), қалауынша тақырып сүзгісі; $0, дәуір/тақырыпша бойынша
-               кезекпен іріктеледі, карта аймақтары — дәуірлер;
-  topic      — еркін пән мен тақырып: алдымен кэш пен емтихан банкі (метадерек/кілт сөз), сосын тек тапшылық
-               генерацияланады (бір шақыру, ≤ 20 сұрақ), өткені кэшке жазылады. Сол тақырыпқа қайта ойнау — $0.
+Тест сұрақтары бір банктен — `examiner.questions` (импортталған мен генерацияланған бірге):
+  1. емтихан сервисінің гибридті іздеуі (D96): метадерек, жетпесе вектор;
+  2. ойынның ең аз қажетіне (`MIN_BANK`) жетпесе ғана, тапшылық оқулық § мәтінінен генерацияланып, сол банкке
+     жазылады (дәлелімен). Оқулығы RAG базасында жоқ пән тек банкпен ойналады. Күндік шек емтиханмен ортақ.
+Ойын емтихан кестелеріне жазбайды: іздеу мен генерация — `exam_bank` арқылы емтихан сервисінде, сұрақтың мазмұны —
+тек оқу көпірі (`games.examiner_*`) арқылы (D68).
 
-`format` өрісі ойындарға ашық (`FORMATS`). D99 (2-кезең): mcq-мен бірге true_false_fix («Сенемін — Сенбеймін»)
-және escape_step («Эскейп рум») ойналады. Еркін тақырыпта ойынның өз пішіні кэштен алынады, mcq кэші мен емтихан
-банкі де саналады (тест $0 түрленеді); тапшылық қана ойынның өз пішінімен генерацияланады.
-Пән атауының балама жазылуы («Қазақ тарихы» → history) банк пәніне сәйкестендіріледі: банкте сұрақ болса,
-генерация қажетсіз шақырылмайды.
-
-D100 (3-кезең): «Шпион» (term_card) мен «Бункер» (role_card) карталары бөлме ашылғанда scope["cards"]-қа жазылады.
-Пән банкі мен §-терде — $0: банктің тақырыпшалары мен дәуірлері ұғым болады (күшті жағы — сол ұғымның банктегі бір
-тест дерегі). Еркін тақырыпта — кэш, сай банк пәні ($0), болмаса бір генерация шақыруы (бар шекпен).
+«Шпион» (term_card) мен «Бункер» (role_card) карталары банктен ғана, $0 (D100): тақырыпшалар мен дәуірлер — ұғым,
+банктің бір тест дерегі — «Бункер» элементінің күшті жағы. Карта генерациясы жоқ.
+«Сенемін — Сенбеймін» тестті тұжырымға, «Эскейп рум» тестті құлыпқа кодпен айналдырады ($0, D99).
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
-import os
 import random
 import re
 from collections import Counter
@@ -39,25 +27,18 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-SOURCE_MODES: tuple[str, ...] = ("paragraphs", "bank", "topic")
-ITEM_SOURCES: tuple[str, ...] = ("game", "examiner", "generated")
+from .exam_bank import GAME_TIERS, on_demand_daily_limit, on_demand_enabled
+
+SOURCE = "subject"
+ITEM_SOURCES: tuple[str, ...] = ("game", "examiner")   # game — D98-ге дейінгі бөлмелер (games.game_questions)
 FORMATS: tuple[str, ...] = ("mcq", "debate_topic", "true_false_fix", "term_card", "role_card", "escape_step")
 PLAYABLE_FORMATS: frozenset[str] = frozenset({"mcq", "true_false_fix", "escape_step"})
 
-# Пәннің балама атаулары (normalize_key пішінінде) → corpus.subjects.slug. Кэш кілті де біреу болады (CANON).
-SUBJECT_ALIASES: dict[str, str] = {
-    "қазақстан тарихы": "history", "қазақ тарихы": "history", "казахстан тарихы": "history",
-    "история казахстана": "history", "kazakhstan history": "history", "history of kazakhstan": "history",
-    "дүниежүзі тарихы": "world_history", "дүние жүзі тарихы": "world_history", "әлем тарихы": "world_history",
-    "жалпы тарих": "world_history", "всемирная история": "world_history", "world history": "world_history",
-}
-SUBJECT_CANON: dict[str, str] = {"history": "қазақстан тарихы", "world_history": "дүниежүзі тарихы"}
-
-MAX_TOPICS = 8            # масштабтың тақырыбы (Әдіс жорығында — карта аймағы), § шегімен бірдей
-DECK_MIN, DECK_MAX = 30, 120
+MAX_TOPICS = 8            # масштабтың аймағы (Әдіс жорығында — карта аймағы)
+DECK_MIN, DECK_MAX = 30, 50   # DECK_MAX — емтихан іздеуінің бір жинағы (retrieval.MAX_SET)
 DECK_FACTOR = 3           # колода MIN_BANK-тан үш есе: ойын ішінде қайталану сирек болады
-POOL_LIMIT = 200          # көпір функциясының шегі
-TOPIC_TARGET = 20         # еркін тақырыпқа керек сұрақ (бір генерация шақыруымен толады)
+PREVIEW_CAP = DECK_MAX
+POOL_LIMIT = 200          # көпір функциясының шегі (карталар)
 LABEL_CHARS = 40
 STEM_CHARS = 5
 MIN_WORD_CHARS = 3
@@ -66,16 +47,25 @@ STOPWORDS = frozenset({
 })
 TIER_DIFFICULTY = {"X1": 1, "X2": 2, "X3": 3}
 
-ON_DEMAND_ENV = "GAMES_ON_DEMAND_GENERATION"       # "0" — генерация өшірулі
-DAILY_LIMIT_ENV = "GAMES_GENERATION_DAILY_LIMIT"
-DEFAULT_DAILY_LIMIT = 5
-
 _WORD_RE = re.compile(r"[^\W_]+", re.UNICODE)
 
 # ------------------------------------------------------------------ SQL (`/* games:<атау> */` — журнал мен тестке)
 
 BANK_SUBJECTS = """/* games:bank_subjects */
-select subject_id::text as subject_id, title, mcq, has_textbook from games.examiner_bank_subjects()
+select subject_id::text as subject_id, title, mcq from games.examiner_bank_subjects()
+"""
+
+# RAG базасы: оқулығы бар пәндер — тек олар генерациялай алады.
+RAG_SUBJECTS = """/* games:rag_subjects */
+select s.id::text as subject_id, s.name_kk as title
+from corpus.subjects s
+where exists (select 1 from corpus.paragraphs p where p.subject_id = s.id)
+order by s.sort_order nulls last, s.name_kk
+"""
+
+# RAG базасы: § атауы — генерацияланған сұрақтың (дәуірі жоқ) аймағы.
+RAG_PARAGRAPH_LABELS = """/* games:rag_paragraph_labels */
+select topic_id, paragraph_no, paragraph_title from corpus.paragraphs where topic_id = any($1::text[])
 """
 
 EXAMINER_POOL = """/* games:examiner_pool */
@@ -83,17 +73,14 @@ select question_id::text as question_id, topic_id, era, subtopic, tier
 from games.examiner_mcq_pool($1::uuid, $2::text[], $3::text[], $4)
 """
 
-EXAMINER_ITEMS = """/* games:examiner_items */
-select question_id::text as question_id, topic_id, era, subtopic, tier, content, correct_option_id
+EXAMINER_META = """/* games:examiner_meta */
+select question_id::text as question_id, topic_id, era, subtopic, tier
 from games.examiner_mcq_items($1::uuid[])
 """
 
-GAME_POOL = """/* games:game_pool */
-select question_id::text as question_id, topic_id, difficulty
-from games.game_questions
-where kind = 'mcq' and status = 'active' and topic_id = any($1::text[])
-order by random()
-limit $2
+EXAMINER_ITEMS = """/* games:examiner_items */
+select question_id::text as question_id, topic_id, era, subtopic, tier, content, correct_option_id
+from games.examiner_mcq_items($1::uuid[])
 """
 
 GAME_ITEMS = """/* games:game_items */
@@ -102,40 +89,10 @@ from games.game_questions
 where question_id = any($1::uuid[]) and kind = 'mcq' and status = 'active'
 """
 
-GENERATED_POOL = """/* games:generated_pool */
-select question_id::text as question_id, format, difficulty, content, answer_key
-from games.generated_questions
-where subject_key = $1 and topic_key = $2 and format = any($3::text[]) and status = 'active'
-"""
-
-GENERATED_ITEMS = """/* games:generated_items */
-select question_id::text as question_id, format, difficulty, content, answer_key,
-       checks ->> 'explanation' as explanation
-from games.generated_questions
-where question_id = any($1::uuid[]) and format = any(array['mcq', 'true_false_fix', 'escape_step'])
-  and status = 'active'
-"""
-
-INSERT_GENERATED = """/* games:insert_generated */
-insert into games.generated_questions
-  (format, subject_key, topic_key, subject_title, topic_title, stem_hash, difficulty, content, answer_key, checks,
-   prompt_version, model, created_by)
-values ($13, $1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9::jsonb, $10, $11, $12::uuid)
-on conflict (subject_key, topic_key, format, stem_hash) do nothing
-returning question_id::text
-"""
-
-SUBJECT_BY_SLUG = """/* games:subject_by_slug */
-select id::text from corpus.subjects where slug = $1
-"""
-
-RUNS_TODAY = """/* games:generation_runs_today */
-select count(*)::int from games.generation_runs where user_id = $1::uuid and created_at >= date_trunc('day', now())
-"""
-
-INSERT_RUN = """/* games:insert_generation_run */
-insert into games.generation_runs (user_id, subject_key, topic_key, requested, accepted, outcome, cost_usd)
-values ($1::uuid, $2, $3, $4, $5, $6, $7)
+ROOMS_GENERATED_TODAY = """/* games:rooms_generated_today */
+select count(*)::int from games.rooms
+where host_id = $1::uuid and created_at >= date_trunc('day', now())
+  and coalesce((scope ->> 'generated')::int, 0) > 0
 """
 
 SEEN = """/* games:seen */
@@ -150,16 +107,12 @@ CARD_FACTS_EXAMINER = """/* games:card_facts_examiner */
 select question_id::text as question_id, content, correct_option_id from games.examiner_mcq_items($1::uuid[])
 """
 
-CARD_FACTS_GAME = """/* games:card_facts_game */
-select question_id::text as question_id, content, answer_key
-from games.game_questions
-where question_id = any($1::uuid[]) and kind = 'mcq' and status = 'active'
-"""
-
+# D102: таңдалған нұсқа (option_id) да жазылады — типтік қателер мен эталон бағалау үшін.
 INSERT_ANSWERS_SOURCED = """/* games:insert_answers_sourced */
-insert into games.game_answer_log (room_id, user_id, question_id, correct, source)
-select $1::uuid, t.user_id, t.question_id, t.correct, t.source
-from unnest($2::uuid[], $3::uuid[], $4::boolean[], $5::text[]) as t(user_id, question_id, correct, source)
+insert into games.game_answer_log (room_id, user_id, question_id, correct, source, option_id)
+select $1::uuid, t.user_id, t.question_id, t.correct, t.source, t.option_id
+from unnest($2::uuid[], $3::uuid[], $4::boolean[], $5::text[], $6::text[])
+  as t(user_id, question_id, correct, source, option_id)
 """
 
 
@@ -168,9 +121,9 @@ from unnest($2::uuid[], $3::uuid[], $4::boolean[], $5::text[]) as t(user_id, que
 
 @dataclass(frozen=True)
 class DeckItem:
-    src: str          # game | examiner | generated
+    src: str          # examiner (game — ескі бөлмелер)
     id: str
-    topic: str        # масштабтағы тақырып кілті: §, дәуір аймағы не еркін тақырып
+    topic: str        # масштабтағы аймақ кілті (дәуір, тақырыпша не §)
     difficulty: int = 2
     format: str = "mcq"
 
@@ -188,7 +141,7 @@ class DeckItem:
 
 @dataclass
 class Deck:
-    """Бөлменің масштабы: тақырып кілттері мен атаулары (қозғалтқыштар үшін) және сұрақ сілтемелері."""
+    """Бөлменің масштабы: аймақ кілттері мен атаулары (қозғалтқыштар үшін) және сұрақ сілтемелері."""
 
     topic_ids: list[str]
     labels: list[str]
@@ -201,27 +154,16 @@ class Deck:
 
 
 def normalize_key(text: str | None, limit: int = 200) -> str:
-    """Кэш кілті: кіші әріп, тек сөздер, бір бос орын. «Excel  формулалары!» → «excel формулалары»."""
+    """Салыстыру кілті: кіші әріп, тек сөздер, бір бос орын. «Абылай  хан!» → «абылай хан»."""
     return " ".join(_WORD_RE.findall((text or "").casefold()))[:limit]
-
-
-def subject_slug(subject_key: str) -> str | None:
-    """«Қазақ тарихы», «Қазақстан тарихы» → history: банк пәнінің slug-ы (балама жазылу), болмаса None."""
-    return SUBJECT_ALIASES.get(normalize_key(subject_key, 80))
-
-
-def canonical_subject_key(subject_key: str) -> str:
-    """Кэш кілті: балама атаулар бір кілтке келеді («қазақ тарихы» → «қазақстан тарихы»)."""
-    slug = subject_slug(subject_key)
-    return SUBJECT_CANON.get(slug, subject_key) if slug else subject_key
 
 
 def clean_title(text: str | None, limit: int) -> str:
     return " ".join((text or "").split())[:limit]
 
 
-def stem_hash(stem: str) -> str:
-    return hashlib.sha256(normalize_key(stem, 2000).encode("utf-8")).hexdigest()
+def clean_query(text: str | None) -> str | None:
+    return clean_title(text, 200) or None
 
 
 def topic_words(query: str | None) -> list[str]:
@@ -240,7 +182,7 @@ def deck_size(min_bank: int) -> int:
 
 
 def regions(rows: Sequence[Mapping[str, Any]], *, max_regions: int = MAX_TOPICS) -> tuple[list[str], list[str], list[str]]:
-    """Банк сұрақтарын карта аймақтарына бөлу: дәуір бойынша (бір дәуір болса — тақырыпша бойынша). Ең үлкен
+    """Сұрақтарды карта аймақтарына бөлу: дәуір бойынша (бір дәуір болса — тақырыпша бойынша). Ең үлкен
     `max_regions − 1` топ өз аймағы, қалғаны «Аралас» аймағына қосылады. (кілттер, атаулар, әр жолдың кілті)."""
     def era_of(row: Mapping[str, Any]) -> str:
         return clean_title(row.get("era") or "", LABEL_CHARS)
@@ -265,6 +207,11 @@ def regions(rows: Sequence[Mapping[str, Any]], *, max_regions: int = MAX_TOPICS)
     return topic_ids, labels, [index.get(key_of(row), rest) for row in rows]
 
 
+def paragraph_label(row: Mapping[str, Any]) -> str:
+    title = clean_title(row.get("paragraph_title"), LABEL_CHARS)
+    return clean_title(f"§{row.get('paragraph_no')} {title}", LABEL_CHARS) if row.get("paragraph_no") else title
+
+
 def order_candidates(items: Sequence[DeckItem], seen: Mapping[str, Mapping[str, Any]], difficulty: int,
                      rng: random.Random) -> list[DeckItem]:
     """D45 реті: ойыншылар 14 күнде көрмегені, қиындығы жақыны, бұрын көрілгенінің ең ертедегісі, сосын кездейсоқ."""
@@ -275,17 +222,6 @@ def order_candidates(items: Sequence[DeckItem], seen: Mapping[str, Mapping[str, 
         return (bool(row.get("recent")), abs(item.difficulty - difficulty), seen_at is not None, stamp, rng.random())
 
     return sorted(items, key=key)
-
-
-def on_demand_enabled() -> bool:
-    return os.getenv(ON_DEMAND_ENV, "1").strip().lower() not in ("0", "false", "no", "off")
-
-
-def daily_limit() -> int:
-    try:
-        return max(0, int(os.getenv(DAILY_LIMIT_ENV, str(DEFAULT_DAILY_LIMIT))))
-    except ValueError:
-        return DEFAULT_DAILY_LIMIT
 
 
 def _json(value: Any) -> Any:
@@ -302,7 +238,7 @@ def sources_of(deck: Iterable[Mapping[str, Any]] | None) -> dict[str, str]:
     return {str(d["id"]): str(d["src"]) for d in deck or ()}
 
 
-# ------------------------------------------------------------------ D100: карта колодалары ($0 жолы)
+# ------------------------------------------------------------------ D100: карта колодалары ($0)
 
 CARD_DECKS = 3            # term_card: бөлмеге ең көбі 3 карта, ойын біреуін кездейсоқ таңдайды
 CARD_CANDIDATES = 12
@@ -319,12 +255,6 @@ FLAWS = (
     "Бүгінгі өмірмен байланысын дәлелдеу оңай емес.",
     "Оны білмейтін адам басқа оқиғамен шатастыруы мүмкін.",
 )
-_PARAGRAPH_PREFIX = re.compile(r"^§\s*\d+\s*[.)]?\s*")
-
-
-def strip_paragraph(label: str | None) -> str:
-    """«§12 Абылай хан» → «Абылай хан»: карта термині § нөмірінсіз."""
-    return clean_title(_PARAGRAPH_PREFIX.sub("", label or ""), TERM_CHARS)
 
 
 def group_concepts(rows: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
@@ -344,7 +274,7 @@ def group_concepts(rows: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
 
 
 def exam_concepts(rows: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """Емтихан банкінің жолдары: тақырыпша — термин (жоқ болса дәуір), дәуір — санат."""
+    """Банк жолдары: тақырыпша — термин (жоқ болса дәуір), дәуір — санат."""
     return group_concepts({"term": r.get("subtopic") or r.get("era"), "category": r.get("era") or "",
                            "src": "examiner", "id": r.get("question_id")} for r in rows)
 
@@ -396,24 +326,6 @@ def role_deck(concepts: Sequence[Mapping[str, Any]], facts: Mapping[str, str], s
     return {"title": ARCHIVE_TITLE, "text": ARCHIVE_TEXT.format(subject=subject or "Тарих"), "roles": roles}
 
 
-def card_from_row(fmt: str, row: Mapping[str, Any]) -> dict[str, Any] | None:
-    """Кэштегі (generated_questions) карта → ойын картасы. Пішіні бұзылса — None."""
-    content = _json(row.get("content")) or {}
-    key = _json(row.get("answer_key")) or {}
-    if fmt == "term_card":
-        term = clean_title(key.get("term") or content.get("term"), TERM_CHARS)
-        candidates = [clean_title(c, TERM_CHARS) for c in content.get("candidates") or [] if clean_title(c, TERM_CHARS)]
-        if not term or len(candidates) < 2:
-            return None
-        return {"term": term, "category": clean_title(content.get("category"), LABEL_CHARS), "candidates": candidates}
-    roles = [{k: clean_title(r.get(k), 240) for k in ("title", "strength", "flaw")}
-             for r in content.get("roles") or [] if isinstance(r, Mapping) and clean_title(r.get("title"), 60)]
-    if len(roles) < 2:
-        return None
-    return {"title": clean_title(content.get("title"), 120), "text": clean_title(content.get("scenario"), 600),
-            "roles": roles}
-
-
 def card_count(fmt: str, cards: Sequence[Mapping[str, Any]]) -> int:
     """Бөлмеге жететін элемент: term_card — ең үлкен үміткерлер тізімі, role_card — ең көп рөл."""
     if fmt == "term_card":
@@ -435,249 +347,144 @@ class BankShort(Exception):
 
 
 class GenerationLimit(Exception):
-    """Пайдаланушының бүгінгі генерация шегі бітті."""
+    """Пайдаланушының бүгінгі генерация шегі бітті (емтиханмен ортақ), ал банк ойынға жетпейді."""
 
 
 @dataclass
-class TopicPlan:
-    """«Кез келген тақырып» есебі: кэште, емтихан банкінде табылғаны және генерацияның тапшылығы."""
+class SubjectInfo:
+    subject_id: str
+    title: str
+    mcq: int
+    can_generate: bool
 
-    subject_key: str
-    topic_key: str
-    subject_title: str
-    topic_title: str
-    cached: list[dict[str, Any]]
-    examiner: list[dict[str, Any]]
-    deficit: int
-    format: str = "mcq"     # тапшылық осы пішінмен генерацияланады (ойынның DECK_FORMAT-ы)
-
-    @property
-    def found(self) -> int:
-        return len(self.cached) + len(self.examiner)
+    def to_json(self) -> dict[str, Any]:
+        return {"subject_id": self.subject_id, "title": self.title, "mcq": self.mcq, "can_generate": self.can_generate}
 
 
 class QuestionBank:
-    """Колода құрушы. Генерация тек `topic_deck`-те, тапшылыққа ғана, транзакциядан тыс (байланыс ұсталмайды)."""
+    """Колода құрушы. `examiner` — () -> ExaminerService (тестте — жалған): гибридті іздеу мен генерация сонда.
+    `rag` — оқулық базасы (оқулығы бар пәндер, § атаулары)."""
 
-    def __init__(self, pool: Any, *, gateway: Any, rng: random.Random, generator: Any = None) -> None:
+    def __init__(self, pool: Any, *, rag: Any, rng: random.Random, examiner: Any) -> None:
         self._pool = pool
-        self._gateway = gateway          # () -> LLMGateway | None
+        self._rag = rag
         self._rng = rng
-        self._generator = generator      # тесттер үшін: build_topic_mcq-тің орнына
+        self._examiner = examiner
 
-    async def bank_subjects(self) -> list[dict[str, Any]]:
+    async def _textbook_subjects(self) -> list[dict[str, Any]]:
+        return [dict(r) for r in await self._rag.fetch(RAG_SUBJECTS)]
+
+    async def subjects(self) -> list[SubjectInfo]:
+        """«Пәндер»: банкте тесті бар не RAG базасында оқулығы бар пәндер. Генерация — тек оқулығы барына."""
         async with self._pool.acquire() as conn:
-            rows = await conn.fetch(BANK_SUBJECTS)
-        return [{"subject_id": r["subject_id"], "title": r["title"], "mcq": int(r["mcq"]),
-                 "has_textbook": bool(r["has_textbook"])} for r in rows]
+            bank = [dict(r) for r in await conn.fetch(BANK_SUBJECTS)]
+        textbooks = await self._textbook_subjects()
+        generate = on_demand_enabled()
+        with_textbook = {r["subject_id"] for r in textbooks}
+        found = {r["subject_id"]: SubjectInfo(r["subject_id"], r["title"], int(r["mcq"]),
+                                              generate and r["subject_id"] in with_textbook) for r in bank}
+        for row in textbooks:
+            found.setdefault(row["subject_id"], SubjectInfo(row["subject_id"], row["title"], 0, generate))
+        return list(found.values())
 
-    async def paragraph_deck(self, conn: Any, subject_id: str, topic_ids: Sequence[str], labels: Sequence[str],
-                             *, min_bank: int) -> Deck:
-        """Оқулық §-тері: ойын банкі және §-ке байланған емтихан тесттері (көшірілмейді, тек сілтеме)."""
-        game = await conn.fetch(GAME_POOL, list(topic_ids), POOL_LIMIT)
-        exam = await conn.fetch(EXAMINER_POOL, subject_id, list(topic_ids), None, POOL_LIMIT)
-        items = [DeckItem("game", r["question_id"], r["topic_id"], int(r["difficulty"])) for r in game]
-        items += [DeckItem("examiner", r["question_id"], r["topic_id"], tier_difficulty(r["tier"])) for r in exam
-                  if r["topic_id"] in topic_ids]
-        if len(items) < min_bank:
-            raise BankShort(len(items), min_bank)
-        return Deck(list(topic_ids), list(labels), items)
+    async def _can_generate(self, subject_id: str) -> bool:
+        return on_demand_enabled() and subject_id in {r["subject_id"] for r in await self._textbook_subjects()}
 
-    async def bank_pool(self, subject_id: str, topic_query: str | None, limit: int) -> list[Any]:
+    async def _limit_reached(self, user_id: str, examiner: Any) -> bool:
+        """Күндік шек емтиханмен ортақ: емтиханның генерация сессиялары + ойынның генерацияланған бөлмелері."""
         async with self._pool.acquire() as conn:
-            return list(await conn.fetch(EXAMINER_POOL, subject_id, None, like_patterns(topic_query), limit))
+            rooms = int(await conn.fetchval(ROOMS_GENERATED_TODAY, user_id) or 0)
+        return rooms + await examiner.on_demand_used_today(user_id) >= on_demand_daily_limit()
 
-    async def bank_deck(self, subject_id: str, topic_query: str | None, *, min_bank: int) -> Deck:
-        """Дайын пән банкі: $0, LLM жоқ. Дәуірлер мен тақырыпшалар кезекпен; карта аймақтары — дәуірлер."""
-        rows = await self.bank_pool(subject_id, topic_query, deck_size(min_bank))
+    async def preview(self, user_id: str, subject_id: str, topic_query: str | None, *, needed: int) -> dict[str, Any]:
+        """Бөлме ашпай: банкте қанша табылады (метадерек, LLM мен вектор жоқ) және генерация керек пе."""
+        examiner = await self._examiner()
+        found = await examiner.assemble_mcqs(user_id, subject_id, clean_query(topic_query), PREVIEW_CAP,
+                                             bank_only=True, tiers=GAME_TIERS)
+        available = len(found.question_ids)
+        can_generate = await self._can_generate(subject_id)
+        deficit = max(0, needed - available) if can_generate else 0
+        return {"available": available, "needed": needed, "deficit": deficit, "generate": bool(deficit),
+                "ready": available >= needed or bool(deficit), "can_generate": can_generate}
+
+    async def subject_deck(self, user_id: str, subject_id: str, topic_query: str | None, *, min_bank: int) -> Deck:
+        """Тест колодасы: емтихан іздеуі (банк бірінші), жетпесе тек `min_bank`-қа дейін § мәтінінен генерация."""
+        examiner = await self._examiner()
+        query = clean_query(topic_query)
+        can_generate = await self._can_generate(subject_id)
+        limited = can_generate and await self._limit_reached(user_id, examiner)
+        fill_to = min_bank if can_generate and not limited else 0
+        # LLM шақырылуы мүмкін: games_svc байланысы бұл кезде ұсталмайды.
+        assembly = await examiner.assemble_mcqs(user_id, subject_id, query, deck_size(min_bank), tiers=GAME_TIERS,
+                                                fill_to=fill_to)
+        ids = list(dict.fromkeys(assembly.question_ids))
+        if len(ids) < min_bank:
+            if limited:
+                raise GenerationLimit()
+            raise BankShort(len(ids), min_bank)
+        async with self._pool.acquire() as conn:
+            meta = {r["question_id"]: dict(r) for r in await conn.fetch(EXAMINER_META, ids)}
+        rows = [meta[qid] for qid in ids if qid in meta]
         if len(rows) < min_bank:
             raise BankShort(len(rows), min_bank)
+        await self._label_paragraphs(rows)
         topic_ids, labels, keys = regions(rows)
         items = [DeckItem("examiner", r["question_id"], key, tier_difficulty(r["tier"])) for r, key in zip(rows, keys)]
-        query = clean_title(topic_query, 200) or None
-        return Deck(topic_ids, labels, items, {"topic_query": query})
+        return Deck(topic_ids, labels, items, {"topic_query": query, "generated": assembly.generated,
+                                               "from_bank": assembly.from_bank})
+
+    async def _label_paragraphs(self, rows: list[dict[str, Any]]) -> None:
+        """Дәуірі жоқ (генерацияланған) сұрақтың аймағы — оның §-і: «§12 Абылай хан»."""
+        bare = list(dict.fromkeys(r["topic_id"] for r in rows if not r.get("era") and r.get("topic_id")))
+        if not bare:
+            return
+        labels = {r["topic_id"]: paragraph_label(r) for r in await self._rag.fetch(RAG_PARAGRAPH_LABELS, bare)}
+        for row in rows:
+            if not row.get("era") and row.get("topic_id") in labels:
+                row["era"] = labels[row["topic_id"]]
+
+    # -------------------------------------------------------------- D100: карта колодалары ($0)
 
     @staticmethod
-    async def _bank_subject_id(conn: Any, subject_key: str) -> str | None:
-        """Еркін жазылған пән → банк пәнінің id-і (атауы не балама атауы сай келсе), болмаса None."""
-        bank = {normalize_key(r["title"], 80): r["subject_id"] for r in await conn.fetch(BANK_SUBJECTS)}
-        subject_id = bank.get(subject_key)
-        slug = subject_slug(subject_key)
-        if subject_id is None and slug:
-            subject_id = await conn.fetchval(SUBJECT_BY_SLUG, slug)
-        return subject_id if subject_id is not None and subject_id in bank.values() else None
-
-    # -------------------------------------------------------------- D100: карта колодалары
-
-    @staticmethod
-    async def _facts(conn: Any, picks: Sequence[tuple[str, str]]) -> dict[str, str]:
-        """Ұғымның бір тест дерегі (сұрақ — жауап): «Бункер» элементінің күшті жағы. Екі көзден, бір-бір сұраныс."""
+    async def _facts(conn: Any, question_ids: Sequence[str]) -> dict[str, str]:
+        """Ұғымның бір тест дерегі (сұрақ — жауап): «Бункер» элементінің күшті жағы."""
         facts: dict[str, str] = {}
-        exam = [qid for src, qid in picks if src == "examiner" and _uuid_like(qid)]
-        game = [qid for src, qid in picks if src == "game" and _uuid_like(qid)]
-        if exam:
-            for row in await conn.fetch(CARD_FACTS_EXAMINER, exam):
+        ids = [qid for qid in question_ids if _uuid_like(qid)]
+        if ids:
+            for row in await conn.fetch(CARD_FACTS_EXAMINER, ids):
                 text = fact_text(row["content"], str(row["correct_option_id"] or ""))
-                if text:
-                    facts[row["question_id"]] = text
-        if game:
-            for row in await conn.fetch(CARD_FACTS_GAME, game):
-                key = _json(row["answer_key"]) or {}
-                text = fact_text(row["content"], str(key.get("correct_option_id") or ""))
                 if text:
                     facts[row["question_id"]] = text
         return facts
 
-    async def _card_deck(self, conn: Any, concepts: list[dict[str, Any]], *, fmt: str, need: int, category: str,
-                         label: str, meta: Mapping[str, Any] | None = None) -> Deck:
-        if fmt == "term_card":
-            cards = term_cards(concepts, category, self._rng)
-        else:
-            chosen = concepts[:ROLE_CARDS]
-            facts = await self._facts(conn, [c["ids"][0] for c in chosen if c["ids"]])
-            cards = [role_deck(chosen, facts, category)] if chosen else []
-        count = card_count(fmt, cards)
-        if count < need:
-            raise BankShort(count, need, "элемент")
-        return Deck(["cards"], [clean_title(label, 120)], [], {"cards": cards, "card_count": count, **(meta or {})})
-
-    async def bank_cards(self, subject_id: str, topic_query: str | None, *, fmt: str, need: int) -> Deck:
-        """Пән банкі ($0): тақырыпшалар мен дәуірлер — карта ұғымдары."""
+    async def subject_cards(self, subject_id: str, topic_query: str | None, *, fmt: str, need: int) -> Deck:
+        """«Шпион» мен «Бункер»: банктің тақырыпшалары мен дәуірлері — ұғымдар. LLM жоқ."""
+        query = clean_query(topic_query)
         async with self._pool.acquire() as conn:
-            rows = await conn.fetch(EXAMINER_POOL, subject_id, None, like_patterns(topic_query), POOL_LIMIT)
+            rows = await conn.fetch(EXAMINER_POOL, subject_id, None, like_patterns(query), POOL_LIMIT)
             title = next((r["title"] for r in await conn.fetch(BANK_SUBJECTS) if r["subject_id"] == subject_id), "")
-            query = clean_title(topic_query, 200) or None
-            label = f"{title} · {query}" if query else title
-            return await self._card_deck(conn, exam_concepts(rows), fmt=fmt, need=need, category=title,
-                                         label=label or "Пән банкі", meta={"topic_query": query})
-
-    async def paragraph_cards(self, conn: Any, subject_id: str, topic_ids: Sequence[str], labels: Sequence[str],
-                              *, fmt: str, need: int) -> Deck:
-        """Оқулық §-тері ($0): § атаулары және §-ке байланған емтихан тесттерінің тақырыпшалары."""
-        label_of = dict(zip(topic_ids, labels))
-        game = await conn.fetch(GAME_POOL, list(topic_ids), POOL_LIMIT)
-        exam = await conn.fetch(EXAMINER_POOL, subject_id, list(topic_ids), None, POOL_LIMIT)
-        rows = [{"term": strip_paragraph(label_of.get(r["topic_id"])), "category": "", "src": "game",
-                 "id": r["question_id"]} for r in game]
-        rows += [{"term": r["subtopic"] or strip_paragraph(label_of.get(r["topic_id"])), "category": r["era"] or "",
-                  "src": "examiner", "id": r["question_id"]} for r in exam if r["topic_id"] in label_of]
-        rows += [{"term": strip_paragraph(label)} for label in labels]   # сұрағы жоқ § та ұғым
-        return await self._card_deck(conn, group_concepts(rows), fmt=fmt, need=need, category="Оқулық тақырыптары",
-                                     label=", ".join(strip_paragraph(x) for x in labels))
-
-    async def topic_cards(self, user_id: str, subject_text: str, topic_text: str, *, fmt: str, need: int,
-                          generate: bool = True) -> Deck:
-        """Еркін тақырып: кэш → сай банк пәні ($0) → бір генерация шақыруы (тек карта жоқ болса)."""
-        from .bank.topic import CARD_BATCH
-
-        subject_title, topic_title = clean_title(subject_text, 80), clean_title(topic_text, 200)
-        subject_key = canonical_subject_key(normalize_key(subject_title, 80))
-        topic_key = normalize_key(topic_title, 200)
-        label = f"{subject_title} · {topic_title}"
-        async with self._pool.acquire() as conn:
-            cached = [dict(r) for r in await conn.fetch(GENERATED_POOL, subject_key, topic_key, [fmt])]
-            cards = [c for c in (card_from_row(fmt, r) for r in cached) if c]
-            if card_count(fmt, cards) >= need:
-                return Deck(["cards"], [clean_title(label, 120)], [], {
-                    "cards": cards, "card_count": card_count(fmt, cards), "subject_title": subject_title,
-                    "topic_query": topic_title, "generated": 0, "from_cache": len(cards), "from_bank": 0})
-            patterns = like_patterns(topic_title)
-            subject_id = await self._bank_subject_id(conn, subject_key) if patterns else None
-            if subject_id is not None:
-                rows = await conn.fetch(EXAMINER_POOL, subject_id, None, patterns, POOL_LIMIT)
-                try:
-                    return await self._card_deck(conn, exam_concepts(rows), fmt=fmt, need=need,
-                                                 category=subject_title, label=label,
-                                                 meta={"subject_title": subject_title, "topic_query": topic_title,
-                                                       "generated": 0, "from_cache": 0, "from_bank": len(rows)})
-                except BankShort:
-                    pass
-        if not (generate and on_demand_enabled()):
-            raise BankShort(card_count(fmt, cards), need, "элемент")
-        plan = TopicPlan(subject_key, topic_key, subject_title, topic_title, cached, [], CARD_BATCH[fmt], fmt)
-        rows = await self._generate(user_id, plan)
-        cards += [c for c in (card_from_row(fmt, r) for r in rows) if c]
+            concepts = exam_concepts(rows)
+            if fmt == "term_card":
+                cards = term_cards(concepts, title, self._rng)
+            else:
+                chosen = concepts[:ROLE_CARDS]
+                facts = await self._facts(conn, [c["ids"][0][1] for c in chosen if c["ids"]])
+                cards = [role_deck(chosen, facts, title)] if chosen else []
         count = card_count(fmt, cards)
         if count < need:
             raise BankShort(count, need, "элемент")
-        return Deck(["cards"], [clean_title(label, 120)], [], {
-            "cards": cards, "card_count": count, "subject_title": subject_title, "topic_query": topic_title,
-            "generated": len(rows), "from_cache": len(cached), "from_bank": 0})
+        label = f"{title} · {query}" if query else title
+        return Deck(["cards"], [clean_title(label or "Пән", 120)], [],
+                    {"cards": cards, "card_count": count, "topic_query": query, "generated": 0})
 
-    async def topic_plan(self, subject_text: str, topic_text: str, *, fmt: str = "mcq") -> TopicPlan:
-        """1-қадам: кэш (сол пән мен тақырып; ойынның пішіні мен mcq) және емтихан банкі (пәннің атауы не балама
-        атауы банк пәніне сай келсе, кілт сөзбен). Тапшылық = TOPIC_TARGET − табылғаны, ең көбі MAX_GENERATE."""
-        from .bank.topic import MAX_GENERATE
-
-        subject_title, topic_title = clean_title(subject_text, 80), clean_title(topic_text, 200)
-        subject_key = canonical_subject_key(normalize_key(subject_title, 80))
-        topic_key = normalize_key(topic_title, 200)
-        formats = list(dict.fromkeys([fmt, "mcq"]))
-        async with self._pool.acquire() as conn:
-            cached = [dict(r) for r in await conn.fetch(GENERATED_POOL, subject_key, topic_key, formats)]
-            examiner: list[dict[str, Any]] = []
-            patterns = like_patterns(topic_title)
-            if patterns:
-                subject_id = await self._bank_subject_id(conn, subject_key)
-                if subject_id is not None:
-                    examiner = [dict(r) for r in await conn.fetch(EXAMINER_POOL, subject_id, None, patterns,
-                                                                    TOPIC_TARGET)]
-        found = len(cached) + len(examiner)
-        return TopicPlan(subject_key, topic_key, subject_title, topic_title, cached, examiner,
-                         min(MAX_GENERATE, max(0, TOPIC_TARGET - found)), fmt)
-
-    async def topic_deck(self, user_id: str, subject_text: str, topic_text: str, *, min_bank: int,
-                         fmt: str = "mcq") -> Deck:
-        """Еркін тақырып: банк бірінші, жетпесе тек тапшылық (ойынның пішінімен) генерацияланады да кэшке жазылады."""
-        plan = await self.topic_plan(subject_text, topic_text, fmt=fmt)
-        generated: list[dict[str, Any]] = []
-        if plan.deficit and on_demand_enabled():
-            try:
-                generated = await self._generate(user_id, plan)
-            except GenerationLimit:
-                if plan.found < min_bank:
-                    raise  # бар сұрақпен ойнауға жетпейді; жетсе — бармен басталады
-        items = [DeckItem("generated", r["question_id"], "topic", int(r["difficulty"]), str(r.get("format") or "mcq"))
-                 for r in plan.cached + generated]
-        items += [DeckItem("examiner", r["question_id"], "topic", tier_difficulty(r["tier"])) for r in plan.examiner]
-        if len(items) < min_bank:
-            raise BankShort(len(items), min_bank)
-        label = clean_title(f"{plan.subject_title} · {plan.topic_title}", 120)
-        return Deck(["topic"], [label], items, {
-            "subject_title": plan.subject_title, "topic_query": plan.topic_title,
-            "generated": len(generated), "from_cache": len(plan.cached), "from_bank": len(plan.examiner),
-        })
-
-    async def _generate(self, user_id: str, plan: TopicPlan) -> list[dict[str, Any]]:
-        from .bank.topic import BUILDERS, PROMPT_REFS
-
-        async with self._pool.acquire() as conn:
-            if await conn.fetchval(RUNS_TODAY, user_id) >= daily_limit():
-                raise GenerationLimit()
-            existing = [(_json(r["content"]) or {}, _json(r["answer_key"]) or {}) for r in plan.cached
-                        if (r.get("format") or "mcq") == plan.format]
-        gateway = self._gateway()
-        if gateway is None and self._generator is None:
-            return []
-        build = self._generator or BUILDERS[plan.format]
-        # Байланыс ұсталмайды: LLM шақыруы транзакция мен пулдан тыс.
-        batch = await build(gateway, plan.subject_title, plan.topic_title, plan.deficit, existing, self._rng)
-        rows: list[dict[str, Any]] = []
-        async with self._pool.acquire() as conn, conn.transaction():
-            for item in batch.items:
-                qid = await conn.fetchval(
-                    INSERT_GENERATED, plan.subject_key, plan.topic_key, plan.subject_title, plan.topic_title,
-                    stem_hash(str(item.content.get("stem") or "")), item.difficulty,
-                    json.dumps(item.content, ensure_ascii=False), json.dumps(item.answer_key),
-                    json.dumps({"explanation": item.explanation}, ensure_ascii=False),
-                    PROMPT_REFS[plan.format].version, batch.model, user_id, plan.format,
-                )
-                if qid:  # бір мәтін екі рет келсе (қатар генерация), кэште біреуі қалады
-                    rows.append({"question_id": qid, "difficulty": item.difficulty, "format": plan.format,
-                                 "content": item.content, "answer_key": item.answer_key})
-            await conn.execute(INSERT_RUN, user_id, plan.subject_key, plan.topic_key, max(1, batch.requested),
-                               len(rows), batch.outcome, batch.cost_usd)
-        return rows
+    async def card_preview(self, subject_id: str, topic_query: str | None, *, fmt: str, need: int) -> dict[str, Any]:
+        try:
+            deck = await self.subject_cards(subject_id, topic_query, fmt=fmt, need=need)
+            available = int(deck.meta["card_count"])
+        except BankShort as exc:
+            available = exc.found
+        return {"available": available, "needed": need, "deficit": 0, "generate": False, "ready": available >= need,
+                "can_generate": False, "unit": "cards"}
 
 
 class DeckQuestions:
@@ -695,7 +502,8 @@ class DeckQuestions:
     async def take(self, *, topic_ids: Sequence[str], difficulty: int, viewers: Sequence[str],
                    exclude: Sequence[str]) -> Any:
         wanted, skip = set(topic_ids), set(exclude)
-        pool = [i for i in self._items if i.topic in wanted and i.id not in skip and i.format in PLAYABLE_FORMATS]
+        pool = [i for i in self._items if i.topic in wanted and i.id not in skip and i.format in PLAYABLE_FORMATS
+                and i.src in ITEM_SOURCES]
         if not pool:
             return None
         viewers = [v for v in viewers if _uuid_like(v)]
@@ -714,9 +522,6 @@ class DeckQuestions:
         if item.src == "examiner":
             row = await self._conn.fetchrow(EXAMINER_ITEMS, [item.id])
             key = {"correct_option_id": row["correct_option_id"]} if row else {}
-        elif item.src == "generated":
-            row = await self._conn.fetchrow(GENERATED_ITEMS, [item.id])
-            key = (_json(row["answer_key"]) or {}) if row else {}
         else:
             row = await self._conn.fetchrow(GAME_ITEMS, [item.id])
             key = (_json(row["answer_key"]) or {}) if row else {}
@@ -725,22 +530,12 @@ class DeckQuestions:
         content = _json(row["content"]) or {}
         options = tuple({"id": str(o["id"]), "text": str(o["text"])} for o in content.get("options") or [])
         correct = str(key.get("correct_option_id") or "")
-        fmt = str((row.get("format") if item.src == "generated" else None) or item.format or "mcq")
-        explanation = str((row.get("explanation") if item.src == "generated" else None) or "")
         paragraph = row["paragraph"] if item.src == "game" else self._labels.get(item.topic, "")
         paragraph = clean_title(paragraph, LABEL_CHARS)
-        if fmt == "true_false_fix":
-            # D99: тұжырым дұрыс болса — түзету жоқ (correct бос), қате болса — түзету нұсқалардың бірі.
-            truth = bool(key.get("is_true"))
-            stem = str(content.get("statement") or content.get("stem") or "")
-            if not stem or len(options) < 2 or (not truth and correct not in {o["id"] for o in options}):
-                return None
-            return Question(item.id, item.topic, paragraph, item.difficulty, stem, options,
-                            "" if truth else correct, fmt, explanation, truth)
         if len(options) < 2 or correct not in {o["id"] for o in options}:
             return None
         return Question(item.id, item.topic, paragraph, item.difficulty, str(content.get("stem") or ""), options,
-                        correct, fmt, explanation)
+                        correct, item.format or "mcq")
 
 
 def _uuid_like(value: str) -> bool:

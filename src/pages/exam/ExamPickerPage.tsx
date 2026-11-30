@@ -1,6 +1,7 @@
 // «Не бойынша тапсырасыз?» (дизайн: ExamPicker.dc.html, D93): емтихан — пән бойынша жалпы тестілеу.
 // Оқушы не мұғалім пәнді таңдап, тақырыпты өзі жазады. Іздеу де, сынып та жоқ: деңгей басталғанда платформа
 // тақырыпқа сай мәтінді дерекқордан өзі алады, ал банкте сұрақ жетпесе, тапсырмалар генерацияланады.
+// D102: тақырып міндетті емес — бос қалса, бүкіл пән (ойындағы «Пәндер» сияқты).
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -33,7 +34,7 @@ export default function ExamPickerPage() {
   }, [subjects.data, subjectId]);
 
   const clean = topic.trim().replace(/\s+/g, ' ');
-  const ready = Boolean(subjectId) && clean.length >= 2;
+  const ready = Boolean(subjectId) && clean.length !== 1;
   const subjectTitle = subjects.data?.find((s) => s.subject_id === subjectId)?.title;
 
   const apply = (event?: FormEvent) => {
@@ -49,7 +50,7 @@ export default function ExamPickerPage() {
       footer={
         <>
           <span className="text-center text-[13px] text-bl-ink2">
-            Таңдалды: {subjectTitle && clean ? `${subjectTitle} · ${clean}` : '—'}
+            Таңдалды: {subjectTitle ? `${subjectTitle} · ${clean || 'бүкіл пән'}` : '—'}
           </span>
           <Button onClick={() => apply()} disabled={!ready}>
             Деңгей таңдауға өту
@@ -97,7 +98,7 @@ export default function ExamPickerPage() {
           </label>
           <TextInput
             id="picker-topic"
-            placeholder="Тақырыпты жазыңыз"
+            placeholder="Тақырып (міндетті емес): бос қалса, бүкіл пән"
             value={topic}
             maxLength={MAX_TOPIC_CHARS}
             autoComplete="off"
@@ -105,7 +106,7 @@ export default function ExamPickerPage() {
             className="h-12 text-[15px]"
           />
           <p className="m-0 text-sm leading-[1.4] text-bl-ink2">
-            Тапсырмалар осы тақырып бойынша дерекқордағы оқулық мәтінінен құрылады.
+            Тапсырмалар осы тақырып бойынша дерекқордағы оқулық мәтінінен құрылады. Бос қалса — бүкіл пән бойынша.
           </p>
         </Section>
       </form>

@@ -7,20 +7,16 @@
 from __future__ import annotations
 
 import json
-import random
 import unittest
 import uuid
-from types import SimpleNamespace
 from unittest import mock
 
-from app.games import provider as P
-from app.games.bank.topic import MAX_GENERATE, TopicBatch, TopicItem, TopicTFF, TopicTFFBatch, build_topic_tff
-from app.games.dto import ActionRequest, PreviewRequest
+from app.games.dto import ActionRequest
 from app.games.engines import ENGINES, MIN_BANK, MODES, auction, deck_format, escape_room, fact_check
 from app.games.engines.base import GameRuleError, Question
 from tests.test_games_engines import OPTIONS, FakeQuestions, assert_no_secrets, ctx, players, run, wrong
-from tests.test_games_unified_bank import HISTORY, UnifiedCase, exam_rows
-from tests.test_games_service import HOST
+from tests.test_games_service import HOST, SUBJECT, exam_rows
+from tests.test_games_unified_bank import SubjectCase
 
 
 def act(engine, state, uid, action, seconds=1):
@@ -266,118 +262,54 @@ class EscapeRoomTests(unittest.TestCase):
         self.assertIsNone(escape_room.private_view(out.state, "u0")["challenge"])
 
 
-# ------------------------------------------------------------------ сервис: $0 бастау, кэш, балама атау
+# ------------------------------------------------------------------ сервис: «Пәндер» банкінен $0 бастау (D102)
 
 
-class TffGenerator:
-    def __init__(self) -> None:
-        self.calls: list[int] = []
-
-    async def __call__(self, gateway, subject, topic, count, existing, rng):
-        self.calls.append(count)
-        items = [TopicItem(2, {"stem": f"{topic}: {len(existing) + i}-тұжырым.", "options": OPTIONS[:3]},
-                           {"is_true": i % 2 == 0, "correct_option_id": "" if i % 2 == 0 else "b"}, "Түсіндірме.")
-                 for i in range(count)]
-        return TopicBatch(items=items, requested=count, cost_usd=0.001, model="small")
-
-
-class Phase2ServiceTests(UnifiedCase):
+class Phase2ServiceTests(SubjectCase):
     def act(self, view, **action):
         return run(self.service.act(HOST, view["room"]["room_id"],
                                     ActionRequest(client_request_id=uuid.uuid4(), **action)))
 
     def assert_clean_broadcasts(self):
         text = json.dumps([b["public"] for b in self.db.broadcasts], ensure_ascii=False)
-        for key in ('"correct"', '"answer_key"', '"secret"', '"challenge"'):
+        for key in ('"correct"', '"answer_key"', '"secret"', '"challenge"', '"shown"'):
             self.assertNotIn(key, text)
         live = [b["public"] for b in self.db.broadcasts if (b["public"].get("public") or {}).get("phase") == "question"]
         self.assertTrue(live)
         self.assertNotIn('"truth"', json.dumps(live, ensure_ascii=False))   # шындық тек раундтан кейін
 
     def test_three_games_start_from_bank_at_zero_cost(self):
-        self.db.exam_pool = exam_rows(HISTORY, 60)
-        view = self.create(game="auction", source="bank", subject_id=HISTORY)
+        self.db.exam_pool = exam_rows(SUBJECT, 60)
+        view = self.create(game="auction")
         self.assertEqual((view["public"]["phase"], view["public"]["question"]), ("bet", None))
         view = self.act(view, type="bet", amount=200)
         self.assertTrue(view["public"]["question"]["stem"].startswith("Емтихан сұрағы"))
         self.assertEqual(view["private"]["my_bet"], 200)
 
-        view = self.create(game="fact_check", source="bank", subject_id=HISTORY)
+        view = self.create(game="fact_check")
         statement = view["public"]["statement"]
         self.assertTrue(statement["stem"].startswith("Емтихан сұрағы"))
         view = self.act(view, type="verdict", choice="false", option=statement["options"][0]["id"])
         self.assertEqual(view["public"]["phase"], "reveal")
+        self.assertIn((HOST, statement["qid"], statement["options"][0]["id"]), self.db.options)  # таңдаған түзету
 
-        view = self.create(game="escape_room", source="bank", subject_id=HISTORY)
+        view = self.create(game="escape_room")
         self.assertIsNotNone(view["private"]["challenge"])
-        view = self.act(view, type="answer", option="c")                      # FakeDB: емтихан кілті — "c"
+        view = self.act(view, type="answer", option="b")                      # FakeDB: емтихан кілті — "b"
         self.assertEqual(view["private"]["solved"], 1)
-        self.assertEqual((self.gateway.calls, self.generator.calls), ([], []))  # $0
+        self.assertEqual((self.gateway.calls, self.examiner.generated), ([], []))   # $0
         self.assert_clean_broadcasts()
 
-    def test_fact_check_topic_generates_only_true_false_fix_deficit_then_caches(self):
-        self.service._bank._generator = generator = TffGenerator()
-        view = self.create(game="fact_check", source="topic", subject_text="Әдебиет", topic_query="Абай өлеңдері")
-        self.assertEqual(generator.calls, [P.TOPIC_TARGET])
-        self.assertEqual({g["format"] for g in self.db.generated}, {"true_false_fix"})
-        self.assertEqual({d.get("f") for d in self.scope(view)["deck"]}, {"true_false_fix"})
-        self.assertIsNotNone(view["public"]["statement"])
-        self.create(game="fact_check", source="topic", subject_text="әдебиет", topic_query="Абай өлеңдері!")
-        self.assertEqual(generator.calls, [P.TOPIC_TARGET])                   # кэш: екінші шақыру жоқ
 
-    def test_cached_mcq_counts_for_the_new_games(self):
-        self.create(game="baige", source="topic", subject_text="Информатика", topic_query="Excel")
-        self.assertEqual(self.generator.calls, [P.TOPIC_TARGET])
-        for game in ("fact_check", "escape_room", "auction"):
-            self.create(game=game, source="topic", subject_text="Информатика", topic_query="Excel")
-        self.assertEqual(self.generator.calls, [P.TOPIC_TARGET])              # mcq кэші $0 түрленеді
+class BelievedOptionTests(unittest.TestCase):
+    """D102: «Сенемін — Сенбеймін» журналы оқушы дұрыс деп санаған нұсқаны жазады."""
 
-    def test_subject_aliases_map_to_the_history_bank(self):
-        self.db.exam_pool = exam_rows(HISTORY, 30, eras=("Түрік қағанаты",))
-        for title in ("Қазақ тарихы", "ҚАЗАҚСТАН  тарихы"):
-            view = self.create(game="fact_check", source="topic", subject_text=title, topic_query="Түрік қағанаты")
-            self.assertEqual(self.scope(view)["from_bank"], P.TOPIC_TARGET)
-        self.db.bank[0]["title"] = "Тарих (Қазақстан)"                        # атауы басқа — slug бойынша
-        data = run(self.service.preview(PreviewRequest(game_type="escape_room", source="topic",
-                                                       subject_text="Қазақ тарихы", topic_query="Түрік қағанаты")))
-        self.assertEqual((data["from_bank"], data["generate"]), (P.TOPIC_TARGET, False))
-        self.assertEqual(self.generator.calls, [])
-
-    def test_alias_helpers(self):
-        self.assertEqual(P.subject_slug("Қазақ  тарихы"), "history")
-        self.assertEqual(P.canonical_subject_key("қазақ тарихы"), "қазақстан тарихы")
-        self.assertEqual(P.subject_slug("Әлем тарихы"), "world_history")
-        self.assertIsNone(P.subject_slug("Информатика"))
-        self.assertEqual(P.canonical_subject_key("информатика"), "информатика")
-
-
-class TffBuilderTests(unittest.TestCase):
-    @staticmethod
-    def item(i: int, **extra) -> TopicTFF:
-        data = {"statement": f"Абай Құнанбайұлы {1845 + i} жылы туған.", "is_true": i % 2 == 0,
-                "fixes": [f"{1840 + i}", f"{1850 + i}", f"{1860 + i}"], "correct_fix_index": -1 if i % 2 == 0 else 2,
-                "difficulty": 1, "explanation": "Абай 1845 жылы Шыңғыстауда туған."} | extra
-        return TopicTFF(**data)
-
-    def test_builder_checks_maps_fix_and_caps(self):
-        items = [self.item(i) for i in range(4)] + [self.item(9, fixes=["1", "2"]), self.item(0)]
-        items += [self.item(10 + i) for i in range(30)]
-        calls = []
-
-        async def complete(task, prompt, messages, *, schema=None, variant=None):
-            calls.append((variant, prompt.id, messages[-1].content))
-            return SimpleNamespace(parsed=TopicTFFBatch(items=items), outcome="ok", cost_usd=0.01, model="mini")
-
-        batch = run(build_topic_tff(SimpleNamespace(complete=complete), "Әдебиет", "Абай", 25, [], random.Random(1)))
-        self.assertEqual(batch.requested, MAX_GENERATE)
-        self.assertEqual(len(batch.items) + batch.rejected, MAX_GENERATE)
-        self.assertEqual(batch.rejected, 2)                                   # 2 түзету + қайталау
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(calls[0][:2], ("game_topic_mcq", "games.bank.topic_true_false_fix"))
-        false = batch.items[1]
-        fix = next(o["text"] for o in false.content["options"] if o["id"] == false.answer_key["correct_option_id"])
-        self.assertEqual(fix, "1861")
-        self.assertEqual(batch.items[0].answer_key, {"is_true": True, "correct_option_id": ""})
+    def test_true_logs_the_shown_option_false_logs_the_fix(self):
+        key = {"truth": False, "fix": "b", "explanation": "", "shown": "c"}
+        self.assertEqual(fact_check.believed(key, {"choice": "true"}), "c")        # алдағышқа сенді
+        self.assertEqual(fact_check.believed(key, {"choice": "false", "option": "b"}), "b")
+        self.assertIsNone(fact_check.believed(key, None))
+        self.assertIsNone(fact_check.believed(key | {"shown": None}, {"choice": "true"}))  # дайын тұжырым
 
 
 if __name__ == "__main__":

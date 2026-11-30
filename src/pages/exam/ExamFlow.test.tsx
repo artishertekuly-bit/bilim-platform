@@ -103,6 +103,26 @@ describe('Емтихан: пән + тақырып → деңгей', () => {
     expect(api.startByTopic).toHaveBeenCalledWith('kz-history', 'Түрік қағанаты', 2);
   });
 
+  it('D102: тақырып бос қалса — бүкіл пән бойынша деңгей', async () => {
+    renderAt('/exam/picker');
+    fireEvent.click(await screen.findByRole('radio', { name: 'Тарих' }));
+    expect(screen.getByText('Таңдалды: Тарих · бүкіл пән')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Деңгей таңдауға өту' }));
+
+    expect(await screen.findByRole('heading', { name: 'Деңгейді таңдаңыз' })).toBeInTheDocument();
+    expect(screen.getByText('Тарих · бүкіл пән')).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: /^Білу/ }));
+    expect(await screen.findByText('Сессия: sess-1')).toBeInTheDocument();
+    expect(api.startByTopic).toHaveBeenCalledWith('kz-history', '', 1);
+  });
+
+  it('бір әріпті тақырып қабылданбайды', async () => {
+    renderAt('/exam/picker');
+    fireEvent.click(await screen.findByRole('radio', { name: 'Тарих' }));
+    fireEvent.change(screen.getByLabelText('Тақырып'), { target: { value: ' a ' } });
+    expect(screen.getByRole('button', { name: 'Деңгей таңдауға өту' })).toBeDisabled();
+  });
+
   it('сақталған таңдаумен /exam бірден деңгей карталарын көрсетеді', async () => {
     renderAt('/exam/picker');
     fireEvent.click(await screen.findByRole('radio', { name: 'Тарих' }));

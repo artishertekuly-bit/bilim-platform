@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 from app.examiner.session.input_filter import ModerationSchema
+from app.examiner.session.retrieval import McqAssembly
 from app.games.dto import ActionRequest, CreateRoomRequest
 from app.games.errors import GamesError
 from app.games.judge import JudgeVerdict, SideScore
@@ -21,10 +22,66 @@ T0 = datetime(2026, 11, 25, 9, 0, tzinfo=timezone.utc)
 SUBJECT = str(uuid.uuid4())
 HOST, MATE, STRANGER, TEACHER = (str(uuid.uuid4()) for _ in range(4))
 CLASS = str(uuid.uuid4())
+OPTIONS = [{"id": x, "text": x.upper()} for x in "abcd"]
 
 
 def run(coro):
     return asyncio.run(coro)
+
+
+def exam_rows(subject: str, n: int, *, eras=("Ежелгі дәуір", "Орта ғасырлар", "Жаңа заман"), topic=None,
+              tier=None) -> list[dict]:
+    """Емтихан банкінің жолдары (импортталған): дәуір мен тақырыпшасы бар, §-ке байланбаған."""
+    return [{"question_id": str(uuid.uuid4()), "topic_id": topic, "era": eras[i % len(eras)],
+             "subtopic": f"Тақырыпша {i % 5}", "tier": tier or ("X1" if i % 2 else "X2"), "subject": subject,
+             "origin": "imported"}
+            for i in range(n)]
+
+
+def matches(row: dict, query: str | None) -> bool:
+    """Жалған метадерек іздеуі: тақырып сөздерінің түбірі дәуір не тақырыпшада кездессе."""
+    stems = [w[:5] for w in (query or "").casefold().split() if len(w) >= 3]
+    text = f"{row.get('era') or ''} {row.get('subtopic') or ''}".casefold()
+    return not stems or any(s in text for s in stems)
+
+
+class FakeExaminer:
+    """ExaminerService-тің ойынға керек бөлігі (D102): гибридті іздеу мен тапшылыққа ғана генерация.
+    Генерация сұрақты банкке (db.exam_pool) жазады — §-ке байланған, дәуірі жоқ, нақты банктегідей."""
+
+    def __init__(self, db: "FakeDB") -> None:
+        self.db = db
+        self.calls: list[dict] = []
+        self.generated: list[int] = []
+        self.used_today = 0
+
+    async def assemble_mcqs(self, student_id, subject_id, query_text, count, *, bank_only=False, tiers=None,
+                            taken=(), lang="kk", fill_to=None):
+        self.calls.append({"subject": subject_id, "query": query_text, "count": count, "bank_only": bank_only,
+                           "fill_to": fill_to})
+        pool = [r for r in self.db.exam_pool if r["subject"] == subject_id and (tiers is None or r["tier"] in tiers)
+                and matches(r, query_text)]
+        chosen = [r["question_id"] for r in pool[:count]]
+        from_bank, generated = len(chosen), 0
+        if not bank_only:
+            missing = max(0, min(count, count if fill_to is None else fill_to) - from_bank)
+            if missing:
+                fresh = [{"question_id": str(uuid.uuid4()), "topic_id": "hist8#§5", "era": None, "subtopic": None,
+                          "tier": "X1", "subject": subject_id, "origin": "generated"} for _ in range(missing)]
+                self.db.exam_pool += fresh
+                self.generated.append(missing)
+                chosen += [r["question_id"] for r in fresh]
+                generated = missing
+        return McqAssembly(tuple(chosen), from_bank, generated, not (query_text or "").strip())
+
+    async def on_demand_used_today(self, student_id):
+        return self.used_today
+
+
+def examiner_factory(fake: FakeExaminer):
+    async def factory():
+        return fake
+    return factory
 
 
 class FakeDB:
@@ -47,6 +104,12 @@ class FakeDB:
         self.classes = {CLASS: TEACHER}
         self.members = {(CLASS, HOST)}
         self.names = {HOST: "Әлия Серікқызы Нұрова", MATE: "Дәулет", STRANGER: "Бөтен"}
+        # D102: емтихан банкі (көпір) және RAG базасындағы оқулықтар.
+        self.exam_pool: list[dict] = []
+        self.bank = [{"subject_id": SUBJECT, "title": "Қазақстан тарихы"}]
+        self.textbooks = {SUBJECT: "Қазақстан тарихы"}
+        self.rooms_generated_today = 0
+        self.options: list = []
 
     def add_questions(self, n: int = 40, topics=("t1", "t2"), debate: int = 2) -> None:
         options = [{"id": x, "text": x.upper()} for x in "abcd"]
@@ -75,27 +138,40 @@ class FakeDB:
         self.calls.append(name)
         return getattr(self, "q_" + name)(*args)
 
-    def _counts(self, t):
-        return {"topic_id": t,
-                "mcq": sum(1 for q in self.questions if q["topic_id"] == t and q["kind"] == "mcq"),
-                "debate": sum(1 for q in self.questions if q["topic_id"] == t and q["kind"] == "debate_topic")}
+    # RAG базасы: оқулығы бар пәндер, § атаулары
+    def q_rag_subjects(self):
+        return [{"subject_id": s, "title": t} for s, t in self.textbooks.items()]
 
-    # RAG базасы: § метадерегі
-    def q_scope_check_paragraphs(self, subject, book, topic_ids):
-        return [dict(self.paragraphs[t]) for t in topic_ids
-                if t in self.paragraphs and subject == SUBJECT and book == "hist8"]
+    def q_rag_paragraph_labels(self, topic_ids):
+        return [{"topic_id": t, "paragraph_no": "5", "paragraph_title": "Абылай хан"} for t in topic_ids]
 
-    def q_scope_paragraphs(self, topic_ids):
-        return [{"subject_id": SUBJECT, "subject": "Қазақстан тарихы", "sort_order": 1, "book": "hist8",
-                 "book_title": "8-сынып", "grade": 8, "chapter_no": "1", "chapter": "I тарау", "sort_no": int(t[1]),
-                 **self.paragraphs[t]} for t in ("t1", "t2") if t in topic_ids]
+    # Supabase: емтихан банкінің оқу көпірі (games.examiner_*)
+    def q_bank_subjects(self):
+        return [b | {"mcq": sum(1 for r in self.exam_pool if r["subject"] == b["subject_id"])} for b in self.bank]
 
-    # Supabase: сұрақ саны
-    def q_scope_check_counts(self, topic_ids):
-        return [self._counts(t) for t in topic_ids]
+    def q_examiner_pool(self, subject, topics, patterns, limit):
+        rows = [r for r in self.exam_pool if (subject is None or r["subject"] == subject)
+                and (topics is None or r["topic_id"] in topics)]
+        if patterns:
+            stems = [p.strip("%") for p in patterns]
+            rows = [r for r in rows if any(s in f"{r['era'] or ''} {r['subtopic'] or ''}".lower() for s in stems)]
+        return rows[:limit]
 
-    def q_scope_counts(self):
-        return [self._counts(t) for t in ("t1", "t2")]
+    def _exam_item(self, row):
+        return row | {"content": {"stem": f"Емтихан сұрағы {row['question_id'][:4]}?", "options": OPTIONS},
+                      "correct_option_id": "b"}
+
+    def q_examiner_meta(self, ids):
+        return [dict(r) for r in self.exam_pool if r["question_id"] in ids]
+
+    def q_examiner_items(self, ids):
+        return next((self._exam_item(r) for r in self.exam_pool if r["question_id"] in ids), None)
+
+    def q_card_facts_examiner(self, ids):
+        return [self._exam_item(r) for r in self.exam_pool if r["question_id"] in ids]
+
+    def q_rooms_generated_today(self, uid):
+        return self.rooms_generated_today
 
     def q_display_name(self, uid):
         return self.names.get(uid)
@@ -184,25 +260,16 @@ class FakeDB:
     def q_insert_answers(self, room_id, users, qids, corrects):
         self.answers += list(zip(users, qids, corrects))
 
-    # D98: колода (deck) жолы — ойын банкі мен емтихан банкінің көпірі.
-    exam_pool: list[dict] = []
-
-    def q_game_pool(self, topics, limit):
-        return [{"question_id": q["question_id"], "topic_id": q["topic_id"], "difficulty": q["difficulty"]}
-                for q in self.questions if q["kind"] == "mcq" and q["topic_id"] in topics][:limit]
-
-    def q_examiner_pool(self, subject, topics, patterns, limit):
-        return [r for r in self.exam_pool if topics is None or r["topic_id"] in topics][:limit]
-
     def q_game_items(self, ids):
         return next((q for q in self.questions if q["question_id"] in ids and q["kind"] == "mcq"), None)
 
     def q_seen(self, viewers, ids):
         return []
 
-    def q_insert_answers_sourced(self, room_id, users, qids, corrects, sources):
+    def q_insert_answers_sourced(self, room_id, users, qids, corrects, sources, options):
         self.answers += list(zip(users, qids, corrects))
         self.sources = getattr(self, "sources", []) + list(sources)
+        self.options += list(zip(users, qids, options))
 
     def q_insert_debate_entry(self, room_id, uid, round_no, text, moderation, alert_id):
         self.entries.append((uid, round_no, text, moderation, alert_id))
@@ -284,13 +351,16 @@ class ServiceCase(unittest.TestCase):
     def setUp(self) -> None:
         self.now = T0
         self.db = FakeDB(lambda: self.now)
-        self.db.add_questions()
+        self.db.add_questions()           # ескі (D98-ге дейінгі) дебат бөлмесі үшін
+        self.db.exam_pool = exam_rows(SUBJECT, 40)
         self.gateway = FakeGateway()
+        self.examiner = FakeExaminer(self.db)
         self.service = GamesService(FakePool(self.db), gateway=self.gateway, clock=lambda: self.now,
-                                    rng=random.Random(5))
+                                    rng=random.Random(5), examiner=examiner_factory(self.examiner))
 
-    def create(self, game="baige", mode="multi", user=HOST, role="student", topics=("t1", "t2"), settings=None):
-        req = CreateRoomRequest(game_type=game, mode=mode, subject_id=SUBJECT, book="hist8", topic_ids=list(topics),
+    def create(self, game="baige", mode="multi", user=HOST, role="student", topic=None, settings=None,
+               subject=SUBJECT):
+        req = CreateRoomRequest(game_type=game, mode=mode, subject_id=subject, topic_query=topic,
                                 settings=settings or {})
         return run(self.service.create_room(user, role, req))
 
@@ -313,12 +383,14 @@ class RoomTest(ServiceCase):
         with self.assertRaises(GamesError) as err:
             self.create(game="conquest", mode="bot")
         self.assertEqual(err.exception.code, "INVALID_MODE")
+        self.db.textbooks = {}   # оқулығы жоқ пән: тек банк, генерация жоқ
         with self.assertRaises(GamesError) as err:
-            self.create(topics=("t1", "t9"))
-        self.assertEqual(err.exception.code, "INVALID_SCOPE")
-        with self.assertRaises(GamesError) as err:
-            self.create(topics=("t3",))
+            self.create(topic="Жоңғар шапқыншылығы")
         self.assertEqual(err.exception.code, "BANK_EMPTY")
+        self.assertEqual(self.examiner.generated, [])
+        with self.assertRaises(GamesError) as err:
+            self.create(subject="not-a-uuid")
+        self.assertEqual(err.exception.status, 404)
         with self.assertRaises(GamesError) as err:
             self.create(user=HOST, role="parent")
         self.assertEqual(err.exception.status, 403)
@@ -412,10 +484,15 @@ class RoomTest(ServiceCase):
         run(self.service.leave(HOST, host_room))
         self.assertEqual(self.db.rooms[host_room]["status"], "abandoned")
 
-    def test_scopes(self):
-        subjects = run(self.service.scopes())
-        self.assertEqual(subjects[0]["books"][0]["paragraphs"][0]["label"], "§1 Тақырып 1")
-        self.assertEqual(subjects[0]["books"][0]["paragraphs"][0]["mcq"], 20)
+    def test_subjects_merge_bank_and_textbooks(self):
+        world, info = str(uuid.uuid4()), str(uuid.uuid4())
+        self.db.bank.append({"subject_id": world, "title": "Дүниежүзі тарихы"})   # банкі бар, оқулығы жоқ
+        self.db.textbooks[info] = "Информатика"                                   # оқулығы бар, банкі бос
+        subjects = {s["subject_id"]: s for s in run(self.service.subjects())}
+        self.assertEqual(subjects[SUBJECT], {"subject_id": SUBJECT, "title": "Қазақстан тарихы", "mcq": 40,
+                                             "can_generate": True})
+        self.assertEqual((subjects[world]["mcq"], subjects[world]["can_generate"]), (0, False))
+        self.assertEqual((subjects[info]["mcq"], subjects[info]["can_generate"]), (0, True))
 
 
 class TimerTest(ServiceCase):
@@ -446,10 +523,20 @@ class TimerTest(ServiceCase):
 
 
 class DebateServiceTest(ServiceCase):
+    """D102: дебат уақытша жабық — жаңа бөлме ашылмайды, бұрын ашылған бөлме бұрынғыша ойналып, аяқталады."""
+
+    def test_new_debate_rooms_are_closed(self):
+        with self.assertRaises(GamesError) as err:
+            self.create(game="debate")
+        self.assertEqual((err.exception.status, err.exception.code), (409, "GAME_UNAVAILABLE"))
+
     def start_debate(self):
         self.db.members.add((CLASS, MATE))
-        room_id = self.create(game="debate")["room"]["room_id"]
-        run(self.service.join(MATE, "student", self.db.rooms[room_id]["join_code"]))
+        scope = json.dumps({"subject_id": SUBJECT, "book": "hist8", "topic_ids": ["t1", "t2"],
+                            "labels": ["§1 Тақырып 1", "§2 Тақырып 2"]}, ensure_ascii=False)
+        room_id = self.db.q_insert_room("debate", "multi", HOST, "student", scope, "{}", "DB8TE2", "lobby")["room_id"]
+        self.db.q_insert_player(room_id, HOST, 0, "Әлия Серікқызы")
+        run(self.service.join(MATE, "student", "DB8TE2"))
         run(self.service.start(HOST, room_id))
         return room_id
 

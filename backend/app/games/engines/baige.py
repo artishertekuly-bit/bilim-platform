@@ -145,7 +145,7 @@ def _resolve(state: dict[str, Any], ctx: Ctx) -> tuple[list[AnswerLog], dict[str
         option = question["answers"].get(uid)
         stats = state["stats"][uid]
         correct = option == question["correct"]
-        log.append(AnswerLog(question["qid"], uid, correct if option is not None else None))
+        log.append(AnswerLog(question["qid"], uid, correct if option is not None else None, option))
         if correct:
             stats["unbanked"] += state["value"]
             stats["correct"] += 1

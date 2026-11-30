@@ -5,7 +5,7 @@
 дұрыс түзету — тағы +50. Тексеру тек кодпен ($0, LLM жоқ). Раундтан кейін түсіндірме ашылады.
 
 Тұжырымның көзі:
-  true_false_fix — «Кез келген тақырып» кэшіндегі дайын тұжырым (games.generated_questions);
+  true_false_fix — дайын тұжырым (D99; D102-ден бері колодада тек тест бар, пішін болашаққа қалды);
   mcq            — кез келген колоданың тесті, $0: шамамен 50% раундта сұрақ дұрыс жауабымен (шын тұжырым),
                    қалғанында сенімді алдағышпен (жалған) беріледі. Шындық пен түзету тек серверде.
 """
@@ -64,6 +64,7 @@ def make_statement(question: Question, ctx: Ctx, to: Sequence[str]) -> dict[str,
     """Сұрақтан раундтың тұжырымы. Шындық, түзету мен түсіндірме `answer_key` ішінде — клиентке бармайды."""
     options = [dict(o) for o in question.options]
     claim: str | None = None
+    shown_id: str | None = None   # D102: тесттен жасалған тұжырымның нұсқасы — «Сенемін» деген оқушының таңдауы
     if question.format == "true_false_fix":
         truth = bool(question.truth)
         fix = None if truth else question.correct
@@ -75,6 +76,7 @@ def make_statement(question: Question, ctx: Ctx, to: Sequence[str]) -> dict[str,
         truth = not wrong or ctx.rng.random() < TRUE_SHARE
         shown = right_option if truth else ctx.rng.choice(wrong)
         claim = shown["text"]
+        shown_id = shown["id"]
         options = [o for o in options if o["id"] != shown["id"]]
         fix = None if truth else question.correct
         explanation = question.explanation or f"Дұрыс жауап: {right_option['text']}"
@@ -86,7 +88,7 @@ def make_statement(question: Question, ctx: Ctx, to: Sequence[str]) -> dict[str,
         "stem": question.stem,
         "claim": claim,
         "options": options[:MAX_FIXES],
-        "answer_key": {"truth": truth, "fix": fix, "explanation": explanation},
+        "answer_key": {"truth": truth, "fix": fix, "explanation": explanation, "shown": shown_id},
         "to": list(to),
         "deadline": later(ctx.now, ANSWER_S),
         "answers": {},
@@ -104,6 +106,14 @@ def score(key: dict[str, Any], answer: dict[str, Any] | None) -> tuple[int, bool
         return 0, False, False
     fixed = answer.get("option") == key["fix"]
     return SPOT_POINTS + (FIX_BONUS if fixed else 0), True, fixed
+
+
+def believed(key: dict[str, Any], answer: dict[str, Any] | None) -> str | None:
+    """D102: оқушы дұрыс деп санаған нұсқа (журналға): «Сенемін» — көрсетілген тұжырымның нұсқасы,
+    «Сенбеймін» — таңдаған түзетуі. Жауап жоқ не дайын тұжырым (нұсқасы жоқ) — None."""
+    if answer is None:
+        return None
+    return key.get("shown") if answer["choice"] == "true" else answer.get("option")
 
 
 async def start(players: Sequence[PlayerInfo], topics: Sequence[str], labels: Sequence[str],
@@ -162,7 +172,7 @@ def _close(state: dict[str, Any], ctx: Ctx) -> Outcome:
         if ok and not key["truth"]:
             stats["spotted"] += 1
             stats["fixed"] += int(fixed)
-        log.append(AnswerLog(statement["qid"], uid, full if answer is not None else None))
+        log.append(AnswerLog(statement["qid"], uid, full if answer is not None else None, believed(key, answer)))
         by_seat[seats[uid]] = {"points": points, "ok": ok, "fixed": fixed,
                                "choice": answer["choice"] if answer else None,
                                "option": answer.get("option") if answer else None}

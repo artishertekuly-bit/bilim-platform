@@ -755,18 +755,18 @@ class ArchitectureTests(unittest.TestCase):
 
     def test_games_imports_only_shared_libraries(self) -> None:
         # D68, D89: онлайн ойын сервисі Examiner-ден тек кіріс сүзгісін алады, Tutor-ды мүлде көрмейді.
-        # Офлайн банк генераторы (games/bank) Т6/Т7 тексерісін кітапхана ретінде қайта қолданады (D45).
+        # D102: тест сұрағы емтихан сервисінің гибридті іздеуімен алынады — бұл тәуелділік тек games/exam_bank.py-да.
         import re
         from pathlib import Path
 
         app_dir = Path(__file__).resolve().parents[1] / "app"
         allowed_online = {"examiner.session.input_filter"}
-        allowed_bank = allowed_online | {"examiner.bank.checks", "examiner.bank.context", "examiner.bank.formats"}
+        allowed_bridge = {"examiner.session.api", "examiner.session.errors", "examiner.session.service"}
         for path in (app_dir / "games").rglob("*.py"):
             source = path.read_text(encoding="utf-8")
             self.assertNotIn("tutor", source.replace("tutor_svc", ""), path.name)
             used = set(re.findall(r"from \.+(examiner(?:\.\w+)+) import", source))
-            allowed = allowed_bank if path.parent.name == "bank" else allowed_online
+            allowed = allowed_bridge if path.name == "exam_bank.py" else allowed_online
             self.assertLessEqual(used, allowed, path.name)
         for path in (app_dir / "tutor").rglob("*.py"):
             self.assertNotIn(".games", path.read_text(encoding="utf-8"), path.name)

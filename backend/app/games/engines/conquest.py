@@ -275,7 +275,7 @@ def _answer(state: dict[str, Any], user_id: str, option: str | None, ctx: Ctx) -
         "player": user_id, "cell": state["cell"], "ok": correct, "chosen": option,
         "correct_option": question["correct"], "qid": question["qid"], "card_awarded": bool(award),
     }
-    log = [AnswerLog(question["qid"], user_id, correct if option is not None else None)]
+    log = [AnswerLog(question["qid"], user_id, correct if option is not None else None, option)]
     outcome = _advance(state, ctx)
     outcome.log = log
     return outcome

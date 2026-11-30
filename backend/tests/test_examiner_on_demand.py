@@ -74,6 +74,8 @@ class FakePool:
     async def fetchval(self, sql: str, *args: Any) -> Any:
         if "select status from examiner.sessions" in sql:
             return self.status
+        if "select name_kk from corpus.subjects" in sql:
+            return "Қазақстан тарихы"
         raise AssertionError(f"unexpected fetchval: {sql[:80]}")
 
     async def execute(self, sql: str, *args: Any) -> str:
@@ -199,6 +201,27 @@ class TopicSearchServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ctx.exception.code, "VALIDATION_ERROR")
 
 
+class WholeSubjectTests(unittest.IsolatedAsyncioTestCase):
+    """D102: тақырып жазылмаса — бүкіл пән: барлық сыныптың §-тері, MCQ-ға бүкіл пән банкі (бос сұрау — broad)."""
+
+    async def test_scope_spans_every_textbook_and_searches_the_whole_bank(self) -> None:
+        pool = FakePool()
+        pool.paragraphs = [
+            dict(topic_id="kazakh6.md#§12", book="kazakh6.md", subject_id=SUBJECT, grade=6, book_title="Тарих 6"),
+            dict(topic_id="kazakh8.md#§3", book="kazakh8.md", subject_id=SUBJECT, grade=8, book_title="Тарих 8"),
+        ]
+        found = await ExaminerService(pool, gateway=FakeGateway(None)).resolve_subject(SUBJECT)  # type: ignore[arg-type]
+        self.assertEqual((found.type, found.api_id, found.db_id, found.title), ("subject", SUBJECT, SUBJECT,
+                                                                                "Қазақстан тарихы"))
+        self.assertEqual(found.topics, ("kazakh6.md#§12", "kazakh8.md#§3"))
+        self.assertEqual((found.book, found.query), ("kazakh6.md", ""))   # "" — MCQ слоттары бүкіл банктен
+
+    async def test_subject_without_textbook_is_404(self) -> None:
+        with self.assertRaises(ExaminerError) as err:
+            await ExaminerService(FakePool(), gateway=FakeGateway(None)).resolve_subject(SUBJECT)  # type: ignore[arg-type]
+        self.assertEqual((err.exception.status, err.exception.code), (404, "SUBJECT_WITHOUT_TEXTBOOK"))
+
+
 class PrepareTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self.pool = FakePool()
@@ -283,6 +306,23 @@ class PrepareTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(chosen), S.GENERATION_TOPICS)
         self.assertTrue(set(chosen) <= set(topics))
 
+    async def test_whole_subject_generation_reads_every_textbook_of_its_topics(self) -> None:
+        books: list[list[str]] = []
+
+        class FakePipeline:
+            def __init__(self, *_: Any, **__: Any) -> None:
+                pass
+
+            async def generate_now(self, books_, level, **kwargs):
+                books.append(list(books_))
+                return ProcessReport()
+
+        svc = ExaminerService(self.pool, gateway=mock.Mock())  # type: ignore[arg-type]
+        with mock.patch("app.examiner.bank.pipeline.BankPipeline", FakePipeline):
+            await svc._generate_with_pipeline(scope(("kazakh6.md#§12",), "subject"), 1,
+                                              ["kazakh6.md#§12", "kazakh8.md#§3", "kazakh6.md#§13"], {})
+        self.assertEqual(books[0], ["kazakh6.md", "kazakh8.md"])   # D102: бір пән — бірнеше оқулық
+
     async def test_level_three_also_fills_code_questions_of_level_one(self) -> None:
         calls: list[dict[str, Any]] = []
 
@@ -349,7 +389,10 @@ class StartRequestTests(unittest.TestCase):
         rid = uuid.uuid4()
         StartSessionRequest(client_request_id=rid, scope_type="topic", scope_id="kazakh6.md#§1", level=1)
         StartSessionRequest(client_request_id=rid, subject_id=uuid.uuid4(), topic="Абылай хан", level=4)
-        for bad in (dict(), dict(subject_id=uuid.uuid4()), dict(topic="Абылай хан"),
+        # D102: a subject without a topic is the whole subject; a blank topic counts as none.
+        self.assertIsNone(StartSessionRequest(client_request_id=rid, subject_id=uuid.uuid4(), level=1).topic)
+        self.assertIsNone(StartSessionRequest(client_request_id=rid, subject_id=uuid.uuid4(), topic="   ", level=1).topic)
+        for bad in (dict(), dict(topic="Абылай хан"), dict(scope_type="topic", scope_id="x", subject_id=uuid.uuid4()),
                     dict(scope_type="topic", scope_id="x", subject_id=uuid.uuid4(), topic="Абылай хан")):
             with self.assertRaises(ValidationError):
                 StartSessionRequest(client_request_id=rid, level=1, **bad)

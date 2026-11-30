@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-// D98: ойын бөлмесінің сұрақ көзі — пән банкі, параграфтар, еркін тақырып. Тұйық «банк дайын емес» жоқ.
+// D102: ойын бөлмесінің сұрақ көзі біреу — «Пәндер»: пән таңдалады, тақырып міндетті емес (бос — бүкіл пән).
+// «Еркін тақырып» пен «Параграфтар» жоқ; дебат уақытша жабық.
 import '@testing-library/jest-dom/vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -9,8 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import GameCreatePage from './GameCreatePage';
 
 const api = {
-  scopes: vi.fn(),
-  bankSubjects: vi.fn(),
+  subjects: vi.fn(),
   preview: vi.fn(),
   createRoom: vi.fn(),
 };
@@ -41,15 +41,14 @@ function renderPage(path = '/games/new?game=baige&mode=solo') {
 }
 
 beforeEach(() => {
-  api.scopes.mockResolvedValue([]);
-  api.bankSubjects.mockResolvedValue([
-    { subject_id: 'kz', title: 'Қазақстан тарихы', mcq: 1655, has_textbook: true },
-    { subject_id: 'world', title: 'Дүниежүзі тарихы', mcq: 5064, has_textbook: false },
+  api.subjects.mockResolvedValue([
+    { subject_id: 'kz', title: 'Қазақстан тарихы', mcq: 1655, can_generate: true },
+    { subject_id: 'world', title: 'Дүниежүзі тарихы', mcq: 5064, can_generate: true },
   ]);
-  api.preview.mockImplementation(async (body: { source: string }) =>
-    body.source === 'topic'
-      ? { source: 'topic', available: 0, needed: 10, deficit: 20, generate: true, ready: true }
-      : { source: 'bank', available: 200, needed: 10, deficit: 0, generate: false, ready: true },
+  api.preview.mockImplementation(async (body: { topic_query: string | null }) =>
+    body.topic_query
+      ? { source: 'subject', available: 4, needed: 10, deficit: 6, generate: true, ready: true, can_generate: true }
+      : { source: 'subject', available: 50, needed: 10, deficit: 0, generate: false, ready: true, can_generate: true },
   );
   api.createRoom.mockResolvedValue({ room: { room_id: 'room-1' } });
 });
@@ -59,25 +58,59 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe('Ойын бөлмесі: сұрақ көзі', () => {
-  it('пән банкінен бірден басталады ($0, LLM жоқ)', async () => {
+describe('Ойын бөлмесі: «Пәндер»', () => {
+  it('тақырыпсыз — бүкіл пән, банктен бірден басталады', async () => {
     renderPage();
-    expect(await screen.findByText(/Дайын: 200\+ сұрақ/)).toBeInTheDocument();
+    expect(await screen.findByText(/Дайын: 50\+ сұрақ/)).toBeInTheDocument();
+    expect(screen.getByText('Пәндер')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Пән'), { target: { value: 'world' } });
     fireEvent.click(await screen.findByRole('button', { name: 'Бастау' }));
     expect(await screen.findByText('Бөлме: room-1')).toBeInTheDocument();
-    expect(api.createRoom).toHaveBeenCalledWith(
-      expect.objectContaining({ game_type: 'baige', mode: 'solo', source: 'bank', subject_id: 'world', topic_query: null }),
-    );
+    expect(api.createRoom).toHaveBeenCalledWith({
+      game_type: 'baige', mode: 'solo', settings: { stages: 5 }, subject_id: 'world', topic_query: null,
+    });
   });
 
-  it('D99: аукцион мен эскейп рум пән банкінен өз баптауларымен ашылады', async () => {
+  it('тақырып жазылса, жетпейтінін ЖИ оқулықтан құрады және жүктелу күйін көрсетеді', async () => {
+    let finish: (value: unknown) => void = () => {};
+    api.createRoom.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+    renderPage();
+    fireEvent.change(await screen.findByLabelText('Тақырып'), { target: { value: 'Түрік қағанаты' } });
+    expect(await screen.findByText(/Жетпейтін 6 сұрақты ЖИ оқулықтан құрады/)).toBeInTheDocument();
+    expect(api.preview).toHaveBeenLastCalledWith({ game_type: 'baige', subject_id: 'kz', topic_query: 'Түрік қағанаты' });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Бастау' }));
+    expect(await screen.findByText('Сұрақтар құрылып жатыр…')).toBeInTheDocument();
+    expect(api.createRoom).toHaveBeenCalledWith(expect.objectContaining({ subject_id: 'kz', topic_query: 'Түрік қағанаты' }));
+    finish({ room: { room_id: 'room-2' } });
+    expect(await screen.findByText('Бөлме: room-2')).toBeInTheDocument();
+  });
+
+  it('банк жетпесе және оқулық жоқ болса, түсінікті хабар (тұйық емес)', async () => {
+    api.preview.mockResolvedValue({
+      source: 'subject', available: 3, needed: 10, deficit: 0, generate: false, ready: false, can_generate: false,
+    });
+    renderPage();
+    expect(await screen.findByText(/Сұрақ жеткіліксіз: 3 \/ 10\. Тақырыпты басқаша жазыңыз не бос қалдырыңыз/)).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Сұрақ жеткіліксіз' })).toBeDisabled();
+  });
+
+  it('еркін тақырып, параграфтар және дебат жоқ', async () => {
+    renderPage('/games/new?game=debate');
+    expect(await screen.findByText(/Дайын: 50\+ сұрақ/)).toBeInTheDocument();
+    for (const gone of ['Сұрақ көзі', 'Еркін тақырып', 'Параграфтар', 'Дебат аренасы']) {
+      expect(screen.queryByText(gone)).not.toBeInTheDocument();
+    }
+    expect(screen.getByRole('radio', { name: /Әдіс жорығы/ })).toHaveAttribute('aria-checked', 'true');   // жабық ойынның орнына
+  });
+
+  it('D99: аукцион мен эскейп рум өз баптауларымен ашылады', async () => {
     renderPage('/games/new?game=auction&mode=solo');
     fireEvent.click(await screen.findByRole('button', { name: '12' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Бастау' }));
     expect(await screen.findByText('Бөлме: room-1')).toBeInTheDocument();
     expect(api.createRoom).toHaveBeenCalledWith(
-      expect.objectContaining({ game_type: 'auction', mode: 'solo', source: 'bank', settings: { rounds: 12 } }),
+      expect.objectContaining({ game_type: 'auction', mode: 'solo', subject_id: 'kz', settings: { rounds: 12 } }),
     );
     cleanup();
     renderPage('/games/new?game=escape_room&mode=solo');
@@ -86,32 +119,5 @@ describe('Ойын бөлмесі: сұрақ көзі', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Бастау' }));
     expect(await screen.findByText('Бөлме: room-1')).toBeInTheDocument();
     expect(api.createRoom).toHaveBeenLastCalledWith(expect.objectContaining({ game_type: 'escape_room', settings: { minutes: 15 } }));
-  });
-
-  it('параграф банкі бос болса, тұйық емес — басқа көз ұсынылады', async () => {
-    renderPage();
-    fireEvent.click(await screen.findByRole('button', { name: 'Параграфтар' }));
-    expect(await screen.findByText(/«Пән банкі» не «Еркін тақырып» көзін таңдаңыз/)).toBeInTheDocument();
-    expect(screen.queryByText(/Ойын банкі әлі дайын емес/)).not.toBeInTheDocument();
-  });
-
-  it('еркін тақырыпта ЖИ тек керек болғанда құрады және жүктелу күйін көрсетеді', async () => {
-    let finish: (value: unknown) => void = () => {};
-    api.createRoom.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
-    renderPage();
-    fireEvent.click(await screen.findByRole('button', { name: 'Еркін тақырып' }));
-    fireEvent.change(screen.getByPlaceholderText('Пән, мысалы: Информатика'), { target: { value: 'Информатика' } });
-    fireEvent.change(screen.getByPlaceholderText('Тақырып, мысалы: Excel формулалары'), {
-      target: { value: 'Excel формулалары' },
-    });
-    expect(await screen.findByText(/ЖИ бір рет құрады \(20 сұрақ\)/)).toBeInTheDocument();
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Бастау' }));
-    expect(await screen.findByText('Сұрақтар құрылып жатыр…')).toBeInTheDocument();
-    expect(api.createRoom).toHaveBeenCalledWith(
-      expect.objectContaining({ source: 'topic', subject_text: 'Информатика', topic_query: 'Excel формулалары' }),
-    );
-    finish({ room: { room_id: 'room-2' } });
-    expect(await screen.findByText('Бөлме: room-2')).toBeInTheDocument();
   });
 });

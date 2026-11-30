@@ -126,7 +126,7 @@ async def act(state: dict[str, Any], user_id: str, action: dict[str, Any], ctx: 
         challenge = run["challenge"]
         option = check_option(challenge, action.get("option"))
         correct = option == challenge["correct"]
-        log = [AnswerLog(challenge["qid"], user_id, correct)]
+        log = [AnswerLog(challenge["qid"], user_id, correct, option)]
         run["attempts"] += 1
         if correct:
             run["solved"] += 1

@@ -14,15 +14,25 @@ import uuid
 from datetime import timedelta
 
 from app.games import provider as P
-from app.games.bank.topic import CARD_BATCH, TopicBatch, TopicItem
-from app.games.dto import ActionRequest, CreateRoomRequest, PreviewRequest
+from app.games.dto import ActionRequest, PreviewRequest
 from app.games.engines import CARD_GAMES, CARD_MIN, ENGINES, MIN_BANK, MODES, bunker, deck_format, spyfall
 from app.games.engines import tower_defense as td
 from app.games.engines.base import Ctx, GameRuleError, PlayerInfo
 from app.games.service import GamesService
 from tests.test_games_engines import NOW, FakeQuestions, assert_no_secrets, players, run, wrong
-from tests.test_games_service import HOST, MATE, STRANGER, FakePool
-from tests.test_games_unified_bank import HISTORY, OPTIONS, WORLD, BankDB, FakeTopicGenerator, UnifiedCase, exam_rows
+from tests.test_games_service import (
+    HOST,
+    MATE,
+    OPTIONS,
+    STRANGER,
+    SUBJECT,
+    FakeDB,
+    FakeExaminer,
+    FakePool,
+    exam_rows,
+    examiner_factory,
+)
+from tests.test_games_unified_bank import WORLD, SubjectCase
 
 TERMS = ["Абылай хан", "Тәуке хан", "Қасым хан", "Есім хан", "Жәңгір хан", "Әз Жәнібек", "Керей хан",
          "Хақназар хан", "Тауекел хан", "Әбілқайыр хан", "Сырым Датұлы", "Кенесары хан"]
@@ -394,38 +404,30 @@ class BunkerTests(unittest.TestCase):
 
 def card_rows(subject: str, n: int, kinds: int = 14) -> list[dict]:
     eras = ("Ежелгі дәуір", "Орта ғасырлар")
-    return [{"question_id": str(uuid.uuid4()), "topic_id": None, "era": eras[i % 2],
+    return [{"question_id": str(uuid.uuid4()), "topic_id": None, "era": eras[i % 2], "origin": "imported",
              "subtopic": f"Хандық тақырыбы {i % kinds}", "tier": "X1", "subject": subject} for i in range(n)]
 
 
-class CardDB(BankDB):
+class CardDB(FakeDB):
     def q_card_facts_examiner(self, ids):
         return [{"question_id": r["question_id"], "content": {"stem": "Хандық қашан құрылды?", "options": OPTIONS},
                  "correct_option_id": "c"} for r in self.exam_pool if r["question_id"] in ids]
 
-    def q_card_facts_game(self, ids):
-        return []
 
+class ZeroCostTests(SubjectCase):
+    """D100 + D102: үш ойын да «Пәндер» банкінен $0 ашылады; карта генерациясы жоқ."""
 
-class FakeCardGenerator(FakeTopicGenerator):
-    async def __call__(self, gateway, subject, topic, count, existing, rng):
-        self.calls.append(count)
-        items = [TopicItem(2, {"stem": f"Санат {i}: {TERMS[i]}", "category": f"Санат {i}", "candidates": TERMS},
-                           {"term": TERMS[i]}, "") for i in range(count)]
-        return TopicBatch(items=items, requested=count, cost_usd=0.001, model="small")
-
-
-class ZeroCostTests(UnifiedCase):
     def setUp(self) -> None:
         super().setUp()
         self.db = CardDB(lambda: self.now)
-        self.generator = FakeCardGenerator()
+        self.db.bank.append({"subject_id": WORLD, "title": "Дүниежүзі тарихы"})
+        self.examiner = FakeExaminer(self.db)
         self.service = GamesService(FakePool(self.db), gateway=self.gateway, clock=lambda: self.now,
-                                    rng=random.Random(3), topic_generator=self.generator)
-        self.db.exam_pool = exam_rows(HISTORY, 80) + card_rows(WORLD, 120)
+                                    rng=random.Random(3), examiner=examiner_factory(self.examiner))
+        self.db.exam_pool = exam_rows(SUBJECT, 80) + card_rows(WORLD, 120)
 
     def assert_zero_cost(self):
-        self.assertEqual((self.generator.calls, self.gateway.calls, self.db.runs), ([], [], []))
+        self.assertEqual((self.examiner.generated, self.gateway.calls), ([], []))
 
     def seat_and_start(self, view):
         room_id = view["room"]["room_id"]
@@ -434,13 +436,13 @@ class ZeroCostTests(UnifiedCase):
         return run(self.service.start(HOST, room_id))
 
     def test_tower_defense_starts_from_the_bank(self):
-        view = self.create(game="tower_defense", mode="solo", source="bank", subject_id=HISTORY)
+        view = self.create(game="tower_defense", mode="solo")
         self.assertEqual(view["room"]["status"], "playing")
         self.assertIsNotNone(view["private"]["challenge"])
         self.assert_zero_cost()
 
     def test_spyfall_builds_term_cards_and_starts_privately(self):
-        view = self.create(game="spyfall", mode="multi", source="bank", subject_id=WORLD)
+        view = self.create(game="spyfall", mode="multi", subject=WORLD)
         cards = self.scope(view)["cards"]
         self.assertTrue(cards and all(spyfall.valid_card(c) and c["term"] in c["candidates"] for c in cards))
         self.assertIn("Дүниежүзі тарихы", view["room"]["scope"]["labels"][0])
@@ -457,42 +459,29 @@ class ZeroCostTests(UnifiedCase):
         self.assert_zero_cost()
 
     def test_bunker_builds_the_archive_scenario_from_bank_facts(self):
-        view = self.create(game="bunker", mode="multi", source="bank", subject_id=WORLD)
+        view = self.create(game="bunker", mode="multi", subject=WORLD, topic="Хандық тақырыбы")
         deck = self.scope(view)["cards"][0]
         self.assertEqual(deck["title"], P.ARCHIVE_TITLE)
         self.assertGreaterEqual(len(deck["roles"]), CARD_MIN["bunker"])
         self.assertTrue(all(r["strength"].startswith("Дерек: Хандық қашан") for r in deck["roles"]))
         self.assertTrue(all(r["flaw"] for r in deck["roles"]))
+        self.assertEqual(self.scope(view)["topic_query"], "Хандық тақырыбы")
         started = self.seat_and_start(view)
         self.assertEqual(started["public"]["phase"], "pitch")
         self.assert_zero_cost()
 
-    def test_small_bank_is_rejected_with_a_card_message(self):
+    def test_small_bank_is_rejected_without_generation(self):
         self.db.exam_pool = card_rows(WORLD, 20, kinds=3)
         with self.assertRaises(Exception) as err:
-            self.create(game="spyfall", mode="multi", source="bank", subject_id=WORLD)
+            self.create(game="spyfall", mode="multi", subject=WORLD)
         self.assertIn("элемент жеткіліксіз", str(getattr(err.exception, "message", err.exception)))
+        self.assert_zero_cost()
 
     def test_preview_counts_cards_without_llm(self):
-        preview = run(self.service.preview(PreviewRequest(game_type="spyfall", source="bank", subject_id=WORLD)))
-        self.assertEqual((preview["unit"], preview["ready"], preview["needed"]), ("cards", True, CARD_MIN["spyfall"]))
-        free = run(self.service.preview(PreviewRequest(game_type="bunker", source="topic", subject_text="Информатика",
-                                                       topic_query="Excel формулалары")))
-        self.assertEqual((free["generate"], free["deficit"]), (True, CARD_BATCH["role_card"]))
+        preview = run(self.service.preview(HOST, PreviewRequest(game_type="spyfall", subject_id=WORLD)))
+        self.assertEqual((preview["unit"], preview["ready"], preview["needed"], preview["generate"]),
+                         ("cards", True, CARD_MIN["spyfall"], False))
         self.assert_zero_cost()
-
-    def test_topic_alias_uses_the_bank_then_generation_is_cached(self):
-        view = self.create(game="spyfall", mode="multi", source="topic", subject_text="Дүние жүзі тарихы",
-                           topic_query="Хандық тақырыбы")
-        self.assertGreater(self.scope(view)["from_bank"], 0)
-        self.assert_zero_cost()
-        first = self.create(game="spyfall", mode="multi", source="topic", subject_text="Информатика",
-                            topic_query="Excel формулалары")
-        self.assertEqual(self.generator.calls, [CARD_BATCH["term_card"]])            # бір шақыру
-        self.assertEqual(self.scope(first)["generated"], CARD_BATCH["term_card"])
-        self.create(game="spyfall", mode="multi", source="topic", subject_text="Информатика",
-                    topic_query="Excel формулалары")
-        self.assertEqual(self.generator.calls, [CARD_BATCH["term_card"]])            # кэш: $0
 
 
 class CardBuilderTests(unittest.TestCase):
@@ -505,8 +494,6 @@ class CardBuilderTests(unittest.TestCase):
         deck = P.role_deck(concepts, {}, "Дүниежүзі тарихы")
         self.assertEqual(len(deck["roles"]), P.ROLE_CARDS)
         self.assertIn("Дүниежүзі тарихы", deck["text"])
-        self.assertEqual(P.strip_paragraph("§12 Абылай хан"), "Абылай хан")
-        self.assertIsNone(P.card_from_row("term_card", {"content": {"candidates": []}, "answer_key": {}}))
 
 
 if __name__ == "__main__":

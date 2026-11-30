@@ -89,22 +89,29 @@ async def _db(operation: Callable[[], Awaitable[_T]]) -> _T:
         raise unavailable() from exc
 
 
-@router.get("/scopes")
-async def scopes(_: tuple[str, str] = Depends(current_user), service: GamesService = Depends(get_service)):
-    return await _db(service.scopes)
+@router.get("/subjects")
+async def subjects(_: tuple[str, str] = Depends(current_user), service: GamesService = Depends(get_service)):
+    """D102: «Пәндер» — банкте тесті бар не оқулығы бар пәндер; `can_generate` — тапшылықты оқулықтан құра ала ма."""
+    return await _db(service.subjects)
 
 
-@router.get("/bank-subjects")
+@router.get("/bank-subjects", deprecated=True)
 async def bank_subjects(_: tuple[str, str] = Depends(current_user), service: GamesService = Depends(get_service)):
-    """D98: «Дайын пән банкі» — емтихан банкінде белсенді тесті бар пәндер (тек оқу көпірі)."""
-    return await _db(service.bank_subjects)
+    """D98 клиенті үшін, бір релиз бойы: `/subjects`-пен бірдей."""
+    return await _db(service.subjects)
+
+
+@router.get("/scopes", deprecated=True)
+async def scopes(_: tuple[str, str] = Depends(current_user)):
+    """D102: «Параграфтар» режимі алынды; D98 клиенті бос тізім алады (бір релиз бойы)."""
+    return []
 
 
 @router.post("/sources/preview")
-async def preview_source(body: PreviewRequest, _: tuple[str, str] = Depends(current_user),
+async def preview_source(body: PreviewRequest, user: tuple[str, str] = Depends(current_user),
                          service: GamesService = Depends(get_service)):
-    """D98: таңдалған көздегі сұрақ саны және генерация керек пе — бөлме ашпай, LLM шақырмай."""
-    return await _db(lambda: service.preview(body))
+    """Банктегі сұрақ саны және генерация керек пе — бөлме ашпай, LLM мен вектор шақырмай."""
+    return await _db(lambda: service.preview(user[0], body))
 
 
 @router.post("/rooms", status_code=201)

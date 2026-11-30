@@ -25,7 +25,7 @@ export interface GameInfo {
 
 export const GAMES: GameInfo[] = [
   { type: 'conquest', title: 'Әдіс жорығы', players: '3–6 ойыншы', modes: ['multi'],
-    summary: 'Картадағы ұяшықты сұраққа дұрыс жауап беріп басып ал. Әр аймақ — бір §.' },
+    summary: 'Картадағы ұяшықты сұраққа дұрыс жауап беріп басып ал. Әр аймақ — бір дәуір не §.' },
   { type: 'baige', title: 'Бәйге', players: '2–6 ойыншы не жалғыз', modes: ['multi', 'solo'],
     summary: 'Сұрақ құны өседі: тоқтап ұпайды сақта не тәуекел етіп шаба бер.' },
   { type: 'checkers', title: 'Шашки', players: '1 × 1 не ботпен', modes: ['multi', 'bot'],
@@ -59,9 +59,9 @@ export const GAME_TITLE: Record<GameType, string> = Object.fromEntries(GAMES.map
   string
 >;
 
-export interface ScopeParagraph { topic_id: string; label: string; chapter: string | null; mcq: number; debate: number }
-export interface ScopeBook { book: string; title: string; grade: number | null; paragraphs: ScopeParagraph[] }
-export interface ScopeSubject { subject_id: string; title: string; books: ScopeBook[] }
+/** D102: уақытша жабық ойындар — жаңа бөлме ашылмайды (бұрын ашылғаны аяқталады). Дебат тезистері қайта құрылуда. */
+export const HIDDEN_GAMES: ReadonlySet<GameType> = new Set<GameType>(['debate']);
+export const OPEN_GAMES: GameInfo[] = GAMES.filter((g) => !HIDDEN_GAMES.has(g.type));
 
 export interface RoomPlayer { seat: number; name: string; left: boolean; user_id: string }
 export interface RoomSummary {
@@ -106,46 +106,39 @@ export interface MyRoom {
 
 export interface PracticeRecord { best_score: number | null; best_correct: number | null; achieved_at: string | null }
 
-/** D98: сұрақ көзі — оқулық §-тері, дайын пән банкі не еркін тақырып (банк бірінші, тапшылығы ЖИ-мен). */
-export type GameSource = 'paragraphs' | 'bank' | 'topic';
+/**
+ * D102: «Пәндер» — ойын мен емтиханның біріңғай сұрақ көзі. Банкте тесті бар не оқулығы бар пән.
+ * `can_generate` — банкте жетпесе, тапшылықты ЖИ оқулық мәтінінен құра ала ма (оқулығы барда ғана).
+ */
+export interface Subject { subject_id: string; title: string; mcq: number; can_generate: boolean }
 
-export const SOURCE_LABEL: Record<GameSource, string> = {
-  bank: 'Пән банкі',
-  paragraphs: 'Параграфтар',
-  topic: 'Еркін тақырып',
-};
-
-/** Емтихан банкінде белсенді тесті бар пән (оқулығы жоқ «Дүниежүзі тарихы» да). */
-export interface BankSubject { subject_id: string; title: string; mcq: number; has_textbook: boolean }
-
-export interface SourceFields {
-  source?: GameSource;
-  subject_id?: string | null;
-  book?: string | null;
-  topic_ids?: string[];
-  subject_text?: string | null;
+/** Пән таңдалады, тақырып міндетті емес: бос болса — бүкіл пән. */
+export interface SubjectFields {
+  subject_id: string;
   topic_query?: string | null;
 }
 
-export interface CreateRoomBody extends SourceFields {
+export interface CreateRoomBody extends SubjectFields {
   game_type: GameType;
   mode: GameMode;
   settings: Record<string, number>;
 }
 
-/** Бөлме ашпай: көзде қанша сұрақ бар, ойынға қанша керек, ЖИ генерациясы керек пе. */
+/** Бөлме ашпай: банкте қанша сұрақ бар (тек метадерек), ойынға қанша керек, ЖИ генерациясы керек пе. */
 export interface SourcePreview {
-  source: GameSource;
+  source: 'subject';
   available: number;
   needed: number;
   deficit: number;
   generate: boolean;
   ready: boolean;
-  from_cache?: number;
-  from_bank?: number;
+  can_generate: boolean;
   /** D100: карта ойындарында (Шпион, Бункер) саналатыны — сұрақ емес, элемент. */
   unit?: 'cards';
 }
+
+/** Алдын ала қарау осыдан көп санамайды (емтихан іздеуінің бір жинағы). */
+export const PREVIEW_CAP = 50;
 
 export type TowerType = 'arrow' | 'frost' | 'cannon';
 
@@ -214,9 +207,8 @@ async function request<T>(token: string | undefined, path: string, init: Request
 
 export function createGamesApi(token: string | undefined) {
   return {
-    scopes: () => request<ScopeSubject[]>(token, '/scopes'),
-    bankSubjects: () => request<BankSubject[]>(token, '/bank-subjects'),
-    preview: (body: SourceFields & { game_type: GameType }) =>
+    subjects: () => request<Subject[]>(token, '/subjects'),
+    preview: (body: SubjectFields & { game_type: GameType }) =>
       request<SourcePreview>(token, '/sources/preview', { method: 'POST', body: JSON.stringify(body) }),
     myRooms: () => request<MyRoom[]>(token, '/rooms/mine'),
     record: () => request<PracticeRecord>(token, '/practice/record'),
@@ -242,8 +234,7 @@ export function useGamesApi(): GamesApi {
 }
 
 export const gamesKeys = {
-  scopes: ['games', 'scopes'] as const,
-  bankSubjects: ['games', 'bank-subjects'] as const,
+  subjects: ['games', 'subjects'] as const,
   mine: ['games', 'mine'] as const,
   record: ['games', 'record'] as const,
   room: (roomId: string) => ['games', 'room', roomId] as const,

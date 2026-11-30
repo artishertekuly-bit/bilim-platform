@@ -495,11 +495,12 @@ export function createExaminerApi(token: string | undefined) {
         level,
       }),
     /** D93: a subject and the topic the learner or teacher wrote; the platform takes the textbook text itself. */
+    /** D102: бос тақырып — бүкіл пән (пәннің барлық оқулығы, бүкіл сұрақ банкі). */
     startByTopic: (subjectId: string, topic: string, level: number, clientRequestId = newRequestId()) =>
       post<ExamSession>(token, '/sessions', {
         client_request_id: clientRequestId,
         subject_id: subjectId,
-        topic,
+        topic: topic.trim() || null,
         level,
       }),
     /** D97: subjects with active bank questions for «Пән бойынша тест». */

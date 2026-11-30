@@ -21,7 +21,8 @@ Lang = Literal["kk", "ru"]   # D101: serving language of bank questions
 
 class StartSessionRequest(BaseModel):
     """Either a textbook scope (`scope_type` + `scope_id`) or, since D93, a subject and the topic the learner or
-    teacher wrote (`subject_id` + `topic`): the platform takes the matching textbook text itself."""
+    teacher wrote (`subject_id` + `topic`): the platform takes the matching textbook text itself.
+    D102: `subject_id` without a topic is the whole subject (every textbook § of it, the whole subject bank)."""
 
     client_request_id: UUID
     scope_type: ScopeType | None = None
@@ -33,10 +34,12 @@ class StartSessionRequest(BaseModel):
 
     @model_validator(mode="after")
     def _one_way(self) -> "StartSessionRequest":
+        if self.topic is not None and not self.topic.strip():
+            self.topic = None
         by_scope = self.scope_type is not None and self.scope_id is not None
-        by_topic = self.subject_id is not None and self.topic is not None and bool(self.topic.strip())
-        if by_scope == by_topic:
-            raise ValueError("scope_type + scope_id немесе subject_id + topic беріледі")
+        by_subject = self.subject_id is not None
+        if by_scope == by_subject or (self.topic is not None and not by_subject):
+            raise ValueError("scope_type + scope_id немесе subject_id (тақырыбымен не тақырыпсыз) беріледі")
         return self
 
 

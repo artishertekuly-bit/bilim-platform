@@ -214,7 +214,7 @@ async def act(state: dict[str, Any], user_id: str, action: dict[str, Any], ctx: 
         option = check_option(question, action.get("option"))
         correct = option == question["correct"]
         question["answers"][user_id] = option
-        log = [AnswerLog(question["qid"], user_id, correct)]
+        log = [AnswerLog(question["qid"], user_id, correct, option)]
         state["last"] = {"seat": player["seat"], "ok": correct, "chosen": option, "right_option": question["correct"]}
         if correct:
             state["stats"][user_id]["correct"] += 1

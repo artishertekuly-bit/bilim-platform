@@ -8,7 +8,7 @@ import AppShell from '@/components/bl/AppShell';
 import { PlusIcon } from '@/components/bl/icons';
 import { Badge, Banner, Button, ButtonLink, ErrorNote, Page, PageTitle, Section } from '@/components/bl/ui';
 import { useAuth } from '@/lib/auth-context';
-import { GAME_TITLE, GamesApiError, gamesKeys, useGamesApi, type GameType } from '@/lib/games-api';
+import { GAME_TITLE, GamesApiError, HIDDEN_GAMES, gamesKeys, useGamesApi, type GameType } from '@/lib/games-api';
 
 const STATUS_LABEL = { lobby: 'күтуде', playing: 'жүріп жатыр', finished: 'аяқталды', abandoned: 'жабылды' } as const;
 
@@ -144,6 +144,15 @@ const CARDS: { type: GameType; text: string; art: ReactNode; wide?: boolean }[] 
   },
 ];
 
+// D102: жабық ойын (дебат) тізімде жоқ. Екі бағанда жалғыз қалған кіші карта кеңейеді — торда бос орын қалмайды.
+const VISIBLE_CARDS = CARDS.filter((card) => !HIDDEN_GAMES.has(card.type)).map((card, index, list) => {
+  if (card.wide) return card;
+  let run = 0;
+  for (let j = index; j >= 0 && !list[j].wide; j -= 1) run += 1;
+  const next = list[index + 1];
+  return (!next || next.wide) && run % 2 === 1 ? { ...card, wide: true } : card;
+});
+
 export default function GamesHomePage() {
   const api = useGamesApi();
   const navigate = useNavigate();
@@ -260,7 +269,7 @@ export default function GamesHomePage() {
         {!isTeacher ? (
           <Section label="Ойын таңдау">
             <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-3">
-              {CARDS.map((card) => (
+              {VISIBLE_CARDS.map((card) => (
                 <Link
                   key={card.type}
                   to={`/games/new?game=${card.type}`}
