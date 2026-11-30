@@ -254,6 +254,7 @@ class ResolvedScope:
     subject_id: str
     topics: tuple[str, ...]
     query: str | None = None   # D96: the learner's written topic; MCQ slots also draw from the subject bank
+    lang: str = "kk"           # D101: the serving language; translated metadata is matched as well
 
     def dto(self) -> Scope:
         return Scope(type=self.type, id=self.api_id, title=self.title)
@@ -271,6 +272,17 @@ def _is_mixed(session: Any) -> bool:
         return False
     composition = _loads(raw)
     return isinstance(composition, Mapping) and composition.get("mode") == "mixed"
+
+
+def _start_fields(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """A start request's idempotency payload. The default language is left out, so a Kazakh request hashes exactly
+    as before D101."""
+    return {k: v for k, v in payload.items() if k != "client_request_id" and not (k == "lang" and v == "kk")}
+
+
+def _lang_extra(lang: str) -> dict[str, str]:
+    """composition.lang (D101): only a translated session has it; `_items` joins translations by it."""
+    return {} if lang == "kk" else {"lang": lang}
 
 
 def _hash(endpoint: str, payload: Any) -> str:
@@ -708,7 +720,7 @@ class ExaminerService:
             raise ExaminerError(409, "LEVEL_NOT_AVAILABLE", "Мұндай деңгей жоқ.", {"level": request.level})
         payload = request.model_dump(mode="json")
         request_id = str(request.client_request_id)
-        request_hash = _hash("POST /sessions", {k: v for k, v in payload.items() if k != "client_request_id"})
+        request_hash = _hash("POST /sessions", _start_fields(payload))
         # D93: a written topic is turned into its textbook § before the transaction (the embedding is a network
         # call; examiner_svc closes transactions idle for 30 s).
         topic_text: str | None = None
@@ -739,6 +751,9 @@ class ExaminerService:
                         scope = replace(scope, title=topic_text, query=topic_text)
                     else:
                         scope = await self.resolve_scope(conn, str(request.scope_type), str(request.scope_id))
+                    if request.lang != "kk":  # D101: served from translations, same question_ids
+                        scope = replace(scope, lang=request.lang)
+                        extra = {**(extra or {}), **_lang_extra(request.lang)}
                     applicable = await self._applicability(conn, scope.subject_id)
                     composition = build_composition(request.level, applicable)
                     chosen: list[tuple[Slot, Candidate]] | None
@@ -838,9 +853,10 @@ class ExaminerService:
         payload = request.model_dump(mode="json")
         request_id = str(request.client_request_id)
         endpoint = "POST /mixed-sessions"
-        request_hash = _hash(endpoint, {k: v for k, v in payload.items() if k != "client_request_id"})
+        request_hash = _hash(endpoint, _start_fields(payload))
         subject_id = str(request.subject_id)
-        items, snapshot, book = await self._plan_mixed(student_id, subject_id, request.count, request.topic_query)
+        items, snapshot, book = await self._plan_mixed(student_id, subject_id, request.count, request.topic_query,
+                                                       lang=request.lang)
         async with self._pool.acquire() as conn:
             try:
                 async with conn.transaction():
@@ -872,14 +888,15 @@ class ExaminerService:
                     await self._raise_if_open(conn, student_id, cause=exc)
                 raise
 
-    async def _plan_mixed(self, student_id: str, subject_id: str, count: int, topic_query: str | None
-                          ) -> tuple[list[tuple[str, str, str]], dict[str, Any], str]:
+    async def _plan_mixed(self, student_id: str, subject_id: str, count: int, topic_query: str | None, *,
+                          lang: str = "kk") -> tuple[list[tuple[str, str, str]], dict[str, Any], str]:
         """Read-only half of `start_mixed`: ([(tier, question_id, format)] in serving order, composition snapshot,
         sessions.book). Bank only: no embedding, no generation."""
         topic = topic_search.clean_query(topic_query or "") or None
         _, other_target = mixed.split(count)
         async with self._pool.acquire() as conn:
-            subject = await conn.fetchrow("select name_kk, slug from corpus.subjects where id = $1::uuid", subject_id)
+            subject = await conn.fetchrow("select name_kk, name_ru, slug from corpus.subjects where id = $1::uuid",
+                                          subject_id)
             if subject is None:
                 raise not_found("Пән табылмады.")
             applicable = await self._applicability(conn, subject_id)
@@ -903,7 +920,7 @@ class ExaminerService:
                 "select book from corpus.textbooks where subject_id = $1::uuid order by grade, book limit 1", subject_id)
         others = mixed.pick_non_mcq(pool, other_target, self._rng)
         mcqs = await self.assemble_mcqs(student_id, subject_id, topic, count - len(others), bank_only=True,
-                                        tiers=mixed.TIERS, taken=[item.diversity_key for item in others])
+                                        tiers=mixed.TIERS, taken=[item.diversity_key for item in others], lang=lang)
         items = mixed.arrange(
             [(item.tier, item.question_id, item.format) for item in others]
             + [(tier, question_id, "mcq") for question_id, tier in zip(mcqs.question_ids, mcqs.tiers, strict=True)],
@@ -913,8 +930,8 @@ class ExaminerService:
             raise ExaminerError(409, "BANK_NOT_READY", "Бұл тақырып бойынша банкте сұрақ табылмады. "
                                 "Тақырыпты басқаша жазып көріңіз немесе бос қалдырыңыз.")
         mix = Mix(requested=count, mcq=len(mcqs.question_ids), other=len(others), topic=topic)
-        scope = Scope(type="subject", id=subject_id,
-                      title=f"{subject['name_kk']} · {topic}" if topic else subject["name_kk"])
+        name = (subject.get("name_ru") if lang == "ru" else None) or subject["name_kk"]
+        scope = Scope(type="subject", id=subject_id, title=f"{name} · {topic}" if topic else name)
         counts: dict[str, int] = defaultdict(int)
         for _, _, name in items:
             counts[name] += 1
@@ -922,7 +939,7 @@ class ExaminerService:
             "version": COMPOSITION_VERSION, "mode": "mixed", "level": 1, "x3": 0, "excluded": [],
             "slots": [{"tier": tier, "format": name} for tier, _, name in items], "formats": dict(counts),
             "scope": scope.model_dump(), "topics": list(topic_ids or []), "book_title": "",
-            "mix": mix.model_dump(), "topic_text": topic,
+            "mix": mix.model_dump(), "topic_text": topic, **_lang_extra(lang),
         }
         # sessions.book is required; a subject without textbooks (world_history) keeps its slug there.
         return items, snapshot, book or subject["slug"]
@@ -1163,18 +1180,23 @@ class ExaminerService:
         vector: Sequence[float] | None = None,
         exclude: Sequence[str] = (),
         only: Sequence[str] | None = None,
+        lang: str | None = None,
     ) -> list[retrieval.BankMcq]:
         """Active level-1 MCQs of the subject, generated and imported, `topic_id` not required. Rows the learner saw
         recently are left out (λ of level 1, as in `_candidates`). A narrow query is prefiltered here by a superset
-        of `retrieval.qualifies` (similarity, year range, stem substring); `only` (fresh ids) skips the prefilter."""
+        of `retrieval.qualifies` (similarity, year range, stem substring); `only` (fresh ids) skips the prefilter.
+        `lang` (D101, not 'kk'): the translation's era / subtopic / period are matched too (`alt_meta`); the vector
+        stays the parent's, so nothing is re-embedded."""
         years = query.years
         rows = await conn.fetch(
             """
             select q.question_id::text as question_id, q.origin, q.topic_id, s.x_tier::text as tier,
                    q.era, q.subtopic, q.period_label, q.year_sort, q.fact_key, q.concept_key, x.similarity,
-                   case when l.question_id is not null then l.leased_at end as leased_at
+                   case when l.question_id is not null then l.leased_at end as leased_at,
+                   nullif(concat_ws(' ', t.subtopic, t.era, t.period_label), '') as alt_meta
             from examiner.questions q
             join examiner.question_state s on s.question_id = q.question_id
+            left join examiner.question_translations t on t.question_id = q.question_id and t.lang = $12::text
             cross join lateral (
               select case when $3::text is not null and q.content_embedding is not null
                           then (1 - (q.content_embedding operator(extensions.<=>) ($3::text)::extensions.vector))::float8
@@ -1190,7 +1212,8 @@ class ExaminerService:
               and ($7::boolean
                    or x.similarity >= $8::float8
                    or q.year_sort between $9::bigint and $10::bigint
-                   or lower(concat_ws(' ', q.subtopic, q.era, q.period_label)) like any($11::text[]))
+                   or lower(concat_ws(' ', q.subtopic, q.era, q.period_label, t.subtopic, t.era, t.period_label))
+                      like any($11::text[]))
             """,
             student_id, subject_id, _vector_literal(vector) if vector is not None else None, LAMBDA[1],
             list(exclude), list(only) if only is not None else None, query.broad or only is not None,
@@ -1198,6 +1221,7 @@ class ExaminerService:
             years[0] - retrieval.YEAR_TOLERANCE if years else None,
             years[1] + retrieval.YEAR_TOLERANCE if years else None,
             retrieval.like_patterns(query),
+            None if lang in (None, "kk") else lang,
         )
         return [retrieval.BankMcq(**dict(row)) for row in rows]
 
@@ -1210,7 +1234,7 @@ class ExaminerService:
         mcq_slots = sum(1 for slot in slots if slot.format in CODE_FORMATS or slot.format == "any_code")
         if not mcq_slots:
             return []
-        rows = [row for row in await self._bank_mcqs(conn, student_id, scope.subject_id, query)
+        rows = [row for row in await self._bank_mcqs(conn, student_id, scope.subject_id, query, lang=scope.lang)
                 if row.tier in tiers]
         chosen = retrieval.select(rows, query, HYBRID_POOL_FACTOR * mcq_slots, self._rng)
         return [Candidate(row.question_id, row.topic_id or f"{row.era or ''}/{row.subtopic or ''}", "mcq", row.tier,
@@ -1225,25 +1249,30 @@ class ExaminerService:
 
     async def assemble_mcqs(self, student_id: str, subject_id: str, query_text: str | None,
                             count: int, *, bank_only: bool = False, tiers: Sequence[str] | None = None,
-                            taken: Iterable[str] = ()) -> retrieval.McqAssembly:
+                            taken: Iterable[str] = (), lang: str = "kk") -> retrieval.McqAssembly:
         """A custom MCQ set (e.g. 20–50 items) on a subject and an optional written topic (D96).
 
         The bank goes first, generated and imported together. A narrow topic is matched by metadata without any
         network call; only when that is short is the query embedded (cosine ≥ 0.76). Fast Lane generates only the
         deficit (`count − found`): a full bank hit makes no LLM call. New MCQs closer than cosine 0.88 to a chosen
         one are dropped. `bank_only` (D97, the mixed test): no embedding and no generation, a short bank stays
-        short. `tiers` keeps only those x_tiers; `taken` are diversity keys already in the set."""
+        short. `tiers` keeps only those x_tiers; `taken` are diversity keys already in the set.
+        `lang` (D101): the subject's name in that language is not a topic word, and translated metadata matches."""
         if not retrieval.MIN_SET <= count <= retrieval.MAX_SET:
             raise validation(f"Сұрақ саны {retrieval.MIN_SET}–{retrieval.MAX_SET} аралығында болады.",
                              {"fields": ["count"]})
-        title = await self._pool.fetchval("select name_kk from corpus.subjects where id = $1::uuid", subject_id)
+        if lang == "kk":
+            title = await self._pool.fetchval("select name_kk from corpus.subjects where id = $1::uuid", subject_id)
+        else:
+            title = await self._pool.fetchval(
+                "select concat_ws(' ', name_kk, name_ru) from corpus.subjects where id = $1::uuid", subject_id)
         if title is None:
             raise not_found("Пән табылмады.")
         query = retrieval.parse_query(query_text, title)
         keep = set(tiers) if tiers is not None else None
         taken = tuple(taken)
         async with self._pool.acquire() as conn:
-            rows = [row for row in await self._bank_mcqs(conn, student_id, subject_id, query)
+            rows = [row for row in await self._bank_mcqs(conn, student_id, subject_id, query, lang=lang)
                     if keep is None or row.tier in keep]
         chosen = retrieval.select(rows, query, count, self._rng, taken=taken)
         if bank_only:
@@ -1253,7 +1282,8 @@ class ExaminerService:
             vector = await self._query_vector(query.text)  # no connection is held during the call
             if vector is not None:
                 async with self._pool.acquire() as conn:
-                    rows = [row for row in await self._bank_mcqs(conn, student_id, subject_id, query, vector=vector)
+                    rows = [row for row in await self._bank_mcqs(conn, student_id, subject_id, query, vector=vector,
+                                                                 lang=lang)
                             if keep is None or row.tier in keep]
                 chosen = retrieval.select(rows, query, count, self._rng, taken=taken)
         from_bank = len(chosen)
@@ -1265,7 +1295,7 @@ class ExaminerService:
                 chosen_ids = [row.question_id for row in chosen]
                 async with self._pool.acquire() as conn:
                     fresh = await self._bank_mcqs(conn, student_id, subject_id, query, exclude=chosen_ids,
-                                                  only=fresh_ids)
+                                                  only=fresh_ids, lang=lang)
                     closeness = await self._closeness(conn, [row.question_id for row in fresh], chosen_ids)
                 fresh = retrieval.drop_near_duplicates(fresh, closeness)
                 added = retrieval.select(fresh, retrieval.McqQuery(query.text, (), None), missing, self._rng,
@@ -1522,12 +1552,18 @@ class ExaminerService:
         return await conn.fetch(
             """
             select i.item_id::text as item_id, i.position::int as position, i.tier::text as tier, i.block,
-                   i.served_at, i.deadline_at, i.state, q.format::text as format, q.question_content,
+                   i.served_at, i.deadline_at, i.state, q.format::text as format,
+                   coalesce(t.question_content, q.question_content) as question_content,
                    q.ecd_evidence, g.s::int as s, (g.grade_status = 'final') as is_final,
                    coalesce(g.grade_status, 'pending') as grade_status, g.grade_source,
                    al.appealed_at
             from examiner.session_items i
             join examiner.questions q on q.question_id = i.question_id
+            -- D101: a translated session (composition.lang) serves the translation; same option ids, so the key
+            -- and the per-item shuffle hold. No translation, or a Kazakh session: the parent's content.
+            join examiner.sessions ss on ss.session_id = i.session_id
+            left join examiner.question_translations t
+              on t.question_id = q.question_id and t.lang = ss.composition ->> 'lang'
             left join examiner.effective_grades g on g.item_id = i.item_id
             left join examiner.answer_log al on al.item_id = i.item_id
             where i.session_id = $1::uuid
@@ -1638,9 +1674,14 @@ class ExaminerService:
             select i.item_id::text as item_id, i.state, i.tier::text as tier, i.block,
                    i.position::int as position, i.served_at, i.deadline_at,
                    q.question_id::text as question_id, q.format::text as format, q.question_content,
-                   q.ecd_evidence, q.rubric_0_4, q.socratic_checkpoints, q.reference_context, q.explanation
+                   q.ecd_evidence, q.rubric_0_4, q.socratic_checkpoints, q.reference_context,
+                   coalesce(nullif(btrim(t.explanation), ''), q.explanation) as explanation
             from examiner.session_items i
             join examiner.questions q on q.question_id = i.question_id
+            -- D101: a wrong answer in a translated session gets the translation's stored explanation ($0).
+            join examiner.sessions ss on ss.session_id = i.session_id
+            left join examiner.question_translations t
+              on t.question_id = q.question_id and t.lang = ss.composition ->> 'lang'
             where i.item_id = $1::uuid and i.session_id = $2::uuid
             """,
             item_id, session_id,

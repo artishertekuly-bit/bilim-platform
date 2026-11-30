@@ -13,6 +13,7 @@ Tier = Literal["X1", "X2", "X3"]
 # preparing (D93): the bank had too few questions, so they are being generated for this session.
 SessionStatus = Literal["preparing", "active", "completed", "blocked", "abandoned"]
 Availability = Literal["ready", "low_stock", "unavailable"]
+Lang = Literal["kk", "ru"]   # D101: serving language of bank questions
 
 
 # ------------------------------------------------------------------ сұраныстар
@@ -28,6 +29,7 @@ class StartSessionRequest(BaseModel):
     subject_id: UUID | None = None
     topic: str | None = Field(default=None, min_length=2, max_length=200)
     level: int = Field(ge=1, le=4)
+    lang: Lang = "kk"   # D101: 'ru' serves translated bank questions (same question_id), Kazakh where none exists
 
     @model_validator(mode="after")
     def _one_way(self) -> "StartSessionRequest":
@@ -50,6 +52,7 @@ class StartMixedRequest(BaseModel):
     subject_id: UUID
     count: MixedCount
     topic_query: str | None = Field(default=None, max_length=200)
+    lang: Lang = "kk"   # D101
 
 
 class AnswerRequest(BaseModel):

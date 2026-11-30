@@ -30,11 +30,11 @@ YEAR_TOLERANCE = 2
 MIN_SET, MAX_SET = 1, 50      # custom sets are 20–50 in the UI; the service accepts any size up to 50
 
 _YEAR_RE = re.compile(r"(?<!\d)(\d{3,4})(?!\d)")
-_CENTURY_RE = re.compile(r"(?<![\w])([IVXLC]{1,6}|\d{1,2})\s*(?:ғасыр\w*|ғ\.)", re.IGNORECASE)
+_CENTURY_RE = re.compile(r"(?<![\w])([IVXLC]{1,6}|\d{1,2})\s*(?:ғасыр\w*|ғ\.|век\w*|в\.)", re.IGNORECASE)
 _ROMAN = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100}
-# Words that mark a date or a whole subject, not a topic.
-_DATE_WORDS = ("ғасыр", "жылы", "жылдар", "жылғы", "жыл")
-_GENERIC_WORDS = ("тарих", "барлық", "жалпы", "толық", "кезең", "пәні", "сұрақ")
+# Words that mark a date or a whole subject, not a topic (Kazakh, and Russian for lang='ru', D101).
+_DATE_WORDS = ("ғасыр", "жылы", "жылдар", "жылғы", "жыл", "век", "год")
+_GENERIC_WORDS = ("тарих", "барлық", "жалпы", "толық", "кезең", "пәні", "сұрақ", "истори", "вопрос")
 
 
 @dataclass(frozen=True)
@@ -62,6 +62,7 @@ class BankMcq:
     concept_key: str | None = None
     similarity: float | None = None
     leased_at: datetime | None = None
+    alt_meta: str | None = None   # D101: the translation's era / subtopic / period (lang='ru'), matched as well
 
     @property
     def diversity_key(self) -> str:
@@ -121,7 +122,7 @@ def parse_query(text: str | None, subject_title: str = "") -> McqQuery:
 
 
 def word_hit(item: BankMcq, query: McqQuery) -> bool:
-    meta = words(" ".join(filter(None, (item.subtopic, item.era, item.period_label))))
+    meta = words(" ".join(filter(None, (item.subtopic, item.era, item.period_label, item.alt_meta))))
     return bool(meta) and any(_stem_match(q, m) for q in query.words for m in meta)
 
 
