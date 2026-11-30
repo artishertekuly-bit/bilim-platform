@@ -114,11 +114,13 @@ async def candidates(
     chunk_vector: int,
     explicit_ids: Iterable[int],
     prev_focus: int | None,
+    subject_id: str | None,
     rag: Any = None,
 ) -> CandidateData:
     """Векторларға жақын түйіндер (әр векторға ≤ 6), аталған id-лердің түйіндері, алдыңғы фокустың алғышарттары
     және `chunk_vector`-ші (1-ден) вектор бойынша чанктар. Векторлық бөлігі RAG базасында бір барып-қайтуда
-    (векторлар бір-ақ рет жіберіледі), түйіндері Supabase-те бір барып-қайтуда. `db` пен `rag` — пул не қосылым."""
+    (векторлар бір-ақ рет жіберіледі, тек `subject_id` пәні), түйіндері Supabase-те бір барып-қайтуда.
+    `db` пен `rag` — пул не қосылым."""
     ids = sorted({int(i) for i in explicit_ids if i is not None})
     data = CandidateData()
     if not vectors and not ids and prev_focus is None:
@@ -126,9 +128,9 @@ async def candidates(
     ords: list[int] = []
     entities: list[str] = []
     distances: list[float] = []
-    if vectors:
+    if vectors and subject_id:
         hits = await (rag or db).fetchrow(
-            Q.VECTOR_HITS, [vector_literal(list(v)) for v in vectors], chunk_vector, VECTOR_CHUNK_LIMIT,
+            Q.VECTOR_HITS, [vector_literal(list(v)) for v in vectors], chunk_vector, VECTOR_CHUNK_LIMIT, subject_id,
         )
         for item in _json(hits["entities"]):
             ords.append(int(item["ord"]))
@@ -250,6 +252,7 @@ async def node_chunks(
     entity_ids: Sequence[str],
     terms: Sequence[tuple[str, int]] = (),
     *,
+    subject_id: str | None,
     extra_entity_ids: Sequence[str] = (),
 ) -> list[tuple[str, str, int]]:
     """Түйін entity-лері кездесетін чанктар: кілт сөзі көп сәйкескені алдымен, тең болса — негізгі түйіндікі
@@ -258,11 +261,12 @@ async def node_chunks(
     `extra_entity_ids` — мәтінде аты аталған ұғымдар мен алдыңғы фокус (D87): тег моделі фокус етіп таңдаған
     оқиға түйінінің чанкі аз не бөтен тарауда болса да, дұрыс чанк кілт сөз арқылы табылады.
     Кілт сөз сүзгі емес, басымдық: ұпайы 0 чанк та қайтады, бірақ compose_chunks оны векторлық чанктардан кейін қояды.
-    Тек corpus оқиды: `rag` — RAG базасының пулы не қосылымы.
+    Тек corpus оқиды: `rag` — RAG базасының пулы не қосылымы. Байланыстар тек `subject_id` пәнінен
+    (entity атаулары пәндер арасында қайталанады).
     """
     primary = list(dict.fromkeys(entity_ids))
     pool = list(dict.fromkeys([*primary, *extra_entity_ids]))
-    if not pool:
+    if not pool or not subject_id:
         return []
     # materialized: мәтін бір рет қалыпқа келтіріледі, әр кілт сөз үшін қайта есептелмейді (86 чанк: 186 → 26 мс).
     rows = await rag.fetch(
@@ -271,7 +275,8 @@ async def node_chunks(
           select t.chunk_id, t.content, t.topic_id, t.order_in_paragraph, l.is_primary,
                  regexp_replace(lower(t.content), '\\s+', ' ', 'g') as body
           from (select l.chunk_id, bool_or(l.entity = any($5::text[])) as is_primary
-                from corpus.entity_chunk_links l where l.entity = any($1::text[]) group by l.chunk_id) l
+                from corpus.entity_chunk_links_all l
+                where l.entity = any($1::text[]) and l.subject_id = $6::uuid group by l.chunk_id) l
           join corpus.chunk_text t on t.chunk_id = l.chunk_id
         )
         select c.chunk_id, c.content, s.score
@@ -284,7 +289,7 @@ async def node_chunks(
         order by s.score desc, c.is_primary desc, c.topic_id, c.order_in_paragraph
         limit $4
         """,
-        pool, [t for t, _ in terms], [w for _, w in terms], NODE_CHUNK_LIMIT, primary,
+        pool, [t for t, _ in terms], [w for _, w in terms], NODE_CHUNK_LIMIT, primary, subject_id,
     )
     return [(r["chunk_id"], r["content"], int(r["score"] or 0)) for r in rows]
 

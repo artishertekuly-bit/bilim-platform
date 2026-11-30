@@ -35,7 +35,8 @@ class ClassScope:
     books: list[ClassBook]
 
 
-async def load_class(conn: Any, teacher_id: str, class_id: str) -> ClassScope:
+async def load_class(conn: Any, teacher_id: str, class_id: str, rag: Any = None) -> ClassScope:
+    """Сынып пен оқушылары Supabase-тен (`conn`), пәннің оқулықтары RAG базасынан (`rag`; берілмесе — `conn`)."""
     if not await _classes_ready(conn):
         raise not_found("Сынып табылмады.")
     row = await conn.fetchrow(
@@ -54,10 +55,10 @@ async def load_class(conn: Any, teacher_id: str, class_id: str) -> ClassScope:
         "select student_id::text as student_id from public.class_members where class_id = $1::uuid order by joined_at",
         class_id,
     )
-    books = await conn.fetch(
+    books = await (rag or conn).fetch(
         "select book, title, grade from corpus.textbooks where subject_id = $1::uuid order by grade, book",
         row["subject_id"],
-    )
+    ) if row["subject_id"] else []
     return ClassScope(
         class_id=class_id,
         subject_id=row["subject_id"],
@@ -67,22 +68,27 @@ async def load_class(conn: Any, teacher_id: str, class_id: str) -> ClassScope:
     )
 
 
-async def _latest_levels(conn: Any, scope: ClassScope) -> list[Any]:
+async def _latest_levels(conn: Any, scope: ClassScope) -> list[dict[str, Any]]:
+    """Соңғы деңгейлер Supabase-тен; оқулық атауы мен сыныбы `scope.books`-тан (RAG базасы, load_class).
+    Екі база JOIN-делмейді: сыныптың пәніне жатпайтын оқулықтың жолы бұрынғы JOIN-дегідей түспейді."""
     if not scope.students:
         return []
-    return await conn.fetch(
+    rows = await conn.fetch(
         """
         select l.student_id::text as student_id, l.book, l.level::int as level, l.p::float8 as p, l.mastered,
-               l.is_final, l.taken_at, r.x3_status, r.x3_rating_valid, t.title as book_title, t.grade
+               l.is_final, l.taken_at, r.x3_status, r.x3_rating_valid
         from examiner.subject_level_latest l
         join examiner.session_results r on r.session_id = l.session_id
-        join corpus.textbooks t on t.book = l.book
         where l.student_id = any($1::uuid[]) and l.subject_id = $2::uuid
-        order by t.grade, l.book, l.level
         """,
         scope.students,
         scope.subject_id,
     )
+    books = {b.book: b for b in scope.books}
+    out = [{**dict(row), "book_title": books[row["book"]].title, "grade": books[row["book"]].grade}
+           for row in rows if row["book"] in books]
+    out.sort(key=lambda r: (r["grade"], r["book"], r["level"]))
+    return out
 
 
 def group_profiles(scope: ClassScope, rows: list[Any]) -> dict[tuple[str, str], SubjectProfile]:
@@ -110,8 +116,8 @@ def group_profiles(scope: ClassScope, rows: list[Any]) -> dict[tuple[str, str], 
     return grouped
 
 
-async def class_profiles(conn: Any, teacher_id: str, class_id: str) -> ClassProfilesResponse:
-    scope = await load_class(conn, teacher_id, class_id)
+async def class_profiles(conn: Any, teacher_id: str, class_id: str, rag: Any = None) -> ClassProfilesResponse:
+    scope = await load_class(conn, teacher_id, class_id, rag)
     grouped = group_profiles(scope, await _latest_levels(conn, scope))
     students = [
         ClassStudentProfiles(
@@ -142,8 +148,9 @@ def rank_entries(candidates: list[tuple[str, float, bool, int]]) -> list[RatingE
     return entries
 
 
-async def class_rating(conn: Any, teacher_id: str, class_id: str, book: str | None = None) -> ClassRatingResponse:
-    scope = await load_class(conn, teacher_id, class_id)
+async def class_rating(conn: Any, teacher_id: str, class_id: str, book: str | None = None,
+                       rag: Any = None) -> ClassRatingResponse:
+    scope = await load_class(conn, teacher_id, class_id, rag)
     if book is not None and book not in {b.book for b in scope.books}:
         raise not_found("Оқулық бұл сыныптың пәніне жатпайды.")
     rows = await _latest_levels(conn, scope)

@@ -1,8 +1,8 @@
 """Сұрақ банкінің дерекқор қабаты: Postgres, examiner_svc рөлі (ortaq-infraqurylym.md §1).
 
-examiner_svc тек `examiner` схемасын жазады және `corpus` схемасын оқиды. Чанк мәтіні мен entity байланыстары
-(`corpus.chunk_text`, `corpus.entity_chunk_links`) RAG базасынан (`rag_pool`, RAG_DATABASE_URL) оқылады;
-`rag_pool` берілмесе — сол пулдың өзінен. Supavisor
+examiner_svc тек `examiner` схемасын жазады және `corpus` схемасын оқиды. Корпус (§ тізімі `corpus.paragraphs`,
+чанк мәтіні `corpus.chunk_text`, entity байланыстары `corpus.entity_chunk_links_all`) RAG базасынан
+(`rag_pool`, RAG_DATABASE_URL; барлық пән) оқылады; `rag_pool` берілмесе — сол пулдың өзінен. Supavisor
 pooler-ы транзакция режимінде дайындалған сұраныстарды (prepared statements) сақтамайды,
 сондықтан пул `statement_cache_size=0` баптауымен ашылады.
 
@@ -98,7 +98,7 @@ class PgBankRepository:
     # ------------------------------------------------------------ корпус
 
     async def paragraphs(self, books: Sequence[str]) -> list[Paragraph]:
-        rows = await self._fetch(
+        rows = await self._fetch_rag(
             """
             select topic_id, subject_id::text, book, book_title, paragraph_no, paragraph_title
             from corpus.paragraphs
@@ -135,7 +135,8 @@ class PgBankRepository:
 
     async def entity_links(self, chunk_ids: Sequence[str]) -> list[tuple[str, str]]:
         rows = await self._fetch_rag(
-            "select entity, chunk_id from corpus.entity_chunk_links where chunk_id = any($1::text[])",
+            # Чанк id-і бір пәннің чанкы, сондықтан байланыстары да сол пәннің (кез келген workspace).
+            "select entity, chunk_id from corpus.entity_chunk_links_all where chunk_id = any($1::text[])",
             list(chunk_ids),
         )
         return [(row["entity"], row["chunk_id"]) for row in rows]

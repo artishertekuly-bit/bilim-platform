@@ -33,6 +33,7 @@ from typing import Any
 
 import asyncpg
 
+from .. import rag_db
 from ..llm_gateway import (
     LLMGateway,
     LLMRequestError,
@@ -152,6 +153,7 @@ class _Turn:
     lengths: list[int]
     student_message_id: str
     tutor_message_id: str
+    subject_id: str | None = None   # диалогтың пәні: корпус оқулары осы пәнмен сүзіледі
 
 
 class TutorService:
@@ -203,17 +205,18 @@ class TutorService:
     # ============================================================== каталог және диалог
 
     async def subjects(self) -> list[TutorSubject]:
-        rows = await self._pool.fetch(
-            """
-            select t.subject_id::text as id, s.name_kk as title, min(t.grade)::int as grade
-            from corpus.textbooks t
-            join corpus.subjects s on s.id = t.subject_id
-            where exists (select 1 from tutor.tutor_nodes n where n.book = t.book and n.is_learnable)
-            group by t.subject_id, s.name_kk, s.sort_order
-            order by s.sort_order nulls last, s.name_kk
-            """
-        )
+        """Оқуға жарайтын түйіні бар пәндер: кітаптар Supabase-тен (tutor_nodes), пәні мен сыныбы RAG базасынан."""
+        books = [r["book"] for r in await self._pool.fetch(Q.LEARNABLE_BOOKS)]
+        if not books:
+            return []
+        rows = await self._rag.fetch(Q.SUBJECTS, books)
         return [TutorSubject(id=r["id"], title=r["title"], grade=r["grade"]) for r in rows]
+
+    async def _corpus_subject(self, turn: _Turn) -> str | None:
+        """Диалогтың пәні; ол белгісіз болса — Қазақстан тарихы (бұрынғы жалғыз корпус)."""
+        if turn.subject_id:
+            return turn.subject_id
+        return await rag_db.subject_id_for(self._rag)
 
     async def current_conversation(self, student_id: str, subject_id: str | None = None) -> Conversation:
         """Without `subject_id` (D93) the student has one conversation for every subject: the most recent one,
@@ -441,6 +444,7 @@ class TutorService:
             student_id=student_id, conversation_id=conversation_id, state=_loads(intake["state"]), text=text,
             history=_rows(intake["history"]), lengths=[int(n) for n in _rows(intake["lengths"])],
             student_message_id=intake["student_message_id"], tutor_message_id=intake["tutor_message_id"],
+            subject_id=intake["subject_id"],
         ))
 
     async def _resume(
@@ -494,6 +498,7 @@ class TutorService:
             history=[{"role": r["role"], "text": r["text"]} for r in reversed(history)],
             lengths=[int(r["n"]) for r in lengths],
             student_message_id=student_message_id, tutor_message_id=tutor_message_id,
+            subject_id=intake["subject_id"],
         ))
 
     def _start(self, turn: _Turn) -> AsyncIterator[str]:
@@ -606,11 +611,13 @@ class TutorService:
         vectors, chunk_vector = await self._vectors(gw, text, tutor_last, mode)
         kept = prev_candidates if short else []
         cdata = R.CandidateData()
+        subject_id = await self._corpus_subject(turn)
         if not meta_like:
             # Векторлық бөлігі RAG базасында, түйіндері Supabase-те: Supabase қосылымы вектор сұрауын күтпейді.
             cdata = await R.candidates(
                 self._pool, [v for _, v in vectors], chunk_vector=chunk_vector,
-                explicit_ids=[*lexical, prev_focus, active_bridge, *kept], prev_focus=prev_focus, rag=self._rag,
+                explicit_ids=[*lexical, prev_focus, active_bridge, *kept], prev_focus=prev_focus,
+                subject_id=subject_id, rag=self._rag,
             )
         kinds = [k for k, _ in vectors]
         by_student = cdata.ranked.get(kinds.index("student") + 1, []) if "student" in kinds else []
@@ -671,7 +678,7 @@ class TutorService:
             node_chunk_rows: list[tuple[str, str, int]] = []
             if plan.chunk_entities or extra_entities:
                 node_chunk_rows = await R.node_chunks(
-                    self._rag, plan.chunk_entities, terms, extra_entity_ids=extra_entities[:40]
+                    self._rag, plan.chunk_entities, terms, subject_id=subject_id, extra_entity_ids=extra_entities[:40]
                 )
             chunks = R.compose_chunks(node_chunk_rows, cdata.chunks, terms)
 

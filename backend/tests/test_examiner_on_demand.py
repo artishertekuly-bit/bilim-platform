@@ -151,25 +151,31 @@ class TopicSearchServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await svc.resolve_topic(SUBJECT, "хандығы"), "kazakh6.md#§12")
 
     async def test_vector_half_runs_on_the_rag_pool(self) -> None:
-        # RAG_DATABASE_URL: corpus.match_chunks goes to the RAG pool, the § list stays on the examiner pool.
+        # RAG_DATABASE_URL: the § list and corpus.match_chunks (3-arg, this subject only) both come from the RAG pool.
         rag = FakePool()
+        rag.paragraphs = self.pool.paragraphs
+        self.pool.paragraphs = []
         rag.hits = [dict(topic_id="kazakh8.md#§3", distance=0.4)]
         svc = ExaminerService(self.pool, rag_pool=rag, gateway=FakeGateway([0.1, 0.2]))  # type: ignore[arg-type]
         self.assertEqual(await svc.resolve_topic(SUBJECT, "Жоңғарларға қарсы күрес"), "kazakh8.md#§3")
-        self.assertEqual(rag.vector_args[1], T.VECTOR_CHUNKS)
+        self.assertEqual((rag.vector_args[1], rag.vector_args[2]), (T.VECTOR_CHUNKS, SUBJECT))
         self.assertIsNone(self.pool.vector_args)
 
-    async def test_unreachable_rag_pool_falls_back_to_titles(self) -> None:
-        class DownPool:
+    async def test_failed_vector_lookup_falls_back_to_titles(self) -> None:
+        paragraphs = self.pool.paragraphs
+
+        class FlakyRag:
             calls = 0
 
             async def fetch(self, sql: str, *args: Any) -> list[dict[str, Any]]:
-                DownPool.calls += 1
-                raise ConnectionRefusedError("rag db is down")
+                if "corpus.match_chunks" in sql:
+                    FlakyRag.calls += 1
+                    raise ConnectionResetError("rag db dropped the vector query")
+                return paragraphs
 
-        svc = ExaminerService(self.pool, rag_pool=DownPool(), gateway=FakeGateway([0.1]))  # type: ignore[arg-type]
+        svc = ExaminerService(self.pool, rag_pool=FlakyRag(), gateway=FakeGateway([0.1]))  # type: ignore[arg-type]
         self.assertEqual(await svc.resolve_topic(SUBJECT, "Абылай заманы"), "kazakh8.md#§3")
-        self.assertEqual(DownPool.calls, 1)
+        self.assertEqual(FlakyRag.calls, 1)
 
     async def test_a_written_section_title_needs_no_embedding_call(self) -> None:
         gateway = FakeGateway([0.1])

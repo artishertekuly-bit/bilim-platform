@@ -48,7 +48,8 @@ async def _connect(env: str) -> asyncpg.Connection:
 async def topics(args: argparse.Namespace) -> None:
     conn = await _connect(args.dsn_env)
     try:
-        rows = await conn.fetch(TOPICS, args.book)
+        rag = await rag_db.get_pool()
+        rows = await (rag or conn).fetch(TOPICS, args.book)
         counts: dict[str, dict[str, int]] = {}
         try:
             for r in await conn.fetch(COUNTS, [r["topic_id"] for r in rows]):
@@ -61,6 +62,7 @@ async def topics(args: argparse.Namespace) -> None:
                   f"тест={c.get('mcq:active', 0)}  дебат={c.get('debate_topic:active', 0)}")
     finally:
         await conn.close()
+        await rag_db.close_pool()
 
 
 async def generate(args: argparse.Namespace) -> None:

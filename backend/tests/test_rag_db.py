@@ -65,6 +65,16 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state, {"configured": True, "ok": True, "vector": True, "vector_version": "0.8.0",
                                  "vector_schema": "extensions", "chunks": 1234})
 
+    async def test_default_subject_is_history_and_cached(self) -> None:
+        rag_db._subject_ids.clear()
+        db = mock.Mock()
+        db.fetchval = mock.AsyncMock(return_value="hist-id")
+        self.assertEqual(await rag_db.subject_id_for(db), "hist-id")
+        self.assertEqual(await rag_db.subject_id_for(db), "hist-id")
+        db.fetchval.assert_awaited_once()
+        self.assertEqual(db.fetchval.call_args.args[1], "history")
+        rag_db._subject_ids.clear()
+
     async def test_health_never_raises(self) -> None:
         with mock.patch.dict(os.environ, {rag_db.DATABASE_URL_ENV: "postgresql://u:p@127.0.0.1:5433/db"}), \
                 mock.patch.object(rag_db, "get_pool", mock.AsyncMock(side_effect=ConnectionRefusedError())):

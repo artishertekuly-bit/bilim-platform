@@ -342,7 +342,8 @@ class ExaminerService:
     # ============================================================== каталог
 
     async def catalog(self) -> list[SubjectCatalogItem]:
-        rows = await self._pool.fetch(
+        # Корпус (оқулықтар, §) тек RAG базасында, барлық пәнімен (PHASE4.md).
+        rows = await self._rag.fetch(
             """
             select t.book, t.title, t.grade, t.subject_id::text as subject_id, s.name_kk,
                    exists (select 1 from corpus.paragraphs p where p.book = t.book and p.chapter_no is not null)
@@ -361,7 +362,7 @@ class ExaminerService:
         return list(subjects.values())
 
     async def scopes(self, book: str) -> ScopeCatalog:
-        rows = await self._paragraphs(self._pool, book)
+        rows = await self._paragraphs(self._rag, book)
         if not rows:
             raise not_found("Оқулық табылмады.")
         first = rows[0]
@@ -400,7 +401,7 @@ class ExaminerService:
         text = topic_search.clean_query(query)
         if len(text) < 2:
             raise validation("Тақырыпты жазыңыз.", {"fields": ["topic"]})
-        rows = await self._pool.fetch(
+        rows = await self._rag.fetch(
             """
             select topic_id, book, grade::int as grade, book_title, paragraph_no, paragraph_title
             from corpus.paragraphs
@@ -431,9 +432,9 @@ class ExaminerService:
             try:
                 hits = await self._rag.fetch(
                     "select topic_id, min(distance)::float8 as distance "
-                    "from corpus.match_chunks($1::extensions.halfvec, $2) where topic_id is not null "
+                    "from corpus.match_chunks($1::extensions.halfvec, $2, $3::uuid) where topic_id is not null "
                     "group by topic_id",
-                    topic_search.halfvec_literal(vector), topic_search.VECTOR_CHUNKS,
+                    topic_search.halfvec_literal(vector), topic_search.VECTOR_CHUNKS, subject_id,
                 )
                 distances = {row["topic_id"]: row["distance"] for row in hits}
             except VECTOR_LOOKUP_ERRORS as exc:
@@ -487,9 +488,10 @@ class ExaminerService:
         )
 
     async def resolve_scope(self, conn: Any, scope_type: str, scope_id: str) -> ResolvedScope:
+        """§ тізімі RAG базасынан (`conn` — шақырушының Supabase қосылымы, мұнда корпус оқылмайды)."""
         if scope_type == "topic":
             book = scope_id.split("#", 1)[0]
-            rows = [row for row in await self._paragraphs(conn, book) if row["topic_id"] == scope_id]
+            rows = [row for row in await self._paragraphs(self._rag, book) if row["topic_id"] == scope_id]
             if not rows:
                 raise not_found("Тақырып табылмады.")
             row = rows[0]
@@ -500,12 +502,12 @@ class ExaminerService:
             book, _, tail = scope_id.partition("#ch")
             if not tail:
                 raise validation("Тараудың id-і қате.")
-            rows = [row for row in await self._paragraphs(conn, book) if row["chapter_no"] == tail]
+            rows = [row for row in await self._paragraphs(self._rag, book) if row["chapter_no"] == tail]
             if not rows:
                 raise not_found("Тарау табылмады.")
             title = rows[0]["chapter"] or f"{tail} тарау"
             return self._scope(rows, scope_type, scope_id, scope_id, title)
-        rows = await self._paragraphs(conn, scope_id)
+        rows = await self._paragraphs(self._rag, scope_id)
         if not rows:
             raise not_found("Оқулық табылмады.")
         return self._scope(rows, "subject", scope_id, rows[0]["subject_id"], rows[0]["book_title"])
@@ -802,14 +804,13 @@ class ExaminerService:
     # ============================================================== пән бойынша аралас тест (D97)
 
     async def mixed_subjects(self) -> list[MixedSubject]:
-        """Subjects with active bank MCQs, textbook or not (world_history has none). `levels` says whether the
-        4-level exam is open too (it needs textbooks); the mixed test itself only needs the bank."""
+        """Subjects with active bank MCQs, textbook or not. `levels` says whether the
+        4-level exam is open too (it needs textbooks, which are on the RAG database)."""
         rows = await self._pool.fetch(
             """
             select s.id::text as subject_id, s.name_kk as title,
                    (count(*) filter (where q.format::text = 'mcq' and q.level = 1))::int as mcq,
-                   (count(*) filter (where q.format::text = any($1::text[])))::int as other,
-                   exists (select 1 from corpus.textbooks t where t.subject_id = s.id) as levels
+                   (count(*) filter (where q.format::text = any($1::text[])))::int as other
             from examiner.questions q
             join examiner.question_state st on st.question_id = q.question_id
             join corpus.subjects s on s.id = q.subject_id
@@ -819,7 +820,9 @@ class ExaminerService:
             """,
             list(mixed.NON_MCQ_FORMATS), list(mixed.TIERS),
         )
-        return [MixedSubject(**dict(row)) for row in rows if row["mcq"] > 0]
+        with_books = {row["subject_id"] for row in await self._rag.fetch(
+            "select distinct subject_id::text as subject_id from corpus.textbooks")} if rows else set()
+        return [MixedSubject(**dict(row), levels=row["subject_id"] in with_books) for row in rows if row["mcq"] > 0]
 
     async def _mixed_non_mcq(self, conn: Any, student_id: str, subject_id: str, formats: Sequence[str],
                              topic_ids: Sequence[str] | None) -> list[mixed.BankItem]:
@@ -907,7 +910,7 @@ class ExaminerService:
                     topic_search.Paragraph(topic_id=row["topic_id"], book=row["book"], book_title=row["book_title"],
                                            grade=row["grade"], paragraph_no=row["paragraph_no"],
                                            paragraph_title=row["paragraph_title"] or "")
-                    for row in await conn.fetch(
+                    for row in await self._rag.fetch(
                         "select topic_id, book, grade::int as grade, book_title, paragraph_no, paragraph_title "
                         "from corpus.paragraphs where subject_id = $1::uuid",
                         subject_id,
@@ -916,7 +919,7 @@ class ExaminerService:
                 topic_ids = mixed.topic_ids(topic, paragraphs)
             pool = (await self._mixed_non_mcq(conn, student_id, subject_id, formats, topic_ids)
                     if formats and topic_ids != [] else [])
-            book = await conn.fetchval(
+            book = await self._rag.fetchval(
                 "select book from corpus.textbooks where subject_id = $1::uuid order by grade, book limit 1", subject_id)
         others = mixed.pick_non_mcq(pool, other_target, self._rng)
         mcqs = await self.assemble_mcqs(student_id, subject_id, topic, count - len(others), bank_only=True,
@@ -1325,12 +1328,12 @@ class ExaminerService:
 
     async def _generate_mcq_deficit(self, subject_id: str, query: retrieval.McqQuery, missing: int) -> list[str]:
         """Fast Lane for exactly the missing MCQs on the topic's § (a random § for a broad set). A subject without
-        textbooks (world_history) has nothing to generate from: the set stays bank-only."""
+        textbooks on the RAG database has nothing to generate from: the set stays bank-only."""
         from ..bank.pipeline import BankPipeline
         from ..bank.repository import PgBankRepository
 
         if query.broad:
-            topics = [row["topic_id"] for row in await self._pool.fetch(
+            topics = [row["topic_id"] for row in await self._rag.fetch(
                 "select topic_id from corpus.paragraphs where subject_id = $1::uuid", subject_id)]
             if not topics:
                 return []
@@ -2586,7 +2589,6 @@ class ExaminerService:
             )
             select l.subject_id::text as subject_id, l.level, l.p, l.mastered, l.is_final, l.taken_at,
                    first_value(l.book) over (partition by l.subject_id order by l.taken_at desc) as book,
-                   (select min(t.grade)::int from corpus.textbooks t where t.subject_id = l.subject_id) as grade,
                    s.name_kk, s.sort_order
             from latest l
             join corpus.subjects s on s.id = l.subject_id
@@ -2594,19 +2596,23 @@ class ExaminerService:
             """,
             student_id, subject_id,
         )
-        titles = {
-            row["book"]: row["title"]
-            for row in await conn.fetch(
-                "select book, title from corpus.textbooks where book = any($1::text[])",
-                sorted({row["book"] for row in rows}),
-            )
-        } if rows else {}
+        # Оқулықтар RAG базасында: атауы кітап бойынша, `grade` — пәннің ең кіші сыныбы.
+        books = await self._rag.fetch(
+            "select book, title, subject_id::text as subject_id, grade::int as grade from corpus.textbooks "
+            "where subject_id = any($1::uuid[])",
+            sorted({row["subject_id"] for row in rows}),
+        ) if rows else []
+        titles = {row["book"]: row["title"] for row in books}
+        grades: dict[str, int] = {}
+        for row in books:
+            grades[row["subject_id"]] = min(row["grade"], grades.get(row["subject_id"], row["grade"]))
         grouped: dict[str, SubjectProfile] = {}
         for row in rows:
             profile = grouped.get(row["subject_id"])
             if profile is None:
                 profile = grouped[row["subject_id"]] = SubjectProfile(
-                    subject=SubjectInfo(id=row["subject_id"], title=row["name_kk"], grade=row["grade"] or 0,
+                    subject=SubjectInfo(id=row["subject_id"], title=row["name_kk"],
+                                        grade=grades.get(row["subject_id"], 0),
                                         book=row["book"], book_title=titles.get(row["book"], "")),
                     levels=[LevelResult(level=level, p=None, mastered=False, is_final=False, taken_at=None)
                             for level in (1, 2, 3, 4)],
@@ -2623,7 +2629,7 @@ class ExaminerService:
         return list(grouped.values())
 
     async def _empty_profile(self, book: str, subject_id: str | None = None) -> SubjectProfile:
-        row = await self._pool.fetchrow(
+        row = await self._rag.fetchrow(
             """
             select t.subject_id::text as subject_id, t.title, t.grade, s.name_kk
             from corpus.textbooks t join corpus.subjects s on s.id = t.subject_id where t.book = $1
@@ -2653,11 +2659,11 @@ class ExaminerService:
 
     async def teacher_class_profiles(self, teacher_id: str, class_id: str) -> ClassProfilesResponse:
         async with self._pool.acquire() as conn:
-            return await class_profiles(conn, teacher_id, class_id)
+            return await class_profiles(conn, teacher_id, class_id, rag=self._rag)
 
     async def teacher_class_rating(self, teacher_id: str, class_id: str, book: str | None) -> ClassRatingResponse:
         async with self._pool.acquire() as conn:
-            return await class_rating(conn, teacher_id, class_id, book)
+            return await class_rating(conn, teacher_id, class_id, book, rag=self._rag)
 
     async def teacher_grade_detail(self, teacher_id: str, grade_id: str) -> TeacherGradeDetail:
         async with self._pool.acquire() as conn:

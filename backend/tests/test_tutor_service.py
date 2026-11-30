@@ -135,6 +135,7 @@ class FakeDB:
         return dict(
             conv_ok=conv_ok, has_prior=prior is not None, blocked=blocked, rate_limited=len(recent) >= rate_limit,
             over_budget=over, state=conv["state"] if conv_ok else None,
+            subject_id=conv["subject_id"] if conv_ok else None,
             prior_id=prior["message_id"] if prior else None, prior_hash=prior["request_hash"] if prior else None,
             blocked_until=blk["blocked_until"] if blk else None, blocked_reason=blk["blocked_reason"] if blk else None,
             rate_first_at=min(recent) if recent else None, student_message_id=sid, tutor_message_id=tid,
@@ -142,8 +143,9 @@ class FakeDB:
         )
 
     def _vector_hits(self, args: tuple) -> dict[str, Any]:
-        # RAG базасы: әр векторға entity-лер, `chunk_ord`-шы вектор бойынша чанктар.
-        vectors, chunk_ord, chunk_limit = args
+        # RAG базасы: әр векторға entity-лер, `chunk_ord`-шы вектор бойынша чанктар, тек диалогтың пәні.
+        vectors, chunk_ord, chunk_limit, subject_id = args
+        assert subject_id == SUBJECT, subject_id
         entities = [dict(ord=ord_, entity=e["entity"], distance=e["distance"])
                     for ord_ in range(1, len(vectors) + 1) for e in self.vector_entities]
         chunks = [dict(chunk_id="v1", content="[Оқулық] Қазақ хандығы туралы мәтін.")] if vectors and chunk_ord else []
@@ -235,7 +237,9 @@ class FakeDB:
                     for (s, n), row in self.tree.items() if s == args[0]]
         if name == "states":
             return [dict(node_id=n, **row) for (s, n), row in sorted(self.tree.items()) if s == args[0] and n in args[1]]
-        if "from corpus.textbooks" in sql:
+        if name == "learnable_books":
+            return [dict(book="kazakh6.md")]
+        if name == "subjects":
             return [dict(id=SUBJECT, title="Қазақстан тарихы", grade=5)]
         if "select role, text from tutor.messages" in sql:
             rows = [m for m in self.messages if m["conversation_id"] == args[0] and m["status"] == "complete"

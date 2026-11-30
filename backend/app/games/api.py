@@ -15,6 +15,7 @@ import asyncpg
 from fastapi import APIRouter, Depends, FastAPI, Header, Request
 from fastapi.responses import JSONResponse
 
+from .. import rag_db
 from ..dependencies.auth import get_current_user_with_role
 from .db import create_pool
 from .dto import ActionRequest, CreateRoomRequest, JoinRoomRequest, PreviewRequest
@@ -39,11 +40,13 @@ async def get_service() -> GamesService:
     async with _lock:
         if _service is None:
             try:
+                # Ортақ RAG пулы алдымен: ол ашылмаса, games_svc пулы бекер ашылып қалмайды (келесі сұраныс қайталайды).
+                rag_pool = await rag_db.get_pool()
                 _pool = await create_pool()
             except Exception as exc:  # noqa: BLE001 — env жоқ немесе база қолжетімсіз
                 logger.error("games pool unavailable: %s", type(exc).__name__)
                 raise unavailable(30) from exc
-            _service = GamesService(_pool)
+            _service = GamesService(_pool, rag_pool=rag_pool)
     return _service
 
 

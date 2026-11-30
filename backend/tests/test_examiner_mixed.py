@@ -63,8 +63,6 @@ class FakeConn:
     async def fetch(self, sql: str, *args: Any) -> list[dict[str, Any]]:
         if "format_applicability" in sql:
             return []
-        if "from corpus.paragraphs" in sql:
-            return self.pool.paragraphs
         if "cross join lateral" in sql:  # _bank_mcqs
             self.pool.bank_calls.append(args)
             exclude = set(args[4])
@@ -79,8 +77,6 @@ class FakeConn:
         raise AssertionError(f"unexpected fetch: {sql[:80]}")
 
     async def fetchval(self, sql: str, *args: Any) -> Any:
-        if "from corpus.textbooks" in sql:
-            return self.pool.book
         if "status in ('preparing', 'active', 'blocked')" in sql:
             return None
         if "insert into examiner.sessions" in sql:
@@ -118,6 +114,23 @@ class FakePool:
         raise AssertionError(f"unexpected fetchval: {sql[:80]}")
 
 
+class FakeRag:
+    """RAG базасы (RAG_DATABASE_URL): § тізімі мен оқулықтар тек осы жерден оқылады."""
+
+    def __init__(self, pool: FakePool) -> None:
+        self.pool = pool
+
+    async def fetch(self, sql: str, *args: Any) -> list[dict[str, Any]]:
+        if "from corpus.paragraphs" in sql:
+            return self.pool.paragraphs
+        raise AssertionError(f"unexpected rag fetch: {sql[:80]}")
+
+    async def fetchval(self, sql: str, *args: Any) -> Any:
+        if "from corpus.textbooks" in sql:
+            return self.pool.book
+        raise AssertionError(f"unexpected rag fetchval: {sql[:80]}")
+
+
 class NoLlm:
     """Gateway and MCQ generator in one: any call is recorded (and must not happen)."""
 
@@ -134,7 +147,8 @@ class NoLlm:
 
 
 def service(pool: FakePool, llm: NoLlm, seed: int = 7) -> ExaminerService:
-    return ExaminerService(pool, gateway=llm, mcq_generator=llm, rng=random.Random(seed))  # type: ignore[arg-type]
+    return ExaminerService(pool, rag_pool=FakeRag(pool), gateway=llm, mcq_generator=llm,  # type: ignore[arg-type]
+                           rng=random.Random(seed))
 
 
 class SplitTests(unittest.TestCase):
@@ -326,6 +340,20 @@ class CompletionTests(unittest.IsolatedAsyncioTestCase):
         graded = [GradedItem("X1", "mcq", None, 4), GradedItem("X1", "matching", None, 2)]
         await svc._complete(conn, session, graded, x3_available=False)
         self.assertTrue(any("session_results" in sql for sql in conn.executed))
+
+
+class SubjectListTests(unittest.IsolatedAsyncioTestCase):
+    async def test_levels_open_for_subjects_with_textbooks_on_the_rag_database(self) -> None:
+        # PHASE4: Дүниежүзі тарихының оқулықтары тек RAG базасында, `levels` содан анықталады (Supabase JOIN-сіз).
+        bank = [{"subject_id": "wh", "title": "Дүниежүзі тарихы", "mcq": 5, "other": 0},
+                {"subject_id": "math", "title": "Математика", "mcq": 3, "other": 1}]
+        pool, rag = mock.Mock(), mock.Mock()
+        pool.fetch = mock.AsyncMock(return_value=bank)
+        rag.fetch = mock.AsyncMock(return_value=[{"subject_id": "wh"}])
+        items = await ExaminerService(pool, rag_pool=rag).mixed_subjects()  # type: ignore[arg-type]
+        self.assertEqual([(i.subject_id, i.levels) for i in items], [("wh", True), ("math", False)])
+        self.assertNotIn("corpus.textbooks", pool.fetch.call_args.args[0])
+        self.assertIn("corpus.textbooks", rag.fetch.call_args.args[0])
 
 
 if __name__ == "__main__":

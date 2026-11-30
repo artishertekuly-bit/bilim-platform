@@ -75,22 +75,27 @@ class FakeDB:
         self.calls.append(name)
         return getattr(self, "q_" + name)(*args)
 
-    def q_scope_check(self, subject, book, topic_ids):
-        rows = []
-        for t in topic_ids:
-            if t in self.paragraphs and subject == SUBJECT and book == "hist8":
-                mcq = sum(1 for q in self.questions if q["topic_id"] == t and q["kind"] == "mcq")
-                deb = sum(1 for q in self.questions if q["topic_id"] == t and q["kind"] == "debate_topic")
-                rows.append(self.paragraphs[t] | {"mcq": mcq, "debate": deb})
-        return rows
+    def _counts(self, t):
+        return {"topic_id": t,
+                "mcq": sum(1 for q in self.questions if q["topic_id"] == t and q["kind"] == "mcq"),
+                "debate": sum(1 for q in self.questions if q["topic_id"] == t and q["kind"] == "debate_topic")}
 
-    def q_scopes(self):
+    # RAG базасы: § метадерегі
+    def q_scope_check_paragraphs(self, subject, book, topic_ids):
+        return [dict(self.paragraphs[t]) for t in topic_ids
+                if t in self.paragraphs and subject == SUBJECT and book == "hist8"]
+
+    def q_scope_paragraphs(self, topic_ids):
         return [{"subject_id": SUBJECT, "subject": "Қазақстан тарихы", "sort_order": 1, "book": "hist8",
                  "book_title": "8-сынып", "grade": 8, "chapter_no": "1", "chapter": "I тарау", "sort_no": int(t[1]),
-                 **self.paragraphs[t],
-                 "mcq": sum(1 for q in self.questions if q["topic_id"] == t and q["kind"] == "mcq"),
-                 "debate": sum(1 for q in self.questions if q["topic_id"] == t and q["kind"] == "debate_topic")}
-                for t in ("t1", "t2")]
+                 **self.paragraphs[t]} for t in ("t1", "t2") if t in topic_ids]
+
+    # Supabase: сұрақ саны
+    def q_scope_check_counts(self, topic_ids):
+        return [self._counts(t) for t in topic_ids]
+
+    def q_scope_counts(self):
+        return [self._counts(t) for t in ("t1", "t2")]
 
     def q_display_name(self, uid):
         return self.names.get(uid)
@@ -247,6 +252,16 @@ class FakePool:
     @asynccontextmanager
     async def acquire(self):
         yield self.conn
+
+    # asyncpg.Pool-дағыдай тікелей сұрау (RAG пулы ретінде: § метадерегі)
+    async def fetch(self, sql, *args):
+        return await self.conn.fetch(sql, *args)
+
+    async def fetchrow(self, sql, *args):
+        return await self.conn.fetchrow(sql, *args)
+
+    async def fetchval(self, sql, *args):
+        return await self.conn.fetchval(sql, *args)
 
 
 class FakeGateway:

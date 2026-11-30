@@ -27,7 +27,8 @@ from .nodes import ChunkPosition, Entity, build_drafts, summary, textbook_prereq
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 
 
-async def load_inputs(conn) -> tuple[list[Entity], dict[str, ChunkPosition], list[tuple[str, str, float]]]:
+async def load_inputs(conn, subject_id: str) -> tuple[list[Entity], dict[str, ChunkPosition], list[tuple[str, str, float]]]:
+    """Бір пәннің корпусы (RAG базасы, `*_all` көріністері): entity атаулары пәндер арасында қайталанады."""
     positions_rows = await conn.fetch(
         """
         select m.chunk_id, m.book, t.grade::int as grade, m.paragraph_no, m.topic_id,
@@ -37,23 +38,27 @@ async def load_inputs(conn) -> tuple[list[Entity], dict[str, ChunkPosition], lis
                )::int as rank
         from corpus.chunk_meta m
         join corpus.textbooks t on t.book = m.book
-        where m.paragraph_no is not null and not m.is_back_matter
-        """
+        where t.subject_id = $1::uuid and m.paragraph_no is not null and not m.is_back_matter
+        """,
+        subject_id,
     )
     positions = {
         r["chunk_id"]: ChunkPosition(r["chunk_id"], r["book"], r["grade"], r["paragraph_no"], r["topic_id"], r["rank"])
         for r in positions_rows
     }
-    link_rows = await conn.fetch("select entity, chunk_id from corpus.entity_chunk_links")
+    link_rows = await conn.fetch(
+        "select entity, chunk_id from corpus.entity_chunk_links_all where subject_id = $1::uuid", subject_id)
     links: dict[str, list[str]] = {}
     for r in link_rows:
         links.setdefault(r["entity"], []).append(r["chunk_id"])
-    entity_rows = await conn.fetch("select entity, entity_type, description from corpus.entities")
+    entity_rows = await conn.fetch(
+        "select entity, entity_type, description from corpus.entities_all where subject_id = $1::uuid", subject_id)
     entities = [
         Entity(r["entity"], r["entity_type"], r["description"] or "", tuple(links.get(r["entity"], ())))
         for r in entity_rows
     ]
-    edge_rows = await conn.fetch("select src, tgt, weight from corpus.entity_edges")
+    edge_rows = await conn.fetch(
+        "select src, tgt, weight from corpus.entity_edges_all where subject_id = $1::uuid", subject_id)
     edges = [(r["src"], r["tgt"], float(r["weight"] or 0.0)) for r in edge_rows]
     return entities, positions, edges
 
@@ -121,7 +126,12 @@ async def main(argv: list[str] | None = None) -> int:
     try:
         rag = await rag_db.get_pool()
         async with pool.acquire() as conn:
-            entities, positions, edges = await load_inputs(rag or conn)
+            # Тек Қазақстан тарихы: tutor_nodes пәнсіз (norm_key бірегей, retire бәріне ортақ, book FK Supabase-тегі
+            # corpus.textbooks-қа), сондықтан басқа пәнді бұл скрипт құрмайды (PHASE4.md).
+            subject_id = await rag_db.subject_id_for(rag or conn)
+            if subject_id is None:
+                raise SystemExit(f"corpus.subjects-те '{rag_db.DEFAULT_SUBJECT_SLUG}' жоқ")
+            entities, positions, edges = await load_inputs(rag or conn, subject_id)
             drafts = build_drafts(entities, positions)
             prerequisites = textbook_prerequisites(drafts, edges)
             stats = {"entities": len(entities), "chunks_with_position": len(positions), "edges": len(edges),

@@ -115,12 +115,15 @@ class GamesService:
         self,
         pool: Any,
         *,
+        rag_pool: Any = None,
         gateway: Any = None,
         clock: Callable[[], datetime] | None = None,
         rng: random.Random | None = None,
         topic_generator: Any = None,
     ) -> None:
         self._pool = pool
+        # § метадерегі (corpus.paragraphs, RAG_DATABASE_URL); берілмесе — games_svc пулының өзі.
+        self._rag = rag_pool or pool
         self._gateway = gateway
         self._clock = clock or (lambda: datetime.now(timezone.utc))
         self._rng = rng or random.Random(secrets.randbits(64))
@@ -267,18 +270,30 @@ class GamesService:
 
     # ------------------------------------------------------------------ масштаб
 
+    async def scope_rows(self, conn: Any, subject_id: str, book: str, topic_ids: Sequence[str]) -> list[dict[str, Any]]:
+        """Таңдалған §-тер: метадерегі RAG базасынан (пәні мен оқулығы тексеріледі), сұрақ саны Supabase-тен."""
+        paragraphs = await self._rag.fetch(Q.SCOPE_CHECK_PARAGRAPHS, subject_id, book, list(topic_ids))
+        if not paragraphs:
+            return []
+        counts = {r["topic_id"]: r for r in await conn.fetch(Q.SCOPE_CHECK_COUNTS, [p["topic_id"] for p in paragraphs])}
+        return [dict(p) | {"mcq": int(counts[p["topic_id"]]["mcq"]) if p["topic_id"] in counts else 0,
+                           "debate": int(counts[p["topic_id"]]["debate"]) if p["topic_id"] in counts else 0}
+                for p in paragraphs]
+
     async def scopes(self) -> list[dict[str, Any]]:
         async with self._pool.acquire() as conn:
-            rows = await conn.fetch(Q.SCOPES)
+            counts = {r["topic_id"]: r for r in await conn.fetch(Q.SCOPE_COUNTS)}
+        rows = await self._rag.fetch(Q.SCOPE_PARAGRAPHS, list(counts)) if counts else []
         subjects: dict[str, dict[str, Any]] = {}
         for row in rows:
+            count = counts[row["topic_id"]]
             subject = subjects.setdefault(str(row["subject_id"]), {
                 "subject_id": str(row["subject_id"]), "title": row["subject"], "books": {}})
             book = subject["books"].setdefault(row["book"], {
                 "book": row["book"], "title": row["book_title"], "grade": row["grade"], "paragraphs": []})
             book["paragraphs"].append({
                 "topic_id": row["topic_id"], "label": _label(row), "chapter": row["chapter"],
-                "mcq": int(row["mcq"]), "debate": int(row["debate"]),
+                "mcq": int(count["mcq"]), "debate": int(count["debate"]),
             })
         return [s | {"books": list(s["books"].values())} for s in subjects.values()]
 
@@ -342,7 +357,7 @@ class GamesService:
         """Оқулық §-тері: ойын банкі мен §-ке байланған емтихан тесттері бірге саналады (D98)."""
         subject_id = _uuid(req.subject_id)
         topic_ids = list(dict.fromkeys(req.topic_ids))
-        rows = {r["topic_id"]: r for r in await conn.fetch(Q.SCOPE_CHECK, subject_id, req.book, topic_ids)}
+        rows = {r["topic_id"]: r for r in await self.scope_rows(conn, subject_id, req.book, topic_ids)}
         if len(rows) != len(topic_ids):
             raise GamesError(422, "INVALID_SCOPE", "Таңдалған § бұл оқулықта жоқ.")
         if sum(r["mcq"] for r in rows.values()) < MIN_BANK[game] or (
@@ -393,7 +408,7 @@ class GamesService:
                     "from_cache": len(plan.cached), "from_bank": len(plan.examiner)}
         subject_id = _uuid(req.subject_id)
         async with self._pool.acquire() as conn:
-            rows = await conn.fetch(Q.SCOPE_CHECK, subject_id, req.book, list(dict.fromkeys(req.topic_ids)))
+            rows = await self.scope_rows(conn, subject_id, req.book, list(dict.fromkeys(req.topic_ids)))
         found = sum(int(r["mcq"]) for r in rows)
         return {"source": "paragraphs", "available": found, "needed": needed, "deficit": 0, "generate": False,
                 "ready": found >= needed}
@@ -412,8 +427,8 @@ class GamesService:
                                                     need=needed, generate=False)
             else:
                 async with self._pool.acquire() as conn:
-                    rows = await conn.fetch(Q.SCOPE_CHECK, _uuid(req.subject_id), req.book,
-                                            list(dict.fromkeys(req.topic_ids)))
+                    rows = await self.scope_rows(conn, _uuid(req.subject_id), req.book,
+                                                 list(dict.fromkeys(req.topic_ids)))
                     labels = [_label(r) for r in rows]
                     deck = await self._bank.paragraph_cards(conn, _uuid(req.subject_id), [r["topic_id"] for r in rows],
                                                             labels, fmt=fmt, need=needed)

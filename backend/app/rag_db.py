@@ -1,10 +1,12 @@
 """Векторлық корпус базасының ортақ connection pool-ы (`RAG_DATABASE_URL`).
 
-`rag.*` кестелері мен corpus-тың ауыр бөлігі (`corpus.match_chunks`, `corpus.match_entities`,
-`corpus.topic_centroids`, `corpus.chunk_text`, `corpus.entity_chunk_links`, `corpus.entities`,
-`corpus.entity_edges`, `corpus.chunk_meta`) өз Postgres 17 + pgvector базасында тұрады (Contabo, Dokploy).
-Негізгі схемалар (`public`, `auth`, `games`, `examiner`, `tutor`) және олармен JOIN-делетін жеңіл метадерек
-(`corpus.textbooks`, `corpus.subjects`, `corpus.paragraphs`) Supabase-те, әр сервистің өз пулында қалады.
+`rag.*` кестелері мен бүкіл корпус (`corpus.match_chunks` / `match_entities` 3-аргументті, `topic_centroids`,
+`chunk_text`, `chunk_meta`, `*_all` көріністері, `corpus.textbooks`, `corpus.paragraphs`) өз Postgres 17 +
+pgvector базасында тұрады (Contabo, Dokploy; PHASE4.md). Мұнда барлық пән бар (`textbooks` = Қазақстан тарихы,
+`world_history` = Дүниежүзі тарихы), сондықтан оқулар `subject_id` бойынша сүзіледі.
+Негізгі схемалар (`public`, `auth`, `games`, `examiner`, `tutor`) Supabase-те, әр сервистің өз пулында қалады:
+олармен JOIN екі сұрауға бөлінеді де, Python-да біріктіріледі. Supabase-тегі `corpus.textbooks` тек FK үшін
+(`tutor_nodes.book`, `game_questions.book`) қалады, оған жаңа кітап қосылмайды.
 
 * Бір процеске бір пул (`get_pool`): Examiner, Tutor мен CLI-лер ортақ қолданады.
   Өлшемі `RAG_DB_MAX_CONNECTIONS` (әдепкіде 10), Supabase-тің шектеуіне тәуелсіз.
@@ -46,10 +48,25 @@ left join pg_extension e on e.extname = 'vector'
 left join pg_namespace n on n.oid = e.extnamespace
 """
 
+# subject_id берілмеген оқулардың әдепкі пәні: Қазақстан тарихы (бұрынғы жалғыз 'textbooks' workspace).
+DEFAULT_SUBJECT_SLUG = "history"
+
 logger = logging.getLogger("bilim.rag_db")
 
 _pool: asyncpg.Pool | None = None
 _lock: asyncio.Lock | None = None
+_subject_ids: dict[str, str] = {}
+
+
+async def subject_id_for(db: Any, slug: str = DEFAULT_SUBJECT_SLUG) -> str | None:
+    """Пәннің id-і slug бойынша (процесс бойы кэште: id-лер өзгермейді). `db` — пул не қосылым."""
+    cached = _subject_ids.get(slug)
+    if cached is not None:
+        return cached
+    value = await db.fetchval("/* rag_db:subject_id */ select id::text from corpus.subjects where slug = $1", slug)
+    if value is not None:
+        _subject_ids[slug] = str(value)
+    return value
 
 
 def configured_dsn() -> str:

@@ -68,8 +68,8 @@ class BankDB(FakeDB):
         return row | {"content": {"stem": f"Емтихан сұрағы {row['question_id'][:4]}?", "options": OPTIONS},
                       "correct_option_id": "c"}
 
-    def q_scope_check(self, subject, book, topic_ids):
-        rows = super().q_scope_check(subject, book, topic_ids)
+    def q_scope_check_counts(self, topic_ids):
+        rows = super().q_scope_check_counts(topic_ids)
         for row in rows:  # D98: §-ке байланған емтихан тесттері де саналады
             row["mcq"] += sum(1 for r in self.exam_pool if r["topic_id"] == row["topic_id"])
         return rows

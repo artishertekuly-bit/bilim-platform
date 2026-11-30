@@ -220,12 +220,15 @@ values ($1, $2::uuid, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9, $10, $11::jsonb,
 
 async def generate_topic(conn: Any, gateway: LLMGateway, topic_id: str, *, mcq: int, debate: int,
                          write: bool, rng: random.Random | None = None, rag: Any = None) -> TopicReport:
-    """`rag` — §-тің чанк мәтінін оқитын RAG базасы (RAG_DATABASE_URL); берілмесе, `conn`-нің өзі."""
+    """`rag` — § пен оның чанк мәтінін оқитын RAG базасы (RAG_DATABASE_URL); берілмесе, `conn`-нің өзі.
+    `games.game_questions.book` Supabase-тегі `corpus.textbooks`-қа FK: ол жерде жоқ кітаптың (мысалы,
+    Дүниежүзі тарихы) сұрағын `write=True` жаза алмайды."""
     rng = rng or random.Random()
-    meta = await conn.fetchrow(TOPIC, topic_id)
+    corpus = rag or conn
+    meta = await corpus.fetchrow(TOPIC, topic_id)
     if meta is None:
         raise ValueError(f"§ табылмады: {topic_id}")
-    chunks = await (rag or conn).fetch(CHUNKS, topic_id)
+    chunks = await corpus.fetch(CHUNKS, topic_id)
     reference = reference_text([c["content"] for c in chunks])
     paragraph = f"§{meta['paragraph_no']}"
     report = TopicReport(topic_id, f"{paragraph} {meta['paragraph_title'] or ''}".strip())

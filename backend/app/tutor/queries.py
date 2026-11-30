@@ -16,7 +16,7 @@ Hard Alert: ALERT + BLOCK.
 
 INTAKE = """/* tutor:intake */
 with conv as (
-  select c.conversation_id, c.state from tutor.conversations c
+  select c.conversation_id, c.state, c.subject_id from tutor.conversations c
   where c.conversation_id = $1::uuid and c.student_id = $2::uuid
 ),
 prior as (
@@ -74,6 +74,7 @@ lens as (
 )
 select g.conv_ok, g.has_prior, g.blocked, g.rate_limited, g.over_budget,
        (select c.state from conv c) as state,
+       (select c.subject_id::text from conv c) as subject_id,
        (select p.message_id::text from prior p) as prior_id,
        (select p.request_hash from prior p) as prior_hash,
        (select b.blocked_until from blk b) as blocked_until,
@@ -92,6 +93,7 @@ _NODE_JSON = """n.node_id, n.canonical_name, n.entity_type, left(n.description, 
          n.lightrag_entity_ids, n.grade::int as grade, n.paragraph_no, n.topic_id, n.order_key"""
 
 # RAG базасы (RAG_DATABASE_URL): векторлар бір рет жіберіледі, entity-лер мен чанктар бір барып-қайтуда.
+# Тек диалогтың пәні ($4): entity атаулары пәндер арасында қайталанады (PHASE4.md).
 # Түйіндер Supabase-те (tutor схемасы), сондықтан JOIN келесі сұрауда (CANDIDATES), entity тізімі массив болып өтеді.
 VECTOR_HITS = """/* tutor:vector_hits */
 with q as (
@@ -99,11 +101,11 @@ with q as (
   from unnest($1::text[]) with ordinality as v(vec, ord)
 ),
 ent as (
-  select q.ord, m.entity, m.distance from q cross join lateral corpus.match_entities(q.vec, 40) m
+  select q.ord, m.entity, m.distance from q cross join lateral corpus.match_entities(q.vec, 40, $4::uuid) m
 ),
 ch as (
   select m.chunk_id, t.content, m.distance
-  from q cross join lateral corpus.match_chunks(q.vec, $3::int) m
+  from q cross join lateral corpus.match_chunks(q.vec, $3::int, $4::uuid) m
   join corpus.chunk_text t on t.chunk_id = m.chunk_id
   where q.ord = $2::int
 )
@@ -290,6 +292,20 @@ tok as (
 )
 select (select blocked_until from blk) as blocked_until, (select reason from decision) as reason,
        (select text from msg) as text, (select count(*) from ev)::int + (select count(*) from tok)::int as touched
+"""
+
+# Пәндер тізімі екі базада: оқуға жарайтын түйіндердің кітаптары (Supabase) → сол кітаптардың пәні (RAG базасы).
+LEARNABLE_BOOKS = """/* tutor:learnable_books */
+select distinct n.book from tutor.tutor_nodes n where n.is_learnable and n.book is not null
+"""
+
+SUBJECTS = """/* tutor:subjects */
+select t.subject_id::text as id, s.name_kk as title, min(t.grade)::int as grade
+from corpus.textbooks t
+join corpus.subjects s on s.id = t.subject_id
+where t.book = any($1::text[])
+group by t.subject_id, s.name_kk, s.sort_order
+order by s.sort_order nulls last, s.name_kk
 """
 
 ALIAS_PAGE = """/* tutor:alias_page */
