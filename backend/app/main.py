@@ -34,6 +34,7 @@ from .ai_storage import (
     update_ai_exam_status,
 )
 from concurrent.futures import ThreadPoolExecutor
+from . import rag_db
 from .api.learning_analysis_api import router as learning_analysis_router
 from .examiner.session.api import PREFIX as EXAMINER_PREFIX
 from .examiner.session.api import close_service as close_examiner_service
@@ -129,6 +130,8 @@ def _build_allow_origin_regex() -> str | None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Векторлық корпус базасының (RAG_DATABASE_URL) күйі фонда логқа жазылады: іске қосылу бөгелмейді.
+    rag = asyncio.create_task(rag_db.log_startup())
     # Tutor атаулар индексін фонда жүктейді (D88): бірінші оқушы хабарламасы күтпейді. Іске қосылу бөгелмейді.
     warm = None
     if os.getenv("TUTOR_DATABASE_URL", "").strip() and os.getenv("TUTOR_WARMUP", "1") != "0":
@@ -138,12 +141,13 @@ async def lifespan(app: FastAPI):
     if os.getenv("GAMES_DATABASE_URL", "").strip() and os.getenv("GAMES_SWEEPER", "1") != "0":
         games = asyncio.create_task(start_games_background())
     yield
-    for task in (warm, games):
+    for task in (rag, warm, games):
         if task is not None and not task.done():
             task.cancel()
     await close_examiner_service()
     await close_tutor_service()
     await close_games_service()
+    await rag_db.close_pool()
 
 
 app = FastAPI(
@@ -260,7 +264,7 @@ def root():
 
 
 @app.get("/health")
-def healthcheck():
+async def healthcheck():
     return {
         "ok": True,
         "service": "bilimcorp-ai-bridge",
@@ -275,12 +279,13 @@ def healthcheck():
         "learning_analysis_endpoint": "/api/learning-analysis",
         "debug_user_id_fallback": DEBUG_USER_ID_FALLBACK_ENABLED,
         "debug_user_id_fallback_configured": ALLOW_DEBUG_USER_ID_FALLBACK,
+        "rag_db": await rag_db.health(),
     }
 
 
 @app.get("/healthz")
-def healthcheck_alias():
-    return healthcheck()
+async def healthcheck_alias():
+    return await healthcheck()
 
 
 @app.post("/api/ai/generate-questions")

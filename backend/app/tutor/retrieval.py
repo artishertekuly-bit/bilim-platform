@@ -1,8 +1,11 @@
 """Tutor-дың деректі оқуы: үміткер түйіндер (0-қадам), оқушы күйі, алғышарттар, оқулық чанктары (3-қадам).
 
 LightRAG кітапханасы іске қосылмайды: оның деректері postgres иеленетін corpus көріністері мен
-`corpus.match_entities` / `corpus.match_chunks` функциялары арқылы оқылады (D86). Бір қадамның оқулары екі
-біріккен сұрауда (queries.CANDIDATES, queries.GRAPH) жүреді (D88).
+`corpus.match_entities` / `corpus.match_chunks` функциялары арқылы оқылады (D86). Бір қадамның оқулары
+біріккен сұрауларда (queries.VECTOR_HITS, queries.CANDIDATES, queries.GRAPH) жүреді (D88).
+
+Векторлық іздеу мен чанк мәтіні (`VECTOR_HITS`, `node_chunks`) RAG базасынан (`rag` аргументі, RAG_DATABASE_URL),
+түйіндер мен оқушы күйі Supabase-тен (`db` / `conn`) оқылады. `rag` берілмесе, бәрі бір базадан.
 """
 
 from __future__ import annotations
@@ -105,29 +108,40 @@ class CandidateData:
 
 
 async def candidates(
-    conn: Any,
+    db: Any,
     vectors: Sequence[Sequence[float]],
     *,
     chunk_vector: int,
     explicit_ids: Iterable[int],
     prev_focus: int | None,
+    rag: Any = None,
 ) -> CandidateData:
     """Векторларға жақын түйіндер (әр векторға ≤ 6), аталған id-лердің түйіндері, алдыңғы фокустың алғышарттары
-    және `chunk_vector`-ші (1-ден) вектор бойынша чанктар — бір барып-қайтуда. Векторлар бір-ақ рет жіберіледі."""
+    және `chunk_vector`-ші (1-ден) вектор бойынша чанктар. Векторлық бөлігі RAG базасында бір барып-қайтуда
+    (векторлар бір-ақ рет жіберіледі), түйіндері Supabase-те бір барып-қайтуда. `db` пен `rag` — пул не қосылым."""
     ids = sorted({int(i) for i in explicit_ids if i is not None})
-    if not vectors and not ids and prev_focus is None:
-        return CandidateData()
-    row = await conn.fetchrow(
-        Q.CANDIDATES,
-        [vector_literal(list(v)) for v in vectors], chunk_vector, ids, prev_focus, VECTOR_CHUNK_LIMIT,
-        VECTOR_NODE_LIMIT,
-    )
     data = CandidateData()
+    if not vectors and not ids and prev_focus is None:
+        return data
+    ords: list[int] = []
+    entities: list[str] = []
+    distances: list[float] = []
+    if vectors:
+        hits = await (rag or db).fetchrow(
+            Q.VECTOR_HITS, [vector_literal(list(v)) for v in vectors], chunk_vector, VECTOR_CHUNK_LIMIT,
+        )
+        for item in _json(hits["entities"]):
+            ords.append(int(item["ord"]))
+            entities.append(item["entity"])
+            distances.append(float(item["distance"]))
+        data.chunks = [(c["chunk_id"], c["content"]) for c in _json(hits["chunks"])]
+    if not entities and not ids and prev_focus is None:
+        return data
+    row = await db.fetchrow(Q.CANDIDATES, ords, entities, distances, ids, prev_focus, VECTOR_NODE_LIMIT)
     for item in _json(row["ranked"]):
         data.ranked.setdefault(int(item["ord"]), []).append(int(item["node_id"]))
     data.nodes = {int(n["node_id"]): node_from(n) for n in _json(row["nodes"])}
     data.prev_prereqs = [int(i) for i in _json(row["prev_prereqs"])]
-    data.chunks = [(c["chunk_id"], c["content"]) for c in _json(row["chunks"])]
     return data
 
 
@@ -232,7 +246,7 @@ def keyword_score(content: str, terms: Sequence[tuple[str, int]]) -> int:
 
 
 async def node_chunks(
-    conn: Any,
+    rag: Any,
     entity_ids: Sequence[str],
     terms: Sequence[tuple[str, int]] = (),
     *,
@@ -244,13 +258,14 @@ async def node_chunks(
     `extra_entity_ids` — мәтінде аты аталған ұғымдар мен алдыңғы фокус (D87): тег моделі фокус етіп таңдаған
     оқиға түйінінің чанкі аз не бөтен тарауда болса да, дұрыс чанк кілт сөз арқылы табылады.
     Кілт сөз сүзгі емес, басымдық: ұпайы 0 чанк та қайтады, бірақ compose_chunks оны векторлық чанктардан кейін қояды.
+    Тек corpus оқиды: `rag` — RAG базасының пулы не қосылымы.
     """
     primary = list(dict.fromkeys(entity_ids))
     pool = list(dict.fromkeys([*primary, *extra_entity_ids]))
     if not pool:
         return []
     # materialized: мәтін бір рет қалыпқа келтіріледі, әр кілт сөз үшін қайта есептелмейді (86 чанк: 186 → 26 мс).
-    rows = await conn.fetch(
+    rows = await rag.fetch(
         """/* tutor:node_chunks */
         with c as materialized (
           select t.chunk_id, t.content, t.topic_id, t.order_in_paragraph, l.is_primary,

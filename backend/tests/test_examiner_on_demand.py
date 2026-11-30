@@ -150,6 +150,27 @@ class TopicSearchServiceTests(unittest.IsolatedAsyncioTestCase):
         svc = ExaminerService(self.pool, gateway=FakeGateway(None))  # type: ignore[arg-type]
         self.assertEqual(await svc.resolve_topic(SUBJECT, "хандығы"), "kazakh6.md#§12")
 
+    async def test_vector_half_runs_on_the_rag_pool(self) -> None:
+        # RAG_DATABASE_URL: corpus.match_chunks goes to the RAG pool, the § list stays on the examiner pool.
+        rag = FakePool()
+        rag.hits = [dict(topic_id="kazakh8.md#§3", distance=0.4)]
+        svc = ExaminerService(self.pool, rag_pool=rag, gateway=FakeGateway([0.1, 0.2]))  # type: ignore[arg-type]
+        self.assertEqual(await svc.resolve_topic(SUBJECT, "Жоңғарларға қарсы күрес"), "kazakh8.md#§3")
+        self.assertEqual(rag.vector_args[1], T.VECTOR_CHUNKS)
+        self.assertIsNone(self.pool.vector_args)
+
+    async def test_unreachable_rag_pool_falls_back_to_titles(self) -> None:
+        class DownPool:
+            calls = 0
+
+            async def fetch(self, sql: str, *args: Any) -> list[dict[str, Any]]:
+                DownPool.calls += 1
+                raise ConnectionRefusedError("rag db is down")
+
+        svc = ExaminerService(self.pool, rag_pool=DownPool(), gateway=FakeGateway([0.1]))  # type: ignore[arg-type]
+        self.assertEqual(await svc.resolve_topic(SUBJECT, "Абылай заманы"), "kazakh8.md#§3")
+        self.assertEqual(DownPool.calls, 1)
+
     async def test_a_written_section_title_needs_no_embedding_call(self) -> None:
         gateway = FakeGateway([0.1])
         svc = ExaminerService(self.pool, gateway=gateway)  # type: ignore[arg-type]

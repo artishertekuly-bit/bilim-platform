@@ -3,7 +3,8 @@
     python -m app.tutor.build_nodes --dry-run   # тек санақ
     python -m app.tutor.build_nodes             # tutor схемасына жазу
 
-`tutor_svc` рөлімен (`TUTOR_DATABASE_URL`) іске қосылады. LLM шақырылмайды.
+`tutor_svc` рөлімен (`TUTOR_DATABASE_URL`) іске қосылады. LLM шақырылмайды. Корпус (chunk_meta, entity-лер,
+байланыстар) `RAG_DATABASE_URL` берілсе — RAG базасынан оқылады, tutor кестелері әрқашан Supabase-ке жазылады.
 Қайта құрғанда `node_id` сақталады (`norm_key` бойынша upsert), сондықтан оқушы ағаштары бұзылмайды:
 бұл құрылымда жоқ болып қалған түйін өшірілмей, `is_learnable = false` болады.
 """
@@ -19,6 +20,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from .. import rag_db
 from .db import create_pool
 from .nodes import ChunkPosition, Entity, build_drafts, summary, textbook_prerequisites
 
@@ -117,8 +119,9 @@ async def main(argv: list[str] | None = None) -> int:
     load_dotenv(BACKEND_DIR / ".env")
     pool = await create_pool(os.getenv("TUTOR_DATABASE_URL"), max_size=2)
     try:
+        rag = await rag_db.get_pool()
         async with pool.acquire() as conn:
-            entities, positions, edges = await load_inputs(conn)
+            entities, positions, edges = await load_inputs(rag or conn)
             drafts = build_drafts(entities, positions)
             prerequisites = textbook_prerequisites(drafts, edges)
             stats = {"entities": len(entities), "chunks_with_position": len(positions), "edges": len(edges),
@@ -128,6 +131,7 @@ async def main(argv: list[str] | None = None) -> int:
             print(json.dumps(stats, ensure_ascii=False, indent=2))
     finally:
         await pool.close()
+        await rag_db.close_pool()
     return 0
 
 

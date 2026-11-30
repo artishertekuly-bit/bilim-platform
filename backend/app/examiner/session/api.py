@@ -17,6 +17,7 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from ... import rag_db
 from ...dependencies.auth import get_current_user_id, get_current_user_with_role
 from ..bank.repository import create_pool
 from .dto import (
@@ -67,12 +68,14 @@ async def get_service() -> ExaminerService:
     async with _lock:
         if _service is None:
             try:
+                # Ортақ RAG пулы алдымен: ол ашылмаса, examiner_svc пулы бекер ашылып қалмайды (келесі сұраныс қайталайды).
+                rag_pool = await rag_db.get_pool()
                 _pool = await create_pool()
             except Exception as exc:  # noqa: BLE001 — env жоқ немесе база қолжетімсіз
                 logger.error("examiner pool unavailable: %s", type(exc).__name__)
                 raise ExaminerError(503, "SERVICE_UNAVAILABLE", "Емтихан сервисі уақытша қолжетімсіз.",
                                     retry_after=30) from exc
-            _service = ExaminerService(_pool)
+            _service = ExaminerService(_pool, rag_pool=rag_pool)
     return _service
 
 

@@ -1,11 +1,13 @@
-"""Tutor-дың біріккен SQL сұраулары (D88): бір оқу қадамы — 5 барып-қайту, бәрі бір statement (бөлек BEGIN/COMMIT жоқ).
+"""Tutor-дың біріккен SQL сұраулары (D88): бір оқу қадамы — 6 барып-қайту, бәрі бір statement (бөлек BEGIN/COMMIT жоқ).
 
   1. INTAKE      — диалог иесі, қайталанған сұраныс, бұғат, лимиттер, тарих; рұқсат болса, екі хабарлама жазылады.
-  2. CANDIDATES  — entity векторлары → түйіндер, аталған id-лердің түйіндері, алдыңғы фокустың алғышарттары,
-                   векторлық чанктар. Векторлар бір рет жіберіледі.
+  2. VECTOR_HITS — RAG базасында (RAG_DATABASE_URL): векторларға жақын entity-лер мен чанктар. Векторлар бір рет
+                   жіберіледі.
+     CANDIDATES  — Supabase-те: entity-лер → түйіндер, аталған id-лердің түйіндері, алдыңғы фокустың алғышарттары.
+                   Екі база бір сұрауда JOIN-делмейді, сондықтан entity тізімі массив болып өтеді.
   3. GRAPH       — үміткерлердің алғышарттары, тәуелділері, көршілері және оқушы күйі. Тег шақыруымен қатар
                    жүреді, сондықтан қадамның уақытына қосылмайды.
-  4. NODE_CHUNKS не DIGEST (retrieval.py).
+  4. NODE_CHUNKS (RAG базасы) не DIGEST (Supabase) — retrieval.py.
   5. FINALIZE    — ағаш (compare-and-swap), диалог күйі, жауап, токен лимиті бір statement-те.
 Hard Alert: ALERT + BLOCK.
 
@@ -89,13 +91,33 @@ from gate g
 _NODE_JSON = """n.node_id, n.canonical_name, n.entity_type, left(n.description, 300) as description,
          n.lightrag_entity_ids, n.grade::int as grade, n.paragraph_no, n.topic_id, n.order_key"""
 
-CANDIDATES = f"""/* tutor:candidates */
+# RAG базасы (RAG_DATABASE_URL): векторлар бір рет жіберіледі, entity-лер мен чанктар бір барып-қайтуда.
+# Түйіндер Supabase-те (tutor схемасы), сондықтан JOIN келесі сұрауда (CANDIDATES), entity тізімі массив болып өтеді.
+VECTOR_HITS = """/* tutor:vector_hits */
 with q as (
   select v.vec::extensions.halfvec as vec, v.ord::int as ord
   from unnest($1::text[]) with ordinality as v(vec, ord)
 ),
 ent as (
   select q.ord, m.entity, m.distance from q cross join lateral corpus.match_entities(q.vec, 40) m
+),
+ch as (
+  select m.chunk_id, t.content, m.distance
+  from q cross join lateral corpus.match_chunks(q.vec, $3::int) m
+  join corpus.chunk_text t on t.chunk_id = m.chunk_id
+  where q.ord = $2::int
+)
+select
+  (select coalesce(json_agg(json_build_object('ord', e.ord, 'entity', e.entity, 'distance', e.distance)), '[]'::json)
+     from ent e) as entities,
+  (select coalesce(json_agg(json_build_object('chunk_id', ch.chunk_id, 'content', ch.content) order by ch.distance),
+                   '[]'::json) from ch) as chunks
+"""
+
+CANDIDATES = f"""/* tutor:candidates */
+with ent as (
+  select e.ord, e.entity, e.distance
+  from unnest($1::int[], $2::text[], $3::float8[]) as e(ord, entity, distance)
 ),
 vn as (
   select e.ord, n.node_id, min(e.distance) as distance
@@ -108,31 +130,23 @@ ranked as (
 pre as (
   select p.prerequisite_node_id as node_id from tutor.tutor_prerequisites p
   join tutor.tutor_nodes n on n.node_id = p.prerequisite_node_id and n.is_learnable
-  where p.node_id = $4::bigint
+  where p.node_id = $5::bigint
 ),
 ids as (
   select r.node_id from ranked r where r.rk <= $6::int
-  union select x from unnest($3::bigint[]) as x
+  union select x from unnest($4::bigint[]) as x
   union select pre.node_id from pre
 ),
 nodes as (
   select {_NODE_JSON}
   from tutor.tutor_nodes n join ids on ids.node_id = n.node_id
   where n.is_learnable
-),
-ch as (
-  select m.chunk_id, t.content, m.distance
-  from q cross join lateral corpus.match_chunks(q.vec, $5::int) m
-  join corpus.chunk_text t on t.chunk_id = m.chunk_id
-  where q.ord = $2::int
 )
 select
   (select coalesce(json_agg(json_build_object('ord', r.ord, 'node_id', r.node_id) order by r.ord, r.rk), '[]'::json)
      from ranked r where r.rk <= $6::int) as ranked,
   (select coalesce(json_agg(row_to_json(nodes)), '[]'::json) from nodes) as nodes,
-  (select coalesce(json_agg(pre.node_id), '[]'::json) from pre) as prev_prereqs,
-  (select coalesce(json_agg(json_build_object('chunk_id', ch.chunk_id, 'content', ch.content) order by ch.distance),
-                   '[]'::json) from ch) as chunks
+  (select coalesce(json_agg(pre.node_id), '[]'::json) from pre) as prev_prereqs
 """
 
 GRAPH = f"""/* tutor:graph */

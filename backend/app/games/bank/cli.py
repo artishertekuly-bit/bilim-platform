@@ -6,6 +6,7 @@
 `generate` ақылы (LLM): әдепкіде ештеңе жазбайды, нәтиже мен Т6/Т7 себептерін ғана көрсетеді; `--write` берілсе,
 `games.game_questions`-ке жазады (өтпегені `rejected`). Қосылу жолы — GAMES_DATABASE_URL (games_svc);
 жазбай тексеру үшін корпусты оқи алатын басқа рөлдің айнымалысын `--dsn-env` арқылы беруге болады.
+§ чанктарының мәтіні RAG_DATABASE_URL берілсе — RAG базасынан оқылады.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from pathlib import Path
 import asyncpg
 from dotenv import load_dotenv
 
+from ... import rag_db
 from ...llm_gateway import LLMGateway, load_config
 from ...llm_gateway.telemetry import MemorySink
 from ..db import statement_cache_size
@@ -67,8 +69,9 @@ async def generate(args: argparse.Namespace) -> None:
     conn = await _connect(args.dsn_env)
     rng = random.Random(args.seed)
     try:
+        rag = await rag_db.get_pool()
         for topic_id in args.topic:
-            report = await _generate_one(conn, gateway, topic_id, args, rng)
+            report = await _generate_one(conn, gateway, topic_id, args, rng, rag)
             print(f"\n== {report.paragraph} ({topic_id}): қабылданды {report.accepted}/{len(report.items)}")
             for item in report.items:
                 mark = "✓" if item.status == "active" else "✗"
@@ -91,14 +94,16 @@ async def generate(args: argparse.Namespace) -> None:
                                                   indent=1), encoding="utf-8")
     finally:
         await conn.close()
+        await rag_db.close_pool()
 
 
-async def _generate_one(conn, gateway, topic_id, args, rng):
+async def _generate_one(conn, gateway, topic_id, args, rng, rag=None):
     if args.write:
         async with conn.transaction():
             return await G.generate_topic(conn, gateway, topic_id, mcq=args.mcq, debate=args.debate, write=True,
-                                          rng=rng)
-    return await G.generate_topic(conn, gateway, topic_id, mcq=args.mcq, debate=args.debate, write=False, rng=rng)
+                                          rng=rng, rag=rag)
+    return await G.generate_topic(conn, gateway, topic_id, mcq=args.mcq, debate=args.debate, write=False, rng=rng,
+                                  rag=rag)
 
 
 def main(argv: list[str] | None = None) -> None:

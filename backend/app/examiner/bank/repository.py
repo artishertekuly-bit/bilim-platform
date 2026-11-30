@@ -1,6 +1,8 @@
 """Сұрақ банкінің дерекқор қабаты: Postgres, examiner_svc рөлі (ortaq-infraqurylym.md §1).
 
-examiner_svc тек `examiner` схемасын жазады және `corpus` схемасын оқиды. Supavisor
+examiner_svc тек `examiner` схемасын жазады және `corpus` схемасын оқиды. Чанк мәтіні мен entity байланыстары
+(`corpus.chunk_text`, `corpus.entity_chunk_links`) RAG базасынан (`rag_pool`, RAG_DATABASE_URL) оқылады;
+`rag_pool` берілмесе — сол пулдың өзінен. Supavisor
 pooler-ы транзакция режимінде дайындалған сұраныстарды (prepared statements) сақтамайды,
 сондықтан пул `statement_cache_size=0` баптауымен ашылады.
 
@@ -77,12 +79,17 @@ def _json_list(value: object) -> list:
 
 
 class PgBankRepository:
-    def __init__(self, pool: asyncpg.Pool) -> None:
+    def __init__(self, pool: asyncpg.Pool, *, rag_pool: asyncpg.Pool | None = None) -> None:
         self._pool = pool
+        self._rag = rag_pool or pool
 
     async def _fetch(self, query: str, *args: object) -> list[asyncpg.Record]:
         """Тек оқу сұранысы (select): қайталау қауіпсіз."""
         return await _retry_once(lambda: self._pool.fetch(query, *args))
+
+    async def _fetch_rag(self, query: str, *args: object) -> list[asyncpg.Record]:
+        """RAG базасынан тек оқу (corpus мәтіні): қайталау қауіпсіз."""
+        return await _retry_once(lambda: self._rag.fetch(query, *args))
 
     async def _execute_idempotent(self, query: str, *args: object) -> str:
         """Қайталанса нәтижесі өзгермейтін жаңарту (күйді нақты мәнге қою)."""
@@ -103,7 +110,7 @@ class PgBankRepository:
         return [Paragraph(**dict(row)) for row in rows]
 
     async def paragraph_chunks(self, topic_id: str) -> list[Chunk]:
-        rows = await self._fetch(
+        rows = await self._fetch_rag(
             """
             select chunk_id, order_in_paragraph, content
             from corpus.chunk_text
@@ -115,7 +122,7 @@ class PgBankRepository:
         return [Chunk(row["chunk_id"], row["order_in_paragraph"], clean_chunk_text(row["content"])) for row in rows]
 
     async def chunks(self, chunk_ids: Sequence[str]) -> list[Chunk]:
-        rows = await self._fetch(
+        rows = await self._fetch_rag(
             "select chunk_id, order_in_paragraph, content from corpus.chunk_text where chunk_id = any($1::text[])",
             list(chunk_ids),
         )
@@ -127,7 +134,7 @@ class PgBankRepository:
                 for chunk_id in chunk_ids]
 
     async def entity_links(self, chunk_ids: Sequence[str]) -> list[tuple[str, str]]:
-        rows = await self._fetch(
+        rows = await self._fetch_rag(
             "select entity, chunk_id from corpus.entity_chunk_links where chunk_id = any($1::text[])",
             list(chunk_ids),
         )

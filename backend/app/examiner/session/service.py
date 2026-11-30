@@ -115,6 +115,9 @@ LOCK_ROUNDS = 3
 # `preparing`, Fast Lane generates the § stock in the background, then the session becomes active.
 ON_DEMAND_ENV = "EXAM_ON_DEMAND_GENERATION"   # "0" turns it off (then 409 BANK_NOT_READY, as in D64)
 PREPARE_TIMEOUT_S = 15 * 60
+# The vector half of topic search runs on the separate RAG database: it is optional, so a lost connection or a
+# timeout there falls back to § titles like a missing grant does.
+VECTOR_LOOKUP_ERRORS = (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, asyncio.TimeoutError)
 PREPARE_STALE_MINUTES = 20                    # a preparing session older than this lost its worker (restart)
 GENERATION_TOPICS = 3                         # chapter / subject scope: generate for at most this many §
 PREPARE_SHORT = "Бұл тақырып бойынша жеткілікті тапсырма құрылмады. Басқа тақырыпты таңдап көріңіз."
@@ -288,12 +291,15 @@ class ExaminerService:
         self,
         pool: asyncpg.Pool,
         *,
+        rag_pool: asyncpg.Pool | None = None,
         gateway: LLMGateway | None = None,
         rng: random.Random | None = None,
         generator: Generator | None = None,
         mcq_generator: McqGenerator | None = None,
     ) -> None:
         self._pool = pool
+        # Векторлық іздеу мен чанк мәтіні (RAG_DATABASE_URL); берілмесе — examiner_svc пулының өзі.
+        self._rag = rag_pool or pool
         self._gateway_instance = gateway
         self._rng = rng or random.SystemRandom()
         self._bg_tasks: set[asyncio.Task[Any]] = set()
@@ -411,14 +417,14 @@ class ExaminerService:
             logger.warning("topic search embedding unavailable: %s", type(exc).__name__)
         else:
             try:
-                hits = await self._pool.fetch(
+                hits = await self._rag.fetch(
                     "select topic_id, min(distance)::float8 as distance "
                     "from corpus.match_chunks($1::extensions.halfvec, $2) where topic_id is not null "
                     "group by topic_id",
                     topic_search.halfvec_literal(vector), topic_search.VECTOR_CHUNKS,
                 )
                 distances = {row["topic_id"]: row["distance"] for row in hits}
-            except asyncpg.PostgresError as exc:
+            except VECTOR_LOOKUP_ERRORS as exc:
                 logger.warning("topic search vector lookup unavailable: %s", type(exc).__name__)
         return topic_search.rank_topics(text, paragraphs, distances, limit=limit)
 
@@ -1126,7 +1132,7 @@ class ExaminerService:
         from ..bank.pipeline import BankPipeline
         from ..bank.repository import PgBankRepository
 
-        pipeline = BankPipeline(self._gateway(), PgBankRepository(self._pool))
+        pipeline = BankPipeline(self._gateway(), PgBankRepository(self._pool, rag_pool=self._rag))
         for plan_level, formats, targets in session_targets(level, applicable, deficit):
             if not formats or not targets:
                 continue
@@ -1304,7 +1310,7 @@ class ExaminerService:
                 topic_id = await self.resolve_topic(subject_id, query.text)
             except ExaminerError:
                 return []
-        repo = PgBankRepository(self._pool)
+        repo = PgBankRepository(self._pool, rag_pool=self._rag)
         need = _with_margin(missing, CODE_POOL_MARGIN)
         have = (await repo.stock(subject_id, 1)).get((topic_id, "mcq", "X1"), 0)
         since = await self._pool.fetchval("select now()")

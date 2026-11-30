@@ -31,6 +31,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from ... import rag_db
 from ...llm_gateway import get_gateway
 from .audit import audit
 from .formats import ALL_FORMATS
@@ -66,7 +67,8 @@ def _print_batches(batches: list) -> None:
 async def _run(args: argparse.Namespace) -> int:
     pool = await create_pool()
     try:
-        pipeline = BankPipeline(get_gateway(), PgBankRepository(pool))
+        rag = await rag_db.get_pool()  # RAG_DATABASE_URL жоқ болса — None, корпус examiner_svc пулынан оқылады
+        pipeline = BankPipeline(get_gateway(), PgBankRepository(pool, rag_pool=rag))
         formats = getattr(args, "format", None) or ALL_FORMATS
         if args.command == "submit":
             _print_batches(await pipeline.submit(args.book, args.level, formats=formats,
@@ -77,7 +79,7 @@ async def _run(args: argparse.Namespace) -> int:
                                                  max_requests=args.max_requests)
             _print_report(report, f"Fast Lane: {time.monotonic() - started:.0f} сек")
         elif args.command == "audit":
-            repo = PgBankRepository(pool)
+            repo = PgBankRepository(pool, rag_pool=rag)
             findings = audit(await repo.active_questions())
             for finding in findings:
                 q = finding.question
@@ -103,6 +105,7 @@ async def _run(args: argparse.Namespace) -> int:
             _print_report(await pipeline.process())
     finally:
         await pool.close()
+        await rag_db.close_pool()
     return 0
 
 

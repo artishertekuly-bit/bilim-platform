@@ -243,10 +243,12 @@ class Embedder(Protocol):
 
 
 class PgImportRepo:
-    """One query per method: the importer's DB round trips are countable."""
+    """One query per method: the importer's DB round trips are countable. § centroids come from the RAG database
+    (`rag_pool`, RAG_DATABASE_URL) when one is given; everything else is examiner data on the examiner pool."""
 
-    def __init__(self, pool: Any) -> None:
+    def __init__(self, pool: Any, *, rag_pool: Any = None) -> None:
         self._pool = pool
+        self._rag = rag_pool or pool
 
     async def load_subject(self, slug: str) -> SubjectState:
         rows = await self._pool.fetch(
@@ -270,7 +272,7 @@ class PgImportRepo:
         return SubjectState(rows[0]["subject_id"], keys, VectorIndex(vectors))
 
     async def topic_centroids(self, subject_id: str) -> VectorIndex:
-        rows = await self._pool.fetch(
+        rows = await self._rag.fetch(
             "select topic_id, centroid::text as centroid from corpus.topic_centroids($1::uuid)", subject_id
         )
         return VectorIndex([_parse_vector(r["centroid"]) for r in rows], [r["topic_id"] for r in rows])
@@ -520,6 +522,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 async def _main(args: argparse.Namespace) -> int:
+    from ... import rag_db
     from ...llm_gateway import get_gateway
     from .cli import _load_environment
     from .repository import create_pool
@@ -529,10 +532,12 @@ async def _main(args: argparse.Namespace) -> int:
                       embed=not args.no_embed, topic_threshold=args.topic_threshold, x_tier=args.x_tier)
     pool = await create_pool(max_size=2)
     try:
-        lines = await run(args.input, repo=PgImportRepo(pool), embedder=GatewayEmbedder(get_gateway()),
+        repo = PgImportRepo(pool, rag_pool=await rag_db.get_pool())
+        lines = await run(args.input, repo=repo, embedder=GatewayEmbedder(get_gateway()),
                           options=options, no_link=frozenset(p.resolve() for p in args.no_topic_link))
     finally:
         await pool.close()
+        await rag_db.close_pool()
     print("\n".join(lines))
     return 0
 

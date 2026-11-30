@@ -141,11 +141,20 @@ class FakeDB:
             history=[dict(role=m["role"], text=m["text"]) for m in history], lengths=lengths,
         )
 
+    def _vector_hits(self, args: tuple) -> dict[str, Any]:
+        # RAG базасы: әр векторға entity-лер, `chunk_ord`-шы вектор бойынша чанктар.
+        vectors, chunk_ord, chunk_limit = args
+        entities = [dict(ord=ord_, entity=e["entity"], distance=e["distance"])
+                    for ord_ in range(1, len(vectors) + 1) for e in self.vector_entities]
+        chunks = [dict(chunk_id="v1", content="[Оқулық] Қазақ хандығы туралы мәтін.")] if vectors and chunk_ord else []
+        return dict(entities=entities, chunks=chunks)
+
     def _candidates(self, args: tuple) -> dict[str, Any]:
-        vectors, chunk_ord, ids, prev_focus, chunk_limit, per_vector = args
-        distance = {e["entity"]: e["distance"] for e in self.vector_entities}
+        # Supabase: entity тізімі массив болып келеді (екі база JOIN-делмейді).
+        ords, entities, distances, ids, prev_focus, per_vector = args
         ranked = []
-        for ord_ in range(1, len(vectors) + 1):
+        for ord_ in sorted(set(ords)):
+            distance = {e: d for o, e, d in zip(ords, entities, distances) if o == ord_}
             hits = sorted(
                 (min(distance[e] for e in n["lightrag_entity_ids"] if e in distance), nid)
                 for nid, n in self.nodes.items() if any(e in distance for e in n["lightrag_entity_ids"])
@@ -153,9 +162,8 @@ class FakeDB:
             ranked += [dict(ord=ord_, node_id=nid) for _, nid in hits[:per_vector]]
         pre = [b for a, b in self.prereqs if a == prev_focus]
         wanted = {r["node_id"] for r in ranked} | set(ids) | set(pre)
-        chunks = [dict(chunk_id="v1", content="[Оқулық] Қазақ хандығы туралы мәтін.")] if vectors and chunk_ord else []
         return dict(ranked=ranked, nodes=[self.nodes[i] for i in sorted(wanted) if i in self.nodes],
-                    prev_prereqs=pre, chunks=chunks)
+                    prev_prereqs=pre)
 
     def _graph(self, args: tuple) -> dict[str, Any]:
         student, ids, dep_limit = args
@@ -243,8 +251,8 @@ class FakeDB:
 
     async def fetchrow(self, sql: str, *args: Any) -> dict[str, Any] | None:
         name = self._name(sql)
-        handlers = {"intake": self._intake, "candidates": self._candidates, "graph": self._graph,
-                    "finalize": self._finalize, "block": self._block}
+        handlers = {"intake": self._intake, "vector_hits": self._vector_hits, "candidates": self._candidates,
+                    "graph": self._graph, "finalize": self._finalize, "block": self._block}
         if name in handlers:
             return handlers[name](args)
         if name == "reply_of":
@@ -328,7 +336,45 @@ async def collect(stream) -> list[tuple[str, dict[str, Any]]]:
     return events
 
 
-TURN_QUERIES = ["intake", "candidates", "graph", "node_chunks", "finalize"]
+TURN_QUERIES = ["intake", "vector_hits", "candidates", "graph", "node_chunks", "finalize"]
+RAG_QUERIES = {"vector_hits", "node_chunks"}   # RAG_DATABASE_URL базасында жүретін сұраулар
+
+
+class RoutedDB:
+    """Бір FakeDB-ге екі «база»: RAG сұраулары тек `rag` арқылы, қалғаны тек `core` арқылы өтуі керек."""
+
+    def __init__(self, db: FakeDB, *, rag: bool) -> None:
+        self.db, self.rag, self.seen = db, rag, []
+
+    def _check(self, sql: str) -> None:
+        match = _MARK.match(sql)
+        name = match.group(1) if match else ""
+        self.seen.append(name)
+        assert (name in RAG_QUERIES) == self.rag, f"{name or sql[:40]} went to the {'rag' if self.rag else 'core'} pool"
+
+    async def fetch(self, sql: str, *args: Any):
+        self._check(sql)
+        return await self.db.fetch(sql, *args)
+
+    async def fetchrow(self, sql: str, *args: Any):
+        self._check(sql)
+        return await self.db.fetchrow(sql, *args)
+
+    async def fetchval(self, sql: str, *args: Any):
+        self._check(sql)
+        return await self.db.fetchval(sql, *args)
+
+    async def execute(self, sql: str, *args: Any):
+        self._check(sql)
+        return await self.db.execute(sql, *args)
+
+    @asynccontextmanager
+    async def transaction(self):
+        yield
+
+    @asynccontextmanager
+    async def acquire(self):
+        yield self
 
 
 class ServiceTests(unittest.IsolatedAsyncioTestCase):
@@ -372,8 +418,9 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("<student_message>", prompt)
         self.assertEqual(gw.variants, [None])  # оқу сценарийі — сапалы модель
 
-    async def test_learning_turn_uses_five_queries(self) -> None:
-        # D88: бір оқу қадамы — 5 statement (бұрын ~30), бөлек BEGIN/COMMIT жоқ. Атаулар алдын ала жүктелген.
+    async def test_learning_turn_uses_six_queries(self) -> None:
+        # D88: бір оқу қадамы — 6 statement (бұрын ~30), бөлек BEGIN/COMMIT жоқ. Атаулар алдын ала жүктелген.
+        # Векторлық бөлігі (vector_hits) RAG базасында, түйіндері (candidates) Supabase-те.
         gw = FakeGateway(tags())
         svc = self.service(gw)
         await svc.warm()
@@ -381,6 +428,16 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.db.queries.clear()
         await self.send(svc)
         self.assertEqual(self.db.queries, TURN_QUERIES)
+
+    async def test_vector_reads_go_to_the_rag_pool(self) -> None:
+        # RAG_DATABASE_URL: entity/чанк векторлары мен чанк мәтіні тек RAG пулында, tutor кестелері тек Supabase-те.
+        core, rag = RoutedDB(self.db, rag=False), RoutedDB(self.db, rag=True)
+        svc = TutorService(core, rag_pool=rag, gateway=FakeGateway(tags()), clock=lambda: NOW)  # type: ignore[arg-type]
+        events = await self.send(svc)
+        self.assertEqual(events[-1][0], "done")
+        self.assertEqual(rag.seen, ["vector_hits", "node_chunks"])
+        self.assertIn("candidates", core.seen)
+        self.assertIn("Керей мен Жәнібек", "\n".join(m.content for m in svc._gateway().reply_messages))
 
     async def test_static_prompt_prefix_is_identical(self) -> None:
         # D88: тұрақты префикс (жүйелік промпт) қадамнан қадамға өзгермейді — провайдердің кэшінен өтеді.

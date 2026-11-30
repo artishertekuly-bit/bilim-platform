@@ -1,10 +1,12 @@
 """Tutor сервисі: диалог, екі шақыру контуры, бұғат және лимиттер (personarag §5–§7, api §4, D70, D86–D88).
 
-Хабарламаның жолы (бір оқу қадамы — 5 SQL statement, бәрі queries.py-да):
+Хабарламаның жолы (бір оқу қадамы — 6 SQL statement, бәрі queries.py-да; VECTOR_HITS пен NODE_CHUNKS — RAG
+базасында, қалғаны Supabase-те):
   1. INTAKE: диалог иесі, қайталанған сұраныс, бұғат, лимиттер, тарих; рұқсат болса, екі хабарлама жазылады.
   0. Үміткерлер n1…n8: мәтінде аты аталған түйіндер (aliases.py, жадтағы кэш) + entity векторлары + алдыңғы
      фокус. Іздеу режимі хабарламаға қарай: қысқа жауапта алдыңғы фокус сақталса не «не үйрендік?» болса —
-     эмбеддинг те, векторлық іздеу де жоқ; атау табылса — тек оқушы мәтінінің векторы (D87, D88). CANDIDATES.
+     эмбеддинг те, векторлық іздеу де жоқ; атау табылса — тек оқушы мәтінінің векторы (D87, D88). VECTOR_HITS
+     (RAG) → CANDIDATES (Supabase).
   1. Тег қою (кіші модель, Structured Outputs). Онымен қатар GRAPH: үміткерлердің графы мен оқушы күйі.
   2. Кіріс қақпасы (§6, PROMPT_INJECTION қоса) және маршрут (§5) — таза Python (engine.py), БД-сыз.
   3. Контекст: NODE_CHUNKS (кілт сөз басымдығымен) не DIGEST. EMPATHY, INJECTION, META-да оқулық жоқ.
@@ -157,11 +159,14 @@ class TutorService:
         self,
         pool: asyncpg.Pool,
         *,
+        rag_pool: asyncpg.Pool | None = None,
         gateway: LLMGateway | None = None,
         clock=None,
         aliases: AliasCache | None = None,
     ) -> None:
         self._pool = pool
+        # Векторлық іздеу мен чанк мәтіні (RAG_DATABASE_URL); берілмесе — tutor_svc пулының өзі.
+        self._rag = rag_pool or pool
         self._gateway_instance = gateway
         self._clock = clock or (lambda: datetime.now(UTC))
         self._bg_tasks: set[asyncio.Task[Any]] = set()
@@ -602,11 +607,11 @@ class TutorService:
         kept = prev_candidates if short else []
         cdata = R.CandidateData()
         if not meta_like:
-            async with self._pool.acquire() as conn:
-                cdata = await R.candidates(
-                    conn, [v for _, v in vectors], chunk_vector=chunk_vector,
-                    explicit_ids=[*lexical, prev_focus, active_bridge, *kept], prev_focus=prev_focus,
-                )
+            # Векторлық бөлігі RAG базасында, түйіндері Supabase-те: Supabase қосылымы вектор сұрауын күтпейді.
+            cdata = await R.candidates(
+                self._pool, [v for _, v in vectors], chunk_vector=chunk_vector,
+                explicit_ids=[*lexical, prev_focus, active_bridge, *kept], prev_focus=prev_focus, rag=self._rag,
+            )
         kinds = [k for k, _ in vectors]
         by_student = cdata.ranked.get(kinds.index("student") + 1, []) if "student" in kinds else []
         by_joint = cdata.ranked.get(kinds.index("joint") + 1, []) if "joint" in kinds else []
@@ -665,10 +670,9 @@ class TutorService:
             extra_entities = [e for i in [*lexical, prev_focus] if i in info for e in info[i].entity_ids]
             node_chunk_rows: list[tuple[str, str, int]] = []
             if plan.chunk_entities or extra_entities:
-                async with self._pool.acquire() as conn:
-                    node_chunk_rows = await R.node_chunks(
-                        conn, plan.chunk_entities, terms, extra_entity_ids=extra_entities[:40]
-                    )
+                node_chunk_rows = await R.node_chunks(
+                    self._rag, plan.chunk_entities, terms, extra_entity_ids=extra_entities[:40]
+                )
             chunks = R.compose_chunks(node_chunk_rows, cdata.chunks, terms)
 
         # 4-қадам: жауап ағыны. Жеңіл сценарийлер — арзан модель (D88).
