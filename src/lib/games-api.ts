@@ -5,6 +5,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef } from 'react';
 
+import { localizedRecord, tr, type MessageKey } from '@/i18n';
 import { supabase } from '@/integrations/supabase/client';
 import { getAiApiBaseUrl } from '@/lib/ai-api';
 import { langHeaders } from '@/lib/locale';
@@ -24,41 +25,46 @@ export interface GameInfo {
   modes: GameMode[];
 }
 
+/** D103: атау, ойыншы саны мен сипаттама — getter, оқылған сәтте ағымдағы тілде. */
+function gameInfo(type: GameType, modes: GameMode[]): GameInfo {
+  return {
+    type,
+    modes,
+    get title() {
+      return tr(`games.title.${type}` as MessageKey);
+    },
+    get players() {
+      return tr(`games.players.${type}` as MessageKey);
+    },
+    get summary() {
+      return tr(`games.summary.${type}` as MessageKey);
+    },
+  };
+}
+
 export const GAMES: GameInfo[] = [
-  { type: 'conquest', title: 'Әдіс жорығы', players: '3–6 ойыншы', modes: ['multi'],
-    summary: 'Картадағы ұяшықты сұраққа дұрыс жауап беріп басып ал. Әр аймақ — бір дәуір не §.' },
-  { type: 'baige', title: 'Бәйге', players: '2–6 ойыншы не жалғыз', modes: ['multi', 'solo'],
-    summary: 'Сұрақ құны өседі: тоқтап ұпайды сақта не тәуекел етіп шаба бер.' },
-  { type: 'checkers', title: 'Шашки', players: '1 × 1 не ботпен', modes: ['multi', 'bot'],
-    summary: 'Орыс дойбысы: әр жүріс алдында сұрақ, тас алу үшін қиынырақ сұрақ.' },
-  { type: 'battleship', title: 'Теңіз шайқасы', players: '1 × 1 не ботпен', modes: ['multi', 'bot'],
-    summary: '6 × 6 алаң: әр оқ алдында сұрақ, тигізсең — тағы атасың.' },
-  { type: 'debate', title: 'Дебат аренасы', players: '1 × 1', modes: ['multi'],
-    summary: 'Тарихи тұжырымды жақта не оған қарсы шық. Үш раунд, ЖИ-төреші.' },
-  { type: 'auction', title: 'Білім аукционы', players: '1–6 ойыншы', modes: ['multi', 'solo'],
-    summary: 'Сұрақты көрмей тұрып ставка қой: дұрыс жауап ставканы еселейді, қатесі күйдіреді.' },
-  { type: 'fact_check', title: 'Сенемін — Сенбеймін', players: '1–6 ойыншы', modes: ['multi', 'solo'],
-    summary: 'Тұжырым дұрыс па? Қатесін тауып, түзетсең — толық ұпай.' },
-  { type: 'escape_room', title: 'Эскейп рум', players: '1–6 ойыншы', modes: ['multi', 'solo'],
-    summary: 'Бес құлыпты кезекпен аш, шығыс кодын жинап, бөлмеден бірінші шық.' },
-  { type: 'tower_defense', title: 'Тауер дефенс', players: '1–12 ойыншы', modes: ['multi', 'solo'],
-    summary: 'Дұрыс жауаппен тиын жина, мұнара қой, жау толқындарынан базаңды қорға.' },
-  { type: 'spyfall', title: 'Шпион', players: '3–12 ойыншы', modes: ['multi'],
-    summary: 'Бәрі құпия терминді біледі, біреуі ғана білмейді. Шпионды тап — не шпион болсаң, сөзді тап.' },
-  { type: 'bunker', title: 'Бункер', players: '3–10 ойыншы', modes: ['multi'],
-    summary: 'Апаттан тек бірнеше элемент аман қалады. Өз элементіңді дәлелмен қорға.' },
+  gameInfo('conquest', ['multi']),
+  gameInfo('baige', ['multi', 'solo']),
+  gameInfo('checkers', ['multi', 'bot']),
+  gameInfo('battleship', ['multi', 'bot']),
+  gameInfo('debate', ['multi']),
+  gameInfo('auction', ['multi', 'solo']),
+  gameInfo('fact_check', ['multi', 'solo']),
+  gameInfo('escape_room', ['multi', 'solo']),
+  gameInfo('tower_defense', ['multi', 'solo']),
+  gameInfo('spyfall', ['multi']),
+  gameInfo('bunker', ['multi']),
 ];
 
 /** D100: «Шпион» мен «Бункер» кемінде 3 ойыншымен басталады — лобби мен мұғалім бетіндегі түсініктеме. */
-export const MIN_PLAYERS_HINT: Partial<Record<GameType, string>> = {
-  spyfall: '«Шпион» кемінде 3 ойыншымен басталады: біреуі кездейсоқ шпион болады.',
-  bunker: '«Бункер» кемінде 3 ойыншымен басталады: әркім бір элементті қорғайды.',
-};
+export const MIN_PLAYERS_HINT: Partial<Record<GameType, string>> = localizedRecord({
+  spyfall: 'games.minPlayers.spyfall',
+  bunker: 'games.minPlayers.bunker',
+});
 
-export const GAME_TITLE: Record<GameType, string> = Object.fromEntries(GAMES.map((g) => [g.type, g.title])) as Record<
-  GameType,
-  string
->;
+export const GAME_TITLE: Record<GameType, string> = localizedRecord(
+  Object.fromEntries(GAMES.map((g) => [g.type, `games.title.${g.type}` as MessageKey])) as Record<GameType, MessageKey>,
+);
 
 /** D102: уақытша жабық ойындар — жаңа бөлме ашылмайды (бұрын ашылғаны аяқталады). Дебат тезистері қайта құрылуда. */
 export const HIDDEN_GAMES: ReadonlySet<GameType> = new Set<GameType>(['debate']);
@@ -174,7 +180,7 @@ export class GamesApiError extends Error {
 const PREFIX = '/api/games/v1';
 
 async function request<T>(token: string | undefined, path: string, init: RequestInit = {}): Promise<T> {
-  if (!token) throw new GamesApiError('Ойнау үшін жүйеге кіріңіз.', 401, 'UNAUTHENTICATED');
+  if (!token) throw new GamesApiError(tr('games.err.signIn'), 401, 'UNAUTHENTICATED');
   let response: Response;
   try {
     response = await fetch(`${getAiApiBaseUrl()}${PREFIX}${path}`, {
@@ -188,7 +194,7 @@ async function request<T>(token: string | undefined, path: string, init: Request
       },
     });
   } catch {
-    throw new GamesApiError('Серверге қосылу мүмкін болмады. Интернетті тексеріңіз.', 0, 'NETWORK');
+    throw new GamesApiError(tr('common.network'), 0, 'NETWORK');
   }
   const text = await response.text();
   if (!response.ok) {
@@ -199,7 +205,7 @@ async function request<T>(token: string | undefined, path: string, init: Request
       body = null;
     }
     throw new GamesApiError(
-      body?.error?.message ?? (typeof body?.detail === 'string' ? body.detail : 'Сұраныс орындалмады.'),
+      body?.error?.message ?? (typeof body?.detail === 'string' ? body.detail : tr('common.requestFailed')),
       response.status,
       body?.error?.code ?? 'HTTP_ERROR',
     );

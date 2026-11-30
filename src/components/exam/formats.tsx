@@ -18,6 +18,7 @@ import type {
   TeachAiContent,
   TrueFalseFixContent,
 } from '@/lib/examiner-api';
+import { useT } from '@/i18n';
 import { cn } from '@/lib/utils';
 
 import { CheckIcon, CloseIcon } from './ExamUi';
@@ -49,17 +50,18 @@ function Stem({ text, hint }: { text: string; hint?: string }) {
 }
 
 function VerdictMark({ verdict }: { verdict: Verdict }) {
+  const { t } = useT();
   if (verdict === 'correct') {
     return (
       <span className="flex items-center gap-1 text-[13px] font-bold">
-        <CheckIcon /> Дұрыс
+        <CheckIcon /> {t('fmt.true')}
       </span>
     );
   }
   if (verdict === 'incorrect') {
     return (
       <span className="flex items-center gap-1 text-[13px] font-bold">
-        <CloseIcon /> Қате
+        <CloseIcon /> {t('fmt.false')}
       </span>
     );
   }
@@ -119,6 +121,7 @@ export function McqTask({ content, locked, verdict, onChange }: FormatProps<McqC
 // --------------------------------------------------------------------- I-1 · Сәйкестендіру
 
 export function MatchingTask({ content, locked, onChange }: FormatProps<MatchingContent>) {
+  const { t } = useT();
   const [selected, setSelected] = useState<string | null>(null);
   const [pairs, setPairs] = useState<Record<string, string>>({});
   const owner = useMemo(() => Object.fromEntries(Object.entries(pairs).map(([l, r]) => [r, l])), [pairs]);
@@ -160,7 +163,7 @@ export function MatchingTask({ content, locked, onChange }: FormatProps<Matching
   const cell = 'flex w-full min-h-14 items-center gap-2 rounded-[14px] px-3 py-2.5 text-left text-[15px] leading-snug font-medium text-[#111111]';
   const badge = (n: number) => (
     <span
-      aria-label={`Жұп ${n}`}
+      aria-label={t('fmt.pair', { n })}
       className="flex h-[26px] w-[26px] flex-none items-center justify-center rounded-full bg-[#111111] text-[13px] font-bold text-white"
     >
       {n}
@@ -171,7 +174,7 @@ export function MatchingTask({ content, locked, onChange }: FormatProps<Matching
     <>
       <Stem
         text={content.stem}
-        hint="Алдымен сол жақтан элементті, содан кейін оң жақтан оның жұбын түртіңіз. Жұпты ажырату үшін қайта түртіңіз."
+        hint={t('fmt.matchHint')}
       />
       <div className="grid grid-cols-2 gap-2.5">
         {content.left.map((item, idx) => {
@@ -219,7 +222,7 @@ export function MatchingTask({ content, locked, onChange }: FormatProps<Matching
       </div>
       <div className="flex items-center justify-between">
         <span role="status" className="text-sm text-[#5E5E5E]">
-          Жұпталды: {Object.keys(pairs).length} / {content.left.length}
+          {t('fmt.paired', { n: Object.keys(pairs).length, total: content.left.length })}
         </span>
         <button
           type="button"
@@ -230,7 +233,7 @@ export function MatchingTask({ content, locked, onChange }: FormatProps<Matching
           }}
           className="h-11 px-3 text-sm font-semibold text-[#111111] disabled:text-[#B5B0A7]"
         >
-          Тазалау
+          {t('fmt.clear')}
         </button>
       </div>
     </>
@@ -248,6 +251,7 @@ function Arrow({ up }: { up: boolean }) {
 }
 
 export function SequenceTask({ content, locked, onChange }: FormatProps<StepsContent>) {
+  const { t } = useT();
   const [order, setOrder] = useState<string[]>(() => content.steps.map((step) => step.id));
   const text = useMemo(() => Object.fromEntries(content.steps.map((s) => [s.id, s.text])), [content.steps]);
 
@@ -266,7 +270,7 @@ export function SequenceTask({ content, locked, onChange }: FormatProps<StepsCon
 
   return (
     <>
-      <Stem text={content.stem} hint="Әр қадамды көрсеткілермен жоғары не төмен жылжытыңыз." />
+      <Stem text={content.stem} hint={t('fmt.seqHint')} />
       <ol className="m-0 flex list-none flex-col gap-2.5 p-0">
         {order.map((id, index) => (
           <li key={id} className="flex items-center gap-2.5 rounded-[14px] border border-[#E2E0DB] bg-white py-2 pl-3 pr-2">
@@ -280,7 +284,7 @@ export function SequenceTask({ content, locked, onChange }: FormatProps<StepsCon
             <span className="flex flex-none flex-col gap-1">
               <button
                 type="button"
-                aria-label={`Жоғары жылжыту: ${text[id]}`}
+                aria-label={t('fmt.up', { text: text[id] })}
                 disabled={locked || index === 0}
                 onClick={() => move(index, index - 1)}
                 className={cn(arrow, locked || index === 0 ? off : on)}
@@ -289,7 +293,7 @@ export function SequenceTask({ content, locked, onChange }: FormatProps<StepsCon
               </button>
               <button
                 type="button"
-                aria-label={`Төмен жылжыту: ${text[id]}`}
+                aria-label={t('fmt.down', { text: text[id] })}
                 disabled={locked || index === order.length - 1}
                 onClick={() => move(index, index + 1)}
                 className={cn(arrow, locked || index === order.length - 1 ? off : on)}
@@ -307,10 +311,11 @@ export function SequenceTask({ content, locked, onChange }: FormatProps<StepsCon
 // --------------------------------------------------------------------- I-2 (Ә) · Қате қадам
 
 export function ErrorStepTask({ content, locked, verdict, onChange }: FormatProps<StepsContent>) {
+  const { t } = useT();
   const [picked, setPicked] = useState<string | null>(null);
   return (
     <>
-      <Stem text={content.stem} hint="Пайымдаудағы қате қадамды түртіп белгілеңіз." />
+      <Stem text={content.stem} hint={t('fmt.errorHint')} />
       <ol className="m-0 flex list-none flex-col gap-2.5 p-0">
         {content.steps.map((step, index) => {
           const chosen = picked === step.id;
@@ -357,6 +362,7 @@ export function ErrorStepTask({ content, locked, verdict, onChange }: FormatProp
 // --------------------------------------------------------------------- I-3 (Б) · Формула конструкторы
 
 export function FormulaTask({ content, locked, onChange }: FormatProps<FormulaContent>) {
+  const { t } = useT();
   const [placement, setPlacement] = useState<Record<string, string>>({});
   const label = useMemo(() => Object.fromEntries(content.tokens.map((t) => [t.id, t.label])), [content.tokens]);
   const used = new Set(Object.values(placement));
@@ -384,7 +390,7 @@ export function FormulaTask({ content, locked, onChange }: FormatProps<FormulaCo
       type="button"
       disabled={locked}
       onClick={() => clear(slotId)}
-      aria-label={placement[slotId] ? `Орынды босату: ${label[placement[slotId]]}` : 'Бос орын'}
+      aria-label={placement[slotId] ? t('fmt.freeSlot', { label: label[placement[slotId]] }) : t('fmt.emptySlot')}
       className={cn(
         'flex h-12 min-w-14 items-center justify-center rounded-xl px-3 text-lg font-semibold',
         placement[slotId] ? 'border border-[#CFCBC3] bg-[#EFECE6]' : 'border border-dashed border-[#8C877E] bg-white text-[#B5B0A7]',
@@ -396,7 +402,7 @@ export function FormulaTask({ content, locked, onChange }: FormatProps<FormulaCo
 
   return (
     <>
-      <Stem text={content.stem} hint="Шаманы түртсеңіз, ол келесі бос орынға түседі. Орынды түртсеңіз, ол босайды." />
+      <Stem text={content.stem} hint={t('fmt.formulaHint')} />
       <div className="flex items-center justify-center gap-3 rounded-2xl border border-[#E2E0DB] bg-white px-4 py-6">
         <span className="text-2xl font-semibold">{content.result} =</span>
         <div className="flex flex-col items-center gap-2">
@@ -434,6 +440,7 @@ function decimals(step: number): number {
 }
 
 export function SliderTask({ content, locked, onChange }: FormatProps<SliderContent>) {
+  const { t } = useT();
   const { input, output } = content;
   const [value, setValue] = useState<number>(() => input.min);
   const digits = decimals(input.step);
@@ -456,7 +463,7 @@ export function SliderTask({ content, locked, onChange }: FormatProps<SliderCont
           </span>
         </div>
         <div className="flex items-center gap-3">
-          <button type="button" aria-label="Азайту" disabled={locked || value <= input.min} onClick={() => set(value - input.step)} className={pm}>
+          <button type="button" aria-label={t('fmt.minus')} disabled={locked || value <= input.min} onClick={() => set(value - input.step)} className={pm}>
             −
           </button>
           <input
@@ -470,7 +477,7 @@ export function SliderTask({ content, locked, onChange }: FormatProps<SliderCont
             onChange={(event) => set(Number(event.target.value))}
             className="h-2 flex-1 accent-[#111111]"
           />
-          <button type="button" aria-label="Көбейту" disabled={locked || value >= input.max} onClick={() => set(value + input.step)} className={pm}>
+          <button type="button" aria-label={t('fmt.plus')} disabled={locked || value >= input.max} onClick={() => set(value + input.step)} className={pm}>
             +
           </button>
         </div>
@@ -491,6 +498,7 @@ const TEXTAREA =
   'w-full rounded-[14px] border border-[#E2E0DB] bg-white p-3.5 text-[15px] leading-relaxed text-[#111111] placeholder:text-[#8C877E] focus:border-[#111111] focus:outline-none disabled:bg-[#F1EFEA]';
 
 export function ShortAnswerTask({ content, locked, onChange }: FormatProps<ShortAnswerContent>) {
+  const { t } = useT();
   const [text, setText] = useState('');
 
   useEffect(() => {
@@ -499,16 +507,16 @@ export function ShortAnswerTask({ content, locked, onChange }: FormatProps<Short
 
   return (
     <>
-      <Stem text={content.stem} hint="Ойыңызды 1–3 нақты сөйлеммен жазыңыз." />
+      <Stem text={content.stem} hint={t('fmt.shortHint')} />
       <div className="flex flex-col gap-1.5">
         <textarea
-          aria-label="Жауап мәтіні"
+          aria-label={t('fmt.answerText')}
           rows={4}
           maxLength={4000}
           disabled={locked}
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder="Жауабыңызды осында жазыңыз…"
+          placeholder={t('fmt.answerPlaceholder')}
           className={TEXTAREA}
         />
         <span className="self-end text-xs text-[#5E5E5E]">{text.length} / 4000</span>
@@ -520,6 +528,7 @@ export function ShortAnswerTask({ content, locked, onChange }: FormatProps<Short
 // --------------------------------------------------------------------- 2 · Шын/Жалған + түзету
 
 export function TrueFalseFixTask({ content, locked, verdict, onChange }: FormatProps<TrueFalseFixContent>) {
+  const { t } = useT();
   const [choice, setChoice] = useState<boolean | null>(null);
   const [correction, setCorrection] = useState('');
 
@@ -558,7 +567,7 @@ export function TrueFalseFixTask({ content, locked, verdict, onChange }: FormatP
           onClick={() => setChoice(true)}
           className={cn('h-[52px] rounded-[14px] text-[15px] font-semibold', cardStyle(true))}
         >
-          Дұрыс
+          {t('fmt.true')}
         </button>
         <button
           type="button"
@@ -567,13 +576,13 @@ export function TrueFalseFixTask({ content, locked, verdict, onChange }: FormatP
           onClick={() => setChoice(false)}
           className={cn('h-[52px] rounded-[14px] text-[15px] font-semibold', cardStyle(false))}
         >
-          Қате
+          {t('fmt.false')}
         </button>
       </div>
       {choice === false ? (
         <div className="flex flex-col gap-1.5">
           <label htmlFor="tff-correction" className="text-sm font-semibold text-[#111111]">
-            Дұрыс нұсқасын жазыңыз
+            {t('fmt.writeCorrect')}
           </label>
           <textarea
             id="tff-correction"
@@ -582,7 +591,7 @@ export function TrueFalseFixTask({ content, locked, verdict, onChange }: FormatP
             disabled={locked}
             value={correction}
             onChange={(e) => setCorrection(e.target.value)}
-            placeholder="Тұжырымды қалай түзету керек?"
+            placeholder={t('fmt.fixPlaceholder')}
             className={TEXTAREA}
           />
         </div>
@@ -594,6 +603,7 @@ export function TrueFalseFixTask({ content, locked, verdict, onChange }: FormatP
 // --------------------------------------------------------------------- 4 · Басымдық қою + негіздеу
 
 export function PriorityTask({ content, locked, onChange }: FormatProps<PriorityContent>) {
+  const { t } = useT();
   const [ranking, setRanking] = useState<string[]>([]);
   const [justification, setJustification] = useState('');
 
@@ -609,7 +619,7 @@ export function PriorityTask({ content, locked, onChange }: FormatProps<Priority
 
   return (
     <>
-      <Stem text={content.stem} hint="Нұсқаларды маңыздылық ретімен 1-ден бастап түртіп белгілеңіз." />
+      <Stem text={content.stem} hint={t('fmt.priorityHint')} />
       <div className="rounded-2xl border border-[#E2E0DB] bg-white p-4 text-[15px] leading-relaxed text-[#111111]">
         {content.scenario}
       </div>
@@ -645,13 +655,13 @@ export function PriorityTask({ content, locked, onChange }: FormatProps<Priority
             onClick={() => setRanking([])}
             className="self-end px-2 py-1 text-xs font-semibold text-[#5E5E5E] hover:text-[#111111]"
           >
-            Ретін тазалау
+            {t('fmt.clearOrder')}
           </button>
         ) : null}
       </div>
       <div className="flex flex-col gap-1.5">
         <label htmlFor="priority-reason" className="text-sm font-semibold text-[#111111]">
-          Таңдауыңызды қысқаша негіздеңіз
+          {t('fmt.justify')}
         </label>
         <textarea
           id="priority-reason"
@@ -660,7 +670,7 @@ export function PriorityTask({ content, locked, onChange }: FormatProps<Priority
           disabled={locked}
           value={justification}
           onChange={(e) => setJustification(e.target.value)}
-          placeholder="Неліктен дәл осы ретті таңдадыңыз?"
+          placeholder={t('fmt.justifyPlaceholder')}
           className={TEXTAREA}
         />
       </div>
@@ -671,6 +681,7 @@ export function PriorityTask({ content, locked, onChange }: FormatProps<Priority
 // --------------------------------------------------------------------- 5 · Кейс талдау (3 қойынды, күй сақталады)
 
 export function CaseStudyTask({ content, locked, onChange }: FormatProps<CaseStudyContent>) {
+  const { t } = useT();
   const [tab, setTab] = useState<'case' | 'table' | 'answer'>('case');
   const [text, setText] = useState('');
 
@@ -679,9 +690,9 @@ export function CaseStudyTask({ content, locked, onChange }: FormatProps<CaseStu
   }, [text, onChange]);
 
   const tabs: { id: 'case' | 'table' | 'answer'; label: string }[] = [
-    { id: 'case', label: 'Жағдай' },
-    { id: 'table', label: 'Деректер' },
-    { id: 'answer', label: 'Жауап' },
+    { id: 'case', label: t('fmt.tab.case') },
+    { id: 'table', label: t('fmt.tab.table') },
+    { id: 'answer', label: t('fmt.tab.answer') },
   ];
 
   return (
@@ -744,13 +755,13 @@ export function CaseStudyTask({ content, locked, onChange }: FormatProps<CaseStu
         <div className="flex flex-col gap-2">
           <p className="m-0 text-sm font-semibold text-[#111111]">{content.task_prompt}</p>
           <textarea
-            aria-label="Кейс жауабы"
+            aria-label={t('fmt.caseAria')}
             rows={5}
             maxLength={5000}
             disabled={locked}
             value={text}
             onChange={(e) => setText(e.target.value)}
-            placeholder="Жағдай мен кесте деректеріне сүйеніп талдау жазыңыз…"
+            placeholder={t('fmt.casePlaceholder')}
             className={TEXTAREA}
           />
         </div>
@@ -762,6 +773,7 @@ export function CaseStudyTask({ content, locked, onChange }: FormatProps<CaseStu
 // --------------------------------------------------------------------- 3 · Фейнман әдісі
 
 export function FeynmanTask({ content, locked, onChange }: FormatProps<FeynmanContent>) {
+  const { t } = useT();
   const [text, setText] = useState('');
   const minWords = content.min_words || 40;
   const wordCount = useMemo(() => (text.trim() ? text.trim().split(/\s+/).length : 0), [text]);
@@ -783,17 +795,17 @@ export function FeynmanTask({ content, locked, onChange }: FormatProps<FeynmanCo
       </div>
       <div className="flex flex-col gap-1.5">
         <textarea
-          aria-label="Фейнман түсіндірмесі"
+          aria-label={t('fmt.feynmanAria')}
           rows={5}
           maxLength={6000}
           disabled={locked}
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder="Өз сөзіңізбен қарапайым тілде түсіндіріңіз…"
+          placeholder={t('fmt.feynmanPlaceholder')}
           className={TEXTAREA}
         />
         <span className={cn('self-end text-xs font-semibold', enough ? 'text-[#1F6B3F]' : 'text-[#5E5E5E]')}>
-          {wordCount} / {minWords} сөз {enough ? '· жеткілікті' : '· кемінде 40 сөз ұсынылады'}
+          {t('fmt.words', { count: wordCount, min: minWords })} {enough ? t('fmt.enough') : t('fmt.recommend')}
         </span>
       </div>
     </>
@@ -819,6 +831,7 @@ export function DialogTask({
   maxTurns?: number;
   onSendTurn: (text: string) => Promise<boolean>;
 }) {
+  const { t } = useT();
   const [expanded, setExpanded] = useState(false);
   const [draft, setDraft] = useState('');
   const opening =
@@ -847,7 +860,7 @@ export function DialogTask({
             onClick={() => setExpanded((v) => !v)}
             className="mt-1 text-xs font-semibold text-[#111111]"
           >
-            {expanded ? 'Жию' : 'Толық оқу'}
+            {expanded ? t('fmt.collapse') : t('fmt.expand')}
           </button>
         ) : null}
       </div>
@@ -881,19 +894,19 @@ export function DialogTask({
 
       <div className="mt-1 flex flex-col gap-2 rounded-2xl border border-[#E2E0DB] bg-white p-3">
         <div className="flex items-center justify-between text-xs font-semibold text-[#5E5E5E]">
-          <span>Диалог қадамы</span>
+          <span>{t('fmt.dialogStep')}</span>
           <span>
             {Math.min(turns.length + (sending ? 1 : 0), maxTurns)} / {maxTurns}
           </span>
         </div>
         <textarea
-          aria-label="Диалог жауабы"
+          aria-label={t('fmt.dialogAria')}
           rows={3}
           maxLength={4000}
           disabled={sending || remaining <= 0}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
-          placeholder="Жауабыңызды жазыңыз…"
+          placeholder={t('fmt.dialogPlaceholder')}
           className="w-full resize-none rounded-xl border border-[#E2E0DB] bg-[#F6F5F2] p-3 text-[15px] text-[#111111] focus:border-[#111111] focus:outline-none disabled:opacity-60"
         />
         <button
@@ -902,7 +915,7 @@ export function DialogTask({
           onClick={submit}
           className="h-11 rounded-xl bg-[#121212] text-sm font-semibold text-white disabled:bg-[#D9D6D0] disabled:text-[#4A4A4A]"
         >
-          {sending ? 'Жіберілуде…' : 'Жауап жіберу'}
+          {sending ? t('fmt.sending') : t('fmt.send')}
         </button>
       </div>
     </>

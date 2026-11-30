@@ -8,6 +8,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import AppShell from '@/components/bl/AppShell';
 import { SendIcon } from '@/components/bl/icons';
 import { Banner, ButtonLink, ErrorNote, LoadingBlock, StateCard } from '@/components/bl/ui';
+import { useT } from '@/i18n';
 import {
   MAX_TUTOR_MESSAGE_CHARS,
   TutorApiError,
@@ -56,6 +57,7 @@ function LockMark() {
 }
 
 export default function TutorPage() {
+  const { t } = useT();
   const api = useTutorApi();
   const location = useLocation();
   const navigate = useNavigate();
@@ -202,7 +204,7 @@ export default function TutorPage() {
 
   const header = (
     <header className="flex items-center justify-between gap-3 px-4 pb-2.5 pt-5 lg:mx-auto lg:w-full lg:max-w-[1040px] lg:px-10 lg:pt-8">
-      <h1 className="m-0 text-[28px] font-bold leading-[1.15] tracking-[-0.02em]">Тьютор</h1>
+      <h1 className="m-0 text-[28px] font-bold leading-[1.15] tracking-[-0.02em]">{t('tutor.title')}</h1>
     </header>
   );
 
@@ -216,29 +218,28 @@ export default function TutorPage() {
             <StateCard
               mark={<LockMark />}
               markTone="dark"
-              title="Мұғалім диалогты жапты"
-              text="Мұғалім ашқанша Тьютор жауап бермейді. Сұрағыңыз болса, мұғаліміңізге жазыңыз."
+              title={t('tutor.closedByTeacher')}
+              text={t('tutor.closedByTeacherText')}
             >
-              <ButtonLink to="/chat">Мұғалімге жазу</ButtonLink>
+              <ButtonLink to="/chat">{t('tutor.writeTeacher')}</ButtonLink>
             </StateCard>
           ) : (
             <StateCard
               mark={<ClockMark />}
               markTone="dark"
-              title="Тьютор біраз уақытқа жабылды"
+              title={t('tutor.paused')}
               text={
                 <>
-                  Соңғы хабарламада қауіпсіздік ережесіне қайшы мәтін болды. Мұғалімге тек осы хабарлама көрсетілді, қалған диалог жеке
-                  қалады.
+                  {t('tutor.pausedText')}
                   {blocked.until ? (
-                    <span className="mt-3 block text-[15px] font-bold text-bl-ink">{formatBlockedUntil(blocked.until)}-та қайта ашылады</span>
+                    <span className="mt-3 block text-[15px] font-bold text-bl-ink">{t('tutor.reopensAt', { time: formatBlockedUntil(blocked.until) })}</span>
                   ) : null}
                 </>
               }
             >
-              <p className="m-0 text-sm leading-normal text-bl-ink2">Мұғалім оны ертерек ашуы мүмкін. Осы уақытта Емтихан мен Сабақтар ашық.</p>
+              <p className="m-0 text-sm leading-normal text-bl-ink2">{t('tutor.pausedHint')}</p>
               <ButtonLink to="/lessons" variant="secondary" size="md">
-                Сабақтарға өту
+                {t('tutor.toLessons')}
               </ButtonLink>
             </StateCard>
           )}
@@ -252,7 +253,7 @@ export default function TutorPage() {
       {header}
       {/* Ноутбукта (дизайн: DesktopStudent.dc.html «Тьютор») диалог ақ картада, оң жақта қысқа панель. */}
       <div className="flex min-h-0 flex-1 flex-col lg:mx-auto lg:w-full lg:max-w-[1040px] lg:flex-row lg:gap-6 lg:px-10 lg:pb-6">
-      <section aria-label="Тьютор диалогы" className="flex min-h-0 flex-1 flex-col lg:overflow-hidden lg:rounded-[18px] lg:border lg:border-bl-line lg:bg-white">
+      <section aria-label={t('tutor.dialog')} className="flex min-h-0 flex-1 flex-col lg:overflow-hidden lg:rounded-[18px] lg:border lg:border-bl-line lg:bg-white">
       <div aria-live="polite" className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex w-full max-w-[480px] flex-col gap-3 px-4 pb-4 pt-1.5 lg:max-w-none lg:px-5 lg:pt-5">
           {conversation.isPending ? <LoadingBlock rows={2} /> : null}
@@ -260,7 +261,7 @@ export default function TutorPage() {
 
           {hasMore ? (
             <button type="button" onClick={() => void loadOlder()} className="min-h-11 border-0 bg-transparent text-center text-sm font-semibold text-bl-ink2">
-              Ертеректегі хабарламалар
+              {t('tutor.earlier')}
             </button>
           ) : null}
 
@@ -277,7 +278,7 @@ export default function TutorPage() {
                 key={line.key}
                 className="flex items-center gap-1.5 self-start rounded-[16px_16px_16px_4px] border border-bl-line bg-white px-3.5 py-3 text-sm text-bl-ink2"
               >
-                Тьютор жазып жатыр…
+                {t('tutor.typing')}
               </div>
             ) : (
               <div
@@ -307,14 +308,14 @@ export default function TutorPage() {
                     onClick={() => void send(failed.text, failed.requestId)}
                     className="min-h-9 border-0 bg-transparent p-0 text-sm font-semibold text-bl-badtext underline"
                   >
-                    Қайталау
+                    {t('common.retry')}
                   </button>
                 </span>
               </Banner>
             ) : null}
             <div className="flex items-end gap-2">
               <label htmlFor="tutor-ask" className="sr-only">
-                Сұрағыңыз
+                {t('tutor.question')}
               </label>
               <textarea
                 id="tutor-ask"
@@ -324,12 +325,12 @@ export default function TutorPage() {
                 disabled={inputDisabled}
                 onChange={(event) => setDraft(event.target.value)}
                 onKeyDown={onKeyDown}
-                placeholder="Кез келген пән бойынша сұрағыңызды жазыңыз"
+                placeholder={t('tutor.placeholder')}
                 className="box-border max-h-[120px] min-h-12 flex-1 resize-none rounded-[14px] border border-bl-field bg-white px-3.5 py-3 text-base leading-[1.4] text-bl-ink focus:outline focus:outline-2 focus:outline-offset-2 focus:outline-bl-ink disabled:opacity-60"
               />
               <button
                 type="submit"
-                aria-label="Жіберу"
+                aria-label={t('tutor.send')}
                 disabled={inputDisabled || !draft.trim()}
                 className="flex h-12 w-12 flex-none items-center justify-center rounded-[14px] border-0 bg-bl-btn text-white disabled:bg-bl-handle disabled:text-bl-ink3"
               >
@@ -340,12 +341,12 @@ export default function TutorPage() {
         </form>
       ) : null}
       </section>
-      <aside aria-label="Тьютор туралы" className="hidden lg:flex lg:w-[260px] lg:flex-none lg:flex-col lg:gap-3">
+      <aside aria-label={t('tutor.about')} className="hidden lg:flex lg:w-[260px] lg:flex-none lg:flex-col lg:gap-3">
         <section className="flex flex-col gap-2 rounded-2xl border border-bl-line bg-white p-4">
-          <h2 className="m-0 text-[15px] font-bold">Тексеріп көресіз бе?</h2>
-          <span className="text-sm leading-[1.45] text-bl-ink3">Түсінгеніңізді Емтиханда тексеріңіз: кез келген деңгейден бастауға болады.</span>
+          <h2 className="m-0 text-[15px] font-bold">{t('tutor.checkTitle')}</h2>
+          <span className="text-sm leading-[1.45] text-bl-ink3">{t('tutor.checkText')}</span>
           <ButtonLink to="/exam" size="md">
-            Емтиханға өту
+            {t('tutor.toExam')}
           </ButtonLink>
         </section>
       </aside>

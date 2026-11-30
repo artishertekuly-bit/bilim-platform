@@ -5,6 +5,7 @@ import { useParams } from 'react-router-dom';
 
 import { CheckIcon } from '@/components/bl/icons';
 import { Banner, BareScreen, Button, ButtonLink, ErrorNote, LoadingBlock, Section, TextArea, TopBar } from '@/components/bl/ui';
+import { useT } from '@/i18n';
 import { FORMAT_TITLES, useExaminerApi } from '@/lib/examiner-api';
 import { cn } from '@/lib/utils';
 
@@ -12,6 +13,7 @@ const MIN = 20;
 const MAX = 500;
 
 export default function ExamAppealPage() {
+  const { t } = useT();
   const { sessionId = '' } = useParams();
   const api = useExaminerApi();
   const queryClient = useQueryClient();
@@ -45,13 +47,13 @@ export default function ExamAppealPage() {
 
   return (
     <BareScreen
-      header={<TopBar back={back} backLabel="Нәтижеге оралу" title="Бағаға шағым" />}
+      header={<TopBar back={back} backLabel={t('exam.appeal.back')} title={t('exam.appeal.title')} />}
       footer={
         sent ? (
-          <ButtonLink to={back}>Нәтижеге оралу</ButtonLink>
+          <ButtonLink to={back}>{t('exam.appeal.back')}</ButtonLink>
         ) : (
           <Button onClick={() => send.mutate()} disabled={!ok} loading={send.isPending}>
-            {send.isPending ? 'Жіберілуде…' : 'Шағым жіберу'}
+            {send.isPending ? t('exam.appeal.sending') : t('exam.appeal.send')}
           </Button>
         )
       }
@@ -62,23 +64,23 @@ export default function ExamAppealPage() {
             <span aria-hidden="true" className="flex h-14 w-14 items-center justify-center rounded-full bg-bl-okbg text-bl-oktext">
               <CheckIcon size={28} />
             </span>
-            <h1 className="m-0 text-[22px] font-bold">Шағым жіберілді</h1>
+            <h1 className="m-0 text-[22px] font-bold">{t('exam.appeal.sent')}</h1>
             <p className="m-0 text-[15px] leading-normal text-bl-ink3">
-              Мұғалім шешім қабылдағанда хабарлама келеді. Балл өзгерсе, профиліңіз де жаңарады.
+              {t('exam.appeal.sentText')}
             </p>
           </section>
         ) : (
           <>
             <p className="m-0 text-[15px] leading-normal text-bl-ink2">
-              Шағымды тек ЖИ бағалаған тапсырмаға беруге болады. Ол мұғалімнің растау кезегінің басына түседі.
+              {t('exam.appeal.hint')}
             </p>
             {result.isLoading ? <LoadingBlock rows={2} /> : null}
             {result.isError ? <ErrorNote error={result.error} onRetry={() => result.refetch()} /> : null}
-            {result.data && !items.length ? <Banner tone="info">Бұл сессияда шағым беруге болатын тапсырма жоқ.</Banner> : null}
+            {result.data && !items.length ? <Banner tone="info">{t('exam.appeal.none')}</Banner> : null}
 
             {items.length ? (
-              <Section label="Тапсырма">
-                <div role="radiogroup" aria-label="Тапсырма" className="flex flex-col gap-2">
+              <Section label={t('exam.appeal.task')}>
+                <div role="radiogroup" aria-label={t('exam.appeal.task')} className="flex flex-col gap-2">
                   {items.map((it) => {
                     const on = it.item_id === pick;
                     return (
@@ -97,7 +99,7 @@ export default function ExamAppealPage() {
                           <span className="text-[15px] font-semibold">
                             {FORMAT_TITLES[it.format] ?? it.format} · {it.position}
                           </span>
-                          <span className="text-sm text-bl-ink3">{it.grade_status === 'final' ? 'Бағасы бекітілген' : 'ЖИ бағасы, алдын ала'}</span>
+                          <span className="text-sm text-bl-ink3">{it.grade_status === 'final' ? t('exam.appeal.final') : t('exam.appeal.provisional')}</span>
                         </span>
                         <span className="flex-none text-sm font-bold tabular-nums">
                           {it.score} / {it.max_score}
@@ -111,18 +113,18 @@ export default function ExamAppealPage() {
 
             <section className="flex flex-col gap-2">
               <label htmlFor="appeal-why" className="text-sm font-semibold">
-                Неге келіспейсіз?
+                {t('exam.appeal.why')}
               </label>
               <TextArea
                 id="appeal-why"
                 value={text}
                 maxLength={MAX}
                 onChange={(e) => setText(e.target.value.slice(0, MAX))}
-                placeholder="Жауабыңызда нені ескермеді деп ойлайсыз?"
+                placeholder={t('exam.appeal.placeholder')}
                 className="min-h-[160px] resize-none"
               />
               <span className="self-end text-[13px] text-bl-ink2">
-                {len} / {MAX} · кемінде {MIN}
+                {t('exam.appeal.counter', { len, max: MAX, min: MIN })}
               </span>
             </section>
             {send.isError ? <ErrorNote error={send.error} /> : null}

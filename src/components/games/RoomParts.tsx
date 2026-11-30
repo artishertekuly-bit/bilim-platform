@@ -1,16 +1,19 @@
 // Ойын бөлмесінің ортақ бөліктері (дизайн: GameWaiting.dc.html, GameResult.dc.html, TeacherGameHost.dc.html).
 import { initialsOf } from '@/components/bl/styles';
 import type { ResultRow } from '@/components/games/GameUi';
+import { useT } from '@/i18n';
 import { SEAT_COLORS, type RoomPlayer } from '@/lib/games-api';
+import { formatScore, type ScoreUnit } from '@/lib/games-ui';
 import { cn } from '@/lib/utils';
 
 export function RoomCode({ code, hint, big }: { code: string; hint?: string; big?: boolean }) {
+  const { t } = useT();
   return (
     <section className="flex flex-col items-center gap-2.5 rounded-2xl border border-bl-line bg-white px-4 py-[18px]">
-      <span className="text-[13px] font-semibold text-bl-ink2">Бөлме коды</span>
+      <span className="text-[13px] font-semibold text-bl-ink2">{t('games.roomCode')}</span>
       <span
         className={cn('pl-[0.22em] font-bold tabular-nums tracking-[0.22em]', big ? 'text-[64px] leading-none' : 'text-[34px]')}
-        aria-label={`Бөлме коды: ${code.split('').join(' ')}`}
+        aria-label={t('games.roomCodeAria', { code: code.split('').join(' ') })}
       >
         {code}
       </span>
@@ -30,11 +33,12 @@ export function PlayerGrid({
   meId?: string;
   columns?: number;
 }) {
+  const { t } = useT();
   const empty = Math.max(0, Math.min(max, 6) - players.length);
   return (
     <section className="flex flex-col gap-2.5">
       <div className="flex items-baseline justify-between">
-        <h2 className="m-0 text-[13px] font-semibold uppercase tracking-[0.04em] text-bl-ink2">Ойыншылар</h2>
+        <h2 className="m-0 text-[13px] font-semibold uppercase tracking-[0.04em] text-bl-ink2">{t('games.players')}</h2>
         <span className="text-sm font-semibold tabular-nums">
           {players.length} / {max}
         </span>
@@ -51,13 +55,13 @@ export function PlayerGrid({
             </span>
             <span className="flex min-w-0 flex-col">
               <span className="truncate text-sm font-semibold">{p.name}</span>
-              <span className="text-xs text-bl-ink2">{p.user_id === meId ? 'сіз' : 'дайын'}</span>
+              <span className="text-xs text-bl-ink2">{p.user_id === meId ? t('games.youLc') : t('games.ready')}</span>
             </span>
           </div>
         ))}
         {Array.from({ length: empty }, (_, i) => (
           <div key={`e${i}`} className="flex h-[58px] items-center justify-center rounded-xl border border-dashed border-bl-dash text-[13px] text-bl-ink2">
-            Күтілуде
+            {t('games.waiting')}
           </div>
         ))}
       </div>
@@ -65,7 +69,8 @@ export function PlayerGrid({
   );
 }
 
-export function Podium({ rows, meSeat, unit = 'ұпай' }: { rows: ResultRow[]; meSeat?: number | null; unit?: string }) {
+export function Podium({ rows, meSeat, unit = 'points' }: { rows: ResultRow[]; meSeat?: number | null; unit?: ScoreUnit }) {
+  const { t } = useT();
   const top = [rows.find((r) => r.place === 2), rows.find((r) => r.place === 1), rows.find((r) => r.place === 3)];
   const heights = [110, 150, 80];
   if (!top[1]) return null;
@@ -74,8 +79,8 @@ export function Podium({ rows, meSeat, unit = 'ұпай' }: { rows: ResultRow[];
       {top.map((r, i) =>
         r ? (
           <div key={i} className="flex flex-col gap-1.5 text-center">
-            <span className="truncate text-sm font-semibold">{r.seat !== undefined && r.seat === meSeat ? 'Сіз' : r.name}</span>
-            <span className="text-xs text-bl-ink2">{r.score !== undefined ? `${r.score} ${unit}` : ''}</span>
+            <span className="truncate text-sm font-semibold">{r.seat !== undefined && r.seat === meSeat ? t('games.you') : r.name}</span>
+            <span className="text-xs text-bl-ink2">{r.score !== undefined ? formatScore(r.score, unit) : ''}</span>
             <div
               className="flex items-center justify-center rounded-t-xl text-[30px] font-bold text-white"
               style={{ height: heights[i], background: r.seat !== undefined ? SEAT_COLORS[r.seat % SEAT_COLORS.length] : '#111111' }}
@@ -92,6 +97,7 @@ export function Podium({ rows, meSeat, unit = 'ұпай' }: { rows: ResultRow[];
 }
 
 export function ResultsTable({ rows, meSeat }: { rows: ResultRow[]; meSeat?: number | null }) {
+  const { t } = useT();
   const hasCells = rows.some((r) => r.cells !== undefined);
   const hasRight = rows.some((r) => r.right_answers !== undefined);
   return (
@@ -99,19 +105,19 @@ export function ResultsTable({ rows, meSeat }: { rows: ResultRow[]; meSeat?: num
       <thead>
         <tr className="text-right text-xs text-bl-ink2">
           <th scope="col" className="px-3 py-2.5 text-left font-semibold">
-            Ойыншы
+            {t('games.player')}
           </th>
           <th scope="col" className="px-2 py-2.5 font-semibold">
-            Ұпай
+            {t('games.score')}
           </th>
           {hasCells ? (
             <th scope="col" className="px-2 py-2.5 font-semibold">
-              Ұяшық
+              {t('games.cell')}
             </th>
           ) : null}
           {hasRight ? (
             <th scope="col" className="px-3 py-2.5 font-semibold">
-              Дұрыс
+              {t('games.right')}
             </th>
           ) : null}
         </tr>
@@ -122,8 +128,8 @@ export function ResultsTable({ rows, meSeat }: { rows: ResultRow[]; meSeat?: num
           return (
             <tr key={`${r.name}-${i}`} className={me ? 'bg-bl-bg' : undefined}>
               <th scope="row" className="border-t border-bl-soft px-3 py-2.5 text-left font-semibold">
-                {r.place}. {me ? 'Сіз' : r.name}
-                {r.bot ? ' · бот' : ''}
+                {r.place}. {me ? t('games.you') : r.name}
+                {r.bot ? t('games.botSuffix') : ''}
               </th>
               <td className="border-t border-bl-soft px-2 py-2.5">{r.score ?? '—'}</td>
               {hasCells ? <td className="border-t border-bl-soft px-2 py-2.5">{r.cells ?? '—'}</td> : null}

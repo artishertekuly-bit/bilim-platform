@@ -30,8 +30,10 @@ import {
   newRequestId,
   useExaminerApi,
 } from '@/lib/examiner-api';
+import { useT } from '@/i18n';
 
 export default function ExamSessionPage() {
+  const { t } = useT();
   const { sessionId = '' } = useParams();
   const api = useExaminerApi();
   const navigate = useNavigate();
@@ -194,7 +196,7 @@ export default function ExamSessionPage() {
           void api.session(sessionId).then(setSession).catch(() => undefined);
         }
       }
-      setError(err instanceof Error ? err.message : 'Жауап жіберілмеді.');
+      setError(err instanceof Error ? err.message : t('exam.err.answer'));
     },
   });
 
@@ -249,7 +251,7 @@ export default function ExamSessionPage() {
     } catch (err) {
       setStreamingText('');
       setDialogSending(false);
-      setError(err instanceof Error ? err.message : 'Диалог сұранысы сәтсіз болды.');
+      setError(err instanceof Error ? err.message : t('exam.err.dialogRequest'));
       return false;
     }
   };
@@ -272,7 +274,7 @@ export default function ExamSessionPage() {
 
   if (loaded.isError) {
     return (
-      <ExamScreen footer={<PrimaryLink to="/exam">Емтихандарға оралу</PrimaryLink>}>
+      <ExamScreen footer={<PrimaryLink to="/exam">{t('exam.backToExams')}</PrimaryLink>}>
         <Banner tone="bad">{(loaded.error as Error).message}</Banner>
       </ExamScreen>
     );
@@ -297,14 +299,14 @@ export default function ExamSessionPage() {
                 <path d="M12 3a9 9 0 1 0 9 9" />
               </svg>
             }
-            title="Тапсырмалар дайындалып жатыр"
-            text={`${session.scope.title} бойынша тапсырмалар осы деңгейге алғаш рет құрылып жатыр. Бұл бірнеше минут алуы мүмкін: дайын болғанда сессия өзі ашылады. Құрылған тапсырмалар кейін басқа оқушыларға да беріледі.`}
+            title={t('exam.preparing')}
+            text={t('exam.prep.text', { scope: session.scope.title })}
           >
             <p role="status" aria-live="polite" className="m-0 text-sm text-bl-ink2">
-              Бетті жапсаңыз да, дайындау тоқтамайды: сессияны кейін Емтихан бетінен ашасыз.
+              {t('exam.prep.leave')}
             </p>
             <ButtonLink to="/exam" variant="secondary" size="md">
-              Емтиханға оралу
+              {t('exam.backToExam')}
             </ButtonLink>
           </StateCard>
         </div>
@@ -325,12 +327,12 @@ export default function ExamSessionPage() {
                 <path d="M8 11V8a4 4 0 0 1 8 0v3" />
               </svg>
             }
-            title="Сессия уақытша жабылды"
-            text="Ереже екінші рет бұзылды деп белгіленді, сондықтан тапсырма 0 балл алды. Мұғалім жағдайды көреді. Қате болса, ол балды қалпына келтіреді."
+            title={t('exam.blocked.title')}
+            text={t('exam.blocked.text')}
           >
-            <ButtonLink to="/chat">Мұғалімге жазу</ButtonLink>
+            <ButtonLink to="/chat">{t('tutor.writeTeacher')}</ButtonLink>
             <ButtonLink to="/exam" variant="secondary" size="md">
-              Емтиханға оралу
+              {t('exam.backToExam')}
             </ButtonLink>
           </StateCard>
         </div>
@@ -344,13 +346,10 @@ export default function ExamSessionPage() {
         <div className="pt-5">
           <StateCard
             mark="—"
-            title="Сессия тоқтатылды"
-            text={
-              session.notice ??
-              'Тасталған сессия профильге балл бермейді. Көрген тапсырмаларыңыз келесі сессияларда біраз уақыт қайталанбайды.'
-            }
+            title={t('exam.abandoned.title')}
+            text={session.notice ?? t('exam.abandonText')}
           >
-            <ButtonLink to="/exam">Емтиханға оралу</ButtonLink>
+            <ButtonLink to="/exam">{t('exam.backToExam')}</ButtonLink>
           </StateCard>
         </div>
       </ExamScreen>
@@ -383,13 +382,13 @@ export default function ExamSessionPage() {
 
   const footer = feedback ? (
     <PrimaryButton onClick={next}>
-      {feedback.session.status === 'completed' ? 'Нәтижені көру' : 'Келесі'}
+      {feedback.session.status === 'completed' ? t('exam.seeResult') : t('exam.next')}
     </PrimaryButton>
   ) : !shown || isDialog ? null : SUBMIT_ON_PICK.has(shown.format) ? (
-    <PrimaryButton disabled>{submit.isPending ? 'Тексерілуде…' : 'Жауапты таңдаңыз'}</PrimaryButton>
+    <PrimaryButton disabled>{submit.isPending ? t('auth.checking') : t('exam.chooseAnswer')}</PrimaryButton>
   ) : (
     <PrimaryButton disabled={!answer || submit.isPending} onClick={() => send(answer)}>
-      {submit.isPending ? 'Тексерілуде…' : 'Жауап беру'}
+      {submit.isPending ? t('auth.checking') : t('exam.answer')}
     </PrimaryButton>
   );
 
@@ -409,10 +408,10 @@ export default function ExamSessionPage() {
       <ConfirmSheet
         open={confirmExit}
         onClose={() => setConfirmExit(false)}
-        title="Сессиядан шығасыз ба?"
-        description="Тасталған сессия профильге балл бермейді. Көрген тапсырмаларыңыз келесі сессияларда біраз уақыт қайталанбайды."
-        cancelLabel="Жалғастыру"
-        confirmLabel="Шығу"
+        title={t('exam.exitTitle')}
+        description={t('exam.abandonText')}
+        cancelLabel={t('auth.continue')}
+        confirmLabel={t('exam.exit')}
         busy={abandon.isPending}
         onConfirm={() => abandon.mutate()}
       />
@@ -425,14 +424,14 @@ export default function ExamSessionPage() {
               <path d="M12 3l9 16H3z" />
               <path d="M12 10v4M12 17h.01" />
             </svg>
-            Ескерту
+            {t('exam.warning')}
           </span>
           <p className="m-0 text-[15px] leading-normal">{moderationNotice}</p>
-          <p className="m-0 text-[13px] leading-[1.45]">Екінші рет қайталанса, тапсырма 0 балл алады және сессия уақытша жабылады.</p>
+          <p className="m-0 text-[13px] leading-[1.45]">{t('exam.warningText')}</p>
         </section>
       ) : null}
       {timerSeconds === 0 && !feedback ? (
-        <Banner tone="warn">Уақыт аяқталды — жіберілген жауап кешіктірілген деп тіркеледі.</Banner>
+        <Banner tone="warn">{t('exam.late')}</Banner>
       ) : null}
 
       {shown ? (
@@ -440,15 +439,15 @@ export default function ExamSessionPage() {
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="rounded-full bg-[#ECE9E3] px-2.5 py-1 text-xs font-semibold text-[#4A4A4A]">
               {FORMAT_TITLES[shown.format] ?? shown.format}
-              {shown.tier === 'X3' ? ' · Деңгей боссы' : ''}
+              {shown.tier === 'X3' ? t('exam.boss') : ''}
             </span>
             {shown.block === 'A' ? (
               <span className="rounded-full bg-[#ECE9E3] px-2.5 py-1 text-xs font-semibold text-[#111111]">
-                A блогы · Таймер
+                {t('exam.blockA')}
               </span>
             ) : shown.block === 'D' ? (
               <span className="rounded-full bg-[#ECE9E3] px-2.5 py-1 text-xs font-semibold text-[#111111]">
-                D блогы · Пайымдау
+                {t('exam.blockD')}
               </span>
             ) : null}
           </div>
@@ -472,36 +471,36 @@ export default function ExamSessionPage() {
               onChange={onAnswerChange}
             />
           ) : (
-            <Banner tone="warn">Бұл формат әзірге қолдауда жоқ.</Banner>
+            <Banner tone="warn">{t('exam.unsupported')}</Banner>
           )}
         </>
       ) : (
-        <Banner tone="info">Жауап бағалануда…</Banner>
+        <Banner tone="info">{t('exam.grading')}</Banner>
       )}
 
       {feedback ? (
         <div className="flex flex-col gap-2">
           {feedback.late ? (
             <Banner tone="bad">
-              <CloseIcon /> Уақыт аяқталды (0 балл)
+              <CloseIcon /> {t('exam.timeUp')}
             </Banner>
           ) : feedback.check === 'correct' ? (
             <Banner tone="good">
-              <CheckIcon size={20} /> Дұрыс жауап
+              <CheckIcon size={20} /> {t('exam.correct')}
             </Banner>
           ) : feedback.check === 'incorrect' ? (
             <Banner tone="bad">
-              <CloseIcon /> Қате жауап
+              <CloseIcon /> {t('exam.wrong')}
             </Banner>
           ) : (
-            <Banner tone="info">Жауап қабылданды — бағалау аяқталуда.</Banner>
+            <Banner tone="info">{t('exam.accepted')}</Banner>
           )}
 
           {feedback.check === 'incorrect' && (explanationLoading || explanationText) ? (
             <Card className="p-3.5 text-sm leading-relaxed text-[#111111]">
-              <p className="m-0 mb-1 text-xs font-semibold uppercase tracking-wide text-[#5E5E5E]">Түсіндірме</p>
+              <p className="m-0 mb-1 text-xs font-semibold uppercase tracking-wide text-[#5E5E5E]">{t('exam.explanation')}</p>
               {explanationLoading ? (
-                <p className="m-0 text-[#5E5E5E]">Түсіндірме дайындалуда…</p>
+                <p className="m-0 text-[#5E5E5E]">{t('exam.explanationPending')}</p>
               ) : (
                 <p className="m-0">{explanationText}</p>
               )}
@@ -512,7 +511,7 @@ export default function ExamSessionPage() {
 
       {error ? <Banner tone="warn">{error}</Banner> : null}
       <Link to="/exam" className="sr-only">
-        Емтихандарға оралу
+        {t('exam.backToExams')}
       </Link>
     </ExamScreen>
   );

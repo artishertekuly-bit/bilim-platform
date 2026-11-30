@@ -3,6 +3,7 @@ import { useState } from 'react';
 
 import { Countdown, LastAnswer, QuestionPanel, StatusBanner, type QuestionView } from '@/components/games/GameUi';
 import type { GameViewProps } from '@/components/games/types';
+import { localizedRecord, useT } from '@/i18n';
 import { SEAT_COLORS } from '@/lib/games-api';
 import { cn } from '@/lib/utils';
 
@@ -26,9 +27,15 @@ interface ConquestPrivate { my_cards?: string[]; double?: boolean; second?: bool
 
 // Аймақ (§) түстері (дизайн: AdisBoard.dc.html REG): бос ұяшықтың төменгі жиегі мен шартты белгі.
 const REGION_COLORS = ['#8CC5BE', '#E7C27D', '#E4A0B4', '#B7A6E6', '#9FC1EA', '#BCD08F', '#E8B38C', '#A9C9D9'];
-const CARD_LABEL: Record<string, string> = { fifty: '50/50', double: '×2 ұпай', second: 'Екінші мүмкіндік', shield: 'Қалқан' };
+const CARD_LABEL: Record<string, string> = localizedRecord({
+  fifty: 'games.cq.card.fifty',
+  double: 'games.cq.card.double',
+  second: 'games.cq.card.second',
+  shield: 'games.cq.card.shield',
+});
 
 export default function ConquestView({ view, act, busy }: GameViewProps) {
+  const { t } = useT();
   const pub = view.public as unknown as ConquestPublic;
   const priv = view.private as ConquestPrivate;
   const [shieldMode, setShieldMode] = useState(false);
@@ -55,19 +62,19 @@ export default function ConquestView({ view, act, busy }: GameViewProps) {
     if (allowed.has(index)) void act({ type: 'pick', cell: index });
   };
 
-  let title = myTurn ? 'Сіздің кезегіңіз' : `${turnPlayer?.name ?? ''} жүреді`;
+  let title = myTurn ? t('games.yourTurn') : t('games.movesNow', { name: turnPlayer?.name ?? '' });
   let hint = myTurn
     ? shieldMode
-      ? 'Қорғайтын өз ұяшығыңызды таңдаңыз.'
-      : 'Қара жиекті ұяшықты таңдап, сұраққа жауап беріңіз.'
-    : 'Ол ұяшық таңдап, сұраққа жауап береді.';
+      ? t('games.cq.pickShield')
+      : t('games.cq.pickCell')
+    : t('games.cq.theyPick');
   if (pub.phase === 'question') {
-    title = myTurn ? 'Сұраққа жауап беріңіз' : `${turnPlayer?.name ?? ''} жауап беріп жатыр`;
-    hint = pub.cell !== null ? `${regionOf(pub.cell)} · құны ${pub.cells[pub.cell]?.value ?? 1}` : '';
+    title = myTurn ? t('games.cq.answer') : t('games.cq.nameAnswering', { name: turnPlayer?.name ?? '' });
+    hint = pub.cell !== null ? t('games.cq.regionValue', { region: regionOf(pub.cell), n: pub.cells[pub.cell]?.value ?? 1 }) : '';
   }
   if (finished) {
-    title = 'Жорық аяқталды';
-    hint = 'Нәтиже төменде.';
+    title = t('games.over.conquest');
+    hint = t('games.resultsBelow');
   }
 
   const tagColor = pub.cell !== null ? REGION_COLORS[(pub.cells[pub.cell]?.region ?? 0) % REGION_COLORS.length] : undefined;
@@ -76,10 +83,10 @@ export default function ConquestView({ view, act, busy }: GameViewProps) {
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="rounded-full border border-bl-line bg-white px-3 py-1.5 text-[13px] font-semibold tabular-nums">Бос ұяшық: {free}</span>
-        <span className="rounded-full border border-bl-line bg-white px-3 py-1.5 text-[13px] font-semibold">{pub.round}-айналым</span>
+        <span className="rounded-full border border-bl-line bg-white px-3 py-1.5 text-[13px] font-semibold tabular-nums">{t('games.cq.free', { n: free })}</span>
+        <span className="rounded-full border border-bl-line bg-white px-3 py-1.5 text-[13px] font-semibold">{t('games.cq.lap', { n: pub.round })}</span>
         <span className="ml-auto">
-          <Countdown deadline={pub.ends_at} label="Ойын" />
+          <Countdown deadline={pub.ends_at} label={t('games.game')} />
         </span>
       </div>
 
@@ -92,9 +99,9 @@ export default function ConquestView({ view, act, busy }: GameViewProps) {
           >
             <span className="flex min-w-0 items-center gap-[5px]">
               <i aria-hidden="true" className="h-2.5 w-2.5 flex-none rounded-[3px]" style={{ background: seatColor(p.seat) }} />
-              <span className="truncate text-xs font-semibold">{p.seat === mySeat ? 'Сіз' : p.name}</span>
+              <span className="truncate text-xs font-semibold">{p.seat === mySeat ? t('games.you') : p.name}</span>
             </span>
-            <span className="text-lg font-bold tabular-nums" aria-label={`${p.score} ұпай, ${p.cells} ұяшық`}>
+            <span className="text-lg font-bold tabular-nums" aria-label={t('games.cq.scoreAria', { score: p.score, cells: p.cells })}>
               {p.score}
             </span>
           </div>
@@ -104,7 +111,7 @@ export default function ConquestView({ view, act, busy }: GameViewProps) {
       <StatusBanner title={title} hint={hint || undefined} accent={seatColor(pub.turn_seat)} />
       {pub.phase === 'pick' ? (
         <div className="flex justify-end">
-          <Countdown deadline={pub.deadline} label="Таңдау" />
+          <Countdown deadline={pub.deadline} label={t('games.cq.choice')} />
         </div>
       ) : null}
 
@@ -112,7 +119,7 @@ export default function ConquestView({ view, act, busy }: GameViewProps) {
         className="grid gap-1"
         style={{ gridTemplateColumns: `repeat(${pub.size}, minmax(0, 1fr))` }}
         role="grid"
-        aria-label="Жорық картасы"
+        aria-label={t('games.cq.map')}
       >
         {pub.cells.map((cell, index) => {
           const owner = cell.owner;
@@ -127,9 +134,9 @@ export default function ConquestView({ view, act, busy }: GameViewProps) {
               type="button"
               onClick={() => onCell(index)}
               disabled={!selectable || busy}
-              aria-label={`${label}, құны ${cell.value}${cell.diamond ? ', алмаз' : ''}${cell.shield ? ', қалқан' : ''}${
-                owner !== null ? `, ${owner === mySeat ? 'сіздікі' : nameOf(owner)}` : ', бос'
-              }${selectable ? ', таңдауға болады' : ''}`}
+              aria-label={`${label}, ${t('games.cq.worth', { n: cell.value })}${cell.diamond ? `, ${t('games.cq.diamond')}` : ''}${cell.shield ? `, ${t('games.cq.shield')}` : ''}${
+                owner !== null ? `, ${owner === mySeat ? t('games.cq.yours') : nameOf(owner)}` : `, ${t('games.empty')}`
+              }${selectable ? `, ${t('games.cq.selectable')}` : ''}`}
               className="relative flex aspect-square items-center justify-center rounded-[10px] border-0 p-0 disabled:cursor-default"
               style={{
                 background: color ?? '#FFFFFF',
@@ -154,7 +161,7 @@ export default function ConquestView({ view, act, busy }: GameViewProps) {
                 </span>
               ) : null}
               <span aria-hidden="true" className={color ? 'text-lg font-bold' : 'text-xs font-semibold text-[#8A857C]'}>
-                {owner !== null ? (owner === mySeat ? 'С' : nameOf(owner).charAt(0)) : (label.match(/§\s?(\d+)/)?.[1] ?? '')}
+                {owner !== null ? (owner === mySeat ? t('games.cq.youMark') : nameOf(owner).charAt(0)) : (label.match(/§\s?(\d+)/)?.[1] ?? '')}
               </span>
             </button>
           );
@@ -172,7 +179,7 @@ export default function ConquestView({ view, act, busy }: GameViewProps) {
 
       {mySeat !== null && cards.length ? (
         <section className="flex flex-wrap items-center gap-2 rounded-[14px] border border-bl-line bg-white px-3.5 py-3">
-          <span className="text-[13px] font-semibold text-bl-ink2">Карталарым:</span>
+          <span className="text-[13px] font-semibold text-bl-ink2">{t('games.cq.myCards')}</span>
           {cards.map((card, i) => {
             const usable = myTurn && !busy && (card === 'shield' ? pub.phase === 'pick' : pub.phase === 'question');
             return (
@@ -222,21 +229,21 @@ export default function ConquestView({ view, act, busy }: GameViewProps) {
           note={
             myTurn
               ? priv.double
-                ? '×2 картасы қосулы.'
+                ? t('games.cq.doubleOn')
                 : priv.second
-                  ? 'Екінші мүмкіндік қосулы.'
-                  : `Құны: ${pub.cell !== null ? pub.cells[pub.cell]?.value ?? 1 : 1}`
-              : `${turnPlayer?.name ?? ''} жауап беріп жатыр.`
+                  ? t('games.cq.secondOn')
+                  : t('games.cq.value', { n: pub.cell !== null ? pub.cells[pub.cell]?.value ?? 1 : 1 })
+              : t('games.cq.nameAnsweringDot', { name: turnPlayer?.name ?? '' })
           }
         />
       ) : null}
       {pub.last?.second_chance && myTurn ? (
         <p role="status" className="m-0 rounded-[14px] bg-bl-badbg px-3.5 py-3 text-[15px] font-semibold text-bl-badtext">
-          Қате, бірақ тағы бір мүмкіндік бар.
+          {t('games.cq.retry')}
         </p>
       ) : null}
       {pub.last && !pub.last.second_chance ? <LastAnswer last={pub.last} /> : null}
-      {pub.last?.card_awarded ? <p className="m-0 text-sm font-semibold text-bl-oktext">Жаңа сыйлық карта берілді.</p> : null}
+      {pub.last?.card_awarded ? <p className="m-0 text-sm font-semibold text-bl-oktext">{t('games.cq.newCard')}</p> : null}
     </div>
   );
 }

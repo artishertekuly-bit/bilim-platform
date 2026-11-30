@@ -14,6 +14,7 @@ import {
   SimpleHeader,
 } from '@/components/exam/ExamUi';
 import { LevelGrid } from '@/components/exam/LevelGrid';
+import { useT } from '@/i18n';
 import { FORMAT_TITLES, LEVEL_TITLES, mixSummary, useExaminerApi } from '@/lib/examiner-api';
 
 function LockIcon() {
@@ -26,6 +27,7 @@ function LockIcon() {
 }
 
 export default function ExamResultPage() {
+  const { t } = useT();
   const { sessionId = '' } = useParams();
   const api = useExaminerApi();
 
@@ -38,14 +40,14 @@ export default function ExamResultPage() {
 
   const footer = (
     <>
-      <PrimaryLink to="/exam">Басқа деңгей таңдау</PrimaryLink>
-      <SecondaryLink to="/exam/profile">Профильге өту</SecondaryLink>
+      <PrimaryLink to="/exam">{t('exam.result.otherLevel')}</PrimaryLink>
+      <SecondaryLink to="/exam/profile">{t('exam.result.toProfile')}</SecondaryLink>
     </>
   );
 
   if (result.isError) {
     return (
-      <ExamScreen header={<SimpleHeader title="Нәтиже" to="/exam" />} footer={footer}>
+      <ExamScreen header={<SimpleHeader title={t('exam.result.title')} to="/exam" />} footer={footer}>
         <Banner tone="bad">{(result.error as Error).message}</Banner>
       </ExamScreen>
     );
@@ -53,7 +55,7 @@ export default function ExamResultPage() {
   const data = result.data;
   if (!data) {
     return (
-      <ExamScreen header={<SimpleHeader title="Нәтиже" to="/exam" />}>
+      <ExamScreen header={<SimpleHeader title={t('exam.result.title')} to="/exam" />}>
         <LoadingBlock />
       </ExamScreen>
     );
@@ -61,33 +63,33 @@ export default function ExamResultPage() {
 
   const x3Title =
     data.x3.status === 'passed'
-      ? 'Деңгей боссы жеңілді'
+      ? t('exam.boss.won')
       : data.x3.status === 'failed'
-        ? 'Деңгей боссы жеңілмеді'
-        : 'Деңгей боссы ашылмады';
+        ? t('exam.boss.lost')
+        : t('exam.boss.locked');
 
   // D97: «Пән бойынша тест» — жаттығу. Меңгеру шегі, деңгей боссы мен профиль тек деңгейлік емтиханда.
   const mixed = data.mode === 'mixed';
 
   return (
-    <ExamScreen header={<SimpleHeader title="Нәтиже" to="/exam" />} footer={footer}>
+    <ExamScreen header={<SimpleHeader title={t('exam.result.title')} to="/exam" />} footer={footer}>
       <p className="m-0 text-sm text-[#5E5E5E]">
-        {mixed ? 'Пән бойынша тест' : `${data.level} · ${LEVEL_TITLES[data.level]}`} — {data.scope.title}
+        {mixed ? t('exam.mixed.title') : `${data.level} · ${LEVEL_TITLES[data.level]}`} — {data.scope.title}
       </p>
       <Card className="flex flex-col items-center gap-2 rounded-[20px] px-4 py-6">
         <span className="text-[56px] font-bold leading-none tracking-[-0.03em]">{Math.round(data.p)}%</span>
         {mixed ? (
           <span className="text-[13px] text-[#5E5E5E]">
-            {data.mix ? mixSummary(data.mix) : `${data.total.max / 4} тапсырма`}
+            {data.mix ? mixSummary(data.mix) : t('exam.tasks', { n: data.total.max / 4 })}
           </span>
         ) : data.mastered ? (
           <span className="flex items-center gap-1.5 rounded-full bg-[#E6F3EA] px-3 py-1.5 text-sm font-semibold text-[#1F6B3F]">
-            <CheckIcon size={16} /> Меңгерілді
+            <CheckIcon size={16} /> {t('exam.mastered')}
           </span>
         ) : (
-          <span className="rounded-full bg-[#ECE9E3] px-3 py-1.5 text-sm font-semibold text-[#4A4A4A]">Әлі меңгерілмеді</span>
+          <span className="rounded-full bg-[#ECE9E3] px-3 py-1.5 text-sm font-semibold text-[#4A4A4A]">{t('exam.notMastered')}</span>
         )}
-        {mixed ? null : <span className="text-[13px] text-[#5E5E5E]">Меңгеру шегі — {data.threshold}%</span>}
+        {mixed ? null : <span className="text-[13px] text-[#5E5E5E]">{t('exam.thresholdIs', { p: data.threshold })}</span>}
       </Card>
 
       <Card className="flex flex-col">
@@ -95,7 +97,7 @@ export default function ExamResultPage() {
           <div key={`${row.format}-${row.block}`} className="flex items-center justify-between border-b border-[#ECE9E3] px-4 py-3.5">
             <span className="flex flex-col gap-0.5">
               <span className="text-[15px] font-semibold">{FORMAT_TITLES[row.format] ?? row.format}</span>
-              <span className="text-[13px] text-[#5E5E5E]">{row.tasks} тапсырма</span>
+              <span className="text-[13px] text-[#5E5E5E]">{t('exam.tasks', { n: row.tasks })}</span>
             </span>
             <span className="text-[15px] font-semibold">
               {row.score} / {row.max}
@@ -103,7 +105,7 @@ export default function ExamResultPage() {
           </div>
         ))}
         <div className="flex items-center justify-between px-4 py-3.5">
-          <span className="text-[15px] font-bold">Барлығы</span>
+          <span className="text-[15px] font-bold">{t('exam.total')}</span>
           <span className="text-[15px] font-bold">
             {data.total.score} / {data.total.max}
           </span>
@@ -111,28 +113,28 @@ export default function ExamResultPage() {
       </Card>
 
       {!data.is_final ? (
-        <Banner tone="warn">ЖИ бағалаған тапсырмалар мұғалім растағанша алдын ала, сондықтан нәтиже өзгеруі мүмкін.</Banner>
+        <Banner tone="warn">{t('exam.result.provisional')}</Banner>
       ) : null}
       {data.items?.some((item) => item.appealable && !item.appealed) ? (
         <Link
           to={`/exam/result/${sessionId}/appeal`}
           className="flex min-h-11 items-center self-start text-sm font-semibold text-[#111111] underline underline-offset-2"
         >
-          Бағамен келіспеймін
+          {t('exam.result.disagree')}
         </Link>
       ) : null}
       {data.items?.some((item) => item.appealed) ? (
-        <Banner tone="info">Шағымыңыз мұғалімнің растау кезегінде. Шешім шыққанда хабарлама келеді.</Banner>
+        <Banner tone="info">{t('exam.result.appealQueued')}</Banner>
       ) : null}
 
       {data.level === 3 && data.part_d != null && data.part_a != null ? (
         <Card className="grid grid-cols-2 gap-3 px-4 py-3.5">
           <div className="flex flex-col gap-0.5">
-            <span className="text-xs font-semibold text-[#5E5E5E]">Диалог блогы (70%)</span>
+            <span className="text-xs font-semibold text-[#5E5E5E]">{t('exam.result.dialogBlock')}</span>
             <span className="text-lg font-bold">{Math.round(data.part_d * 100)}%</span>
           </div>
           <div className="flex flex-col gap-0.5">
-            <span className="text-xs font-semibold text-[#5E5E5E]">Ұшқырлық блогы (30%)</span>
+            <span className="text-xs font-semibold text-[#5E5E5E]">{t('exam.result.codeBlock')}</span>
             <span className="text-lg font-bold">{Math.round(data.part_a * 100)}%</span>
           </div>
         </Card>
@@ -148,28 +150,27 @@ export default function ExamResultPage() {
           <p className="m-0 text-sm leading-snug text-[#5E5E5E]">
             {data.x3.reason ??
               (data.x3.status === 'passed'
-                ? 'Деңгейдің ең қиын тапсырмасына дұрыс жауап бердіңіз. Ол балға кірмейді, рейтингте ескеріледі.'
-                : 'Деңгейдің ең қиын тапсырмасы балға кірмейді, тек рейтингте ескеріледі.')}
+                ? t('exam.boss.solved')
+                : t('exam.boss.note'))}
           </p>
         </Card>
       )}
 
       {mixed ? (
         <p className="m-0 text-[13px] leading-snug text-[#5E5E5E]">
-          Пән бойынша тест — жаттығу: нәтижесі деңгейлер профиліне және сынып рейтингіне кірмейді.
+          {t('exam.result.mixedNote')}
         </p>
       ) : data.scope.type === 'subject' ? (
         <section className="flex flex-col gap-2.5">
-          <SectionLabel>Профиль · {data.subject_profile.subject.title}</SectionLabel>
+          <SectionLabel>{t('exam.result.profileOf', { subject: data.subject_profile.subject.title })}</SectionLabel>
           <LevelGrid levels={data.subject_profile.levels} />
           <p className="m-0 text-[13px] leading-snug text-[#5E5E5E]">
-            Жалпы балл төрт деңгей түгел тапсырылғанда есептеледі.
+            {t('exam.result.totalPending')}
           </p>
         </section>
       ) : (
         <p className="m-0 text-[13px] leading-snug text-[#5E5E5E]">
-          Профиль мен жалпы балл тек «Пән» көлеміндегі емтиханнан құрылады. Тақырып пен тараудың нәтижесі деңгей таңдау
-          экранында көрінеді.
+          {t('exam.result.scopeNote')}
         </p>
       )}
     </ExamScreen>

@@ -1,34 +1,41 @@
 // Ойын беттеріне ортақ мәтіндер.
+import { localizedRecord, tr } from '@/i18n';
 import type { GameType } from '@/lib/games-api';
 
-export const FINISH_REASON: Record<string, string> = {
-  opponent_left: 'Қарсылас ойыннан шықты.',
-  draw: 'Тең: қатарынан 30 жүрісте тас алынбады.',
-  no_moves: 'Қарсыластың жүрісі қалмады.',
-  time_limit: 'Ойынның 40 минуты бітті.',
-  board_full: 'Картадағы барлық ұяшық иеленді.',
-  players_left: 'Ойыншылар ойыннан шықты.',
-};
+export const FINISH_REASON: Record<string, string> = localizedRecord({
+  opponent_left: 'games.finish.opponent_left',
+  draw: 'games.finish.draw',
+  no_moves: 'games.finish.no_moves',
+  time_limit: 'games.finish.time_limit',
+  board_full: 'games.finish.board_full',
+  players_left: 'games.finish.players_left',
+});
 
-export const FINISH_TITLE: Record<GameType, string> = {
-  conquest: 'Жорық аяқталды',
-  checkers: 'Ойын аяқталды',
-  battleship: 'Шайқас аяқталды',
-  debate: 'Дебат аяқталды',
-  baige: 'Бәйге аяқталды',
-  auction: 'Аукцион аяқталды',
-  fact_check: 'Ойын аяқталды',
-  escape_room: 'Эскейп рум аяқталды',
-  tower_defense: 'Қорғаныс аяқталды',
-  spyfall: 'Шпион ойыны аяқталды',
-  bunker: 'Бункер жабылды',
-};
+export const FINISH_TITLE: Record<GameType, string> = localizedRecord({
+  conquest: 'games.over.conquest',
+  checkers: 'games.over.checkers',
+  battleship: 'games.over.battleship',
+  debate: 'games.over.debate',
+  baige: 'games.over.baige',
+  auction: 'games.over.auction',
+  fact_check: 'games.over.fact_check',
+  escape_room: 'games.over.escape_room',
+  tower_defense: 'games.over.tower_defense',
+  spyfall: 'games.over.spyfall',
+  bunker: 'games.over.bunker',
+});
 
-/** Нәтиже подиумындағы өлшем: эскейп румда ұпай емес, ашылған құлып саналады. */
-export const SCORE_UNIT: Partial<Record<GameType, string>> = { escape_room: 'құлып' };
+/** Нәтиже подиумындағы өлшем: эскейп румда ұпай емес, ашылған құлып саналады (D103: тілге қарай «{n} ұпай» / «{n} құлып»). */
+export type ScoreUnit = 'points' | 'locks';
+export const SCORE_UNIT: Partial<Record<GameType, ScoreUnit>> = { escape_room: 'locks' };
 
-export function scoreUnit(game: GameType | undefined): string {
-  return (game && SCORE_UNIT[game]) || 'ұпай';
+export function scoreUnit(game: GameType | undefined): ScoreUnit {
+  return (game && SCORE_UNIT[game]) || 'points';
+}
+
+/** «5 ұпай», «3 құлып»: ru/en-де санға қарай көпше түр. */
+export function formatScore(n: number, unit: ScoreUnit = 'points'): string {
+  return tr(unit === 'locks' ? 'games.locks' : 'games.points', { n });
 }
 
 // D99: аукцион ставкасы — 50…баланс, 10-ға еселі; пресеттер баланстың үлесі.
@@ -37,7 +44,12 @@ export const BET_PRESETS: { share: number; label: string }[] = [
   { share: 0.1, label: '10%' },
   { share: 0.25, label: '25%' },
   { share: 0.5, label: '50%' },
-  { share: 1, label: 'Барлығы' },
+  {
+    share: 1,
+    get label() {
+      return tr('games.bet.all');
+    },
+  },
 ];
 
 export function clampBet(value: number, min: number, max: number): number {

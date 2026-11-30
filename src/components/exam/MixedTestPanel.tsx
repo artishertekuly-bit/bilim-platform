@@ -5,6 +5,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { Banner, Button, ErrorNote, LoadingBlock, Section, TextInput } from '@/components/bl/ui';
+import { useT } from '@/i18n';
 import { MAX_TOPIC_CHARS } from '@/lib/exam-selection';
 import {
   ExaminerApiError,
@@ -26,6 +27,7 @@ function RadioDot({ on }: { on: boolean }) {
 }
 
 export default function MixedTestPanel() {
+  const { t } = useT();
   const api = useExaminerApi();
   const navigate = useNavigate();
   const subjects = useQuery({ queryKey: ['examiner', 'mixed-subjects'], queryFn: api.mixedSubjects });
@@ -55,7 +57,7 @@ export default function MixedTestPanel() {
           return;
         }
       }
-      setError(err instanceof Error ? err.message : 'Тестті бастау мүмкін болмады.');
+      setError(err instanceof Error ? err.message : t('exam.mixed.startFailed'));
     },
   });
 
@@ -69,15 +71,15 @@ export default function MixedTestPanel() {
   if (subjects.isLoading) return <LoadingBlock rows={3} />;
   if (subjects.isError) return <ErrorNote error={subjects.error} onRetry={() => subjects.refetch()} />;
   if (!subjects.data?.length) {
-    return <Banner tone="info">Сұрақ банкі әлі толмаған. Кейінірек қайта кіріп көріңіз.</Banner>;
+    return <Banner tone="info">{t('exam.mixed.bankEmpty')}</Banner>;
   }
 
   return (
-    <form onSubmit={submit} className="flex flex-col gap-5" aria-label="Пән бойынша тест">
-      <Section label="Пән">
+    <form onSubmit={submit} className="flex flex-col gap-5" aria-label={t('exam.mixed.title')}>
+      <Section label={t('exam.subject')}>
         <div
           role="radiogroup"
-          aria-label="Тест пәні"
+          aria-label={t('exam.mixed.subjectAria')}
           className="flex flex-col overflow-hidden rounded-2xl border border-bl-line bg-white [&>*+*]:border-t [&>*+*]:border-bl-soft"
         >
           {subjects.data.map((s) => {
@@ -102,13 +104,13 @@ export default function MixedTestPanel() {
         </div>
       </Section>
 
-      <Section label="Тақырып">
+      <Section label={t('exam.topic')}>
         <label htmlFor="mixed-topic" className="sr-only">
-          Тест тақырыбы
+          {t('exam.mixed.topicLabel')}
         </label>
         <TextInput
           id="mixed-topic"
-          placeholder="Міндетті емес: бос қалса, бүкіл пән бойынша"
+          placeholder={t('exam.mixed.topicPlaceholder')}
           value={topic}
           maxLength={MAX_TOPIC_CHARS}
           autoComplete="off"
@@ -117,8 +119,8 @@ export default function MixedTestPanel() {
         />
       </Section>
 
-      <Section label="Сұрақ саны">
-        <div role="radiogroup" aria-label="Сұрақ саны" className="grid grid-cols-3 gap-2">
+      <Section label={t('exam.mixed.count')}>
+        <div role="radiogroup" aria-label={t('exam.mixed.count')} className="grid grid-cols-3 gap-2">
           {MIXED_COUNTS.map((n) => {
             const on = n === count;
             return (
@@ -139,14 +141,14 @@ export default function MixedTestPanel() {
           })}
         </div>
         <p className="m-0 text-sm leading-[1.4] text-bl-ink2" aria-live="polite">
-          Құрамы: {mixSummary(expected)}
-          {expected.other === 0 ? ' — бұл пәнде әзірге тек тест сұрақтары бар.' : '. Тапсырмалар кездейсоқ ретпен беріледі.'}
+          {t('exam.mixed.composition', { mix: mixSummary(expected) })}
+          {expected.other === 0 ? t('exam.mixed.onlyMcq') : t('exam.mixed.random')}
         </p>
       </Section>
 
       {error ? <Banner tone="warn">{error}</Banner> : null}
       <Button type="submit" disabled={!subjectId} loading={start.isPending}>
-        {start.isPending ? 'Тест құрылып жатыр…' : 'Тестті бастау'}
+        {start.isPending ? t('exam.mixed.building') : t('exam.mixed.start')}
       </Button>
     </form>
   );

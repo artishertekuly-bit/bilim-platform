@@ -3,7 +3,9 @@ import qrcode from 'qrcode-generator';
 import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 
 import { useNow } from '@/components/games/useNow';
+import { tr, useT } from '@/i18n';
 import { SEAT_COLORS, secondsLeft } from '@/lib/games-api';
+import { formatScore, type ScoreUnit } from '@/lib/games-ui';
 import { cn } from '@/lib/utils';
 
 export interface QuestionView {
@@ -19,6 +21,7 @@ export interface QuestionView {
 
 
 export function Countdown({ deadline, label }: { deadline: string | null | undefined; label?: string }) {
+  const { t } = useT();
   const now = useNow();
   const left = secondsLeft(deadline, now);
   if (left === null) return null;
@@ -29,7 +32,7 @@ export function Countdown({ deadline, label }: { deadline: string | null | undef
         'rounded-full px-2.5 py-0.5 font-mono text-xs font-bold tabular-nums',
         urgent ? 'bg-bl-badbg text-[#B42323]' : 'bg-bl-soft text-bl-ink',
       )}
-      aria-label={`${label ?? 'Уақыт'}: ${left} секунд`}
+      aria-label={t('games.secondsLeft', { label: label ?? t('games.time'), n: left })}
     >
       {label ? `${label} ` : ''}
       {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}
@@ -47,7 +50,7 @@ export function SeatDot({ seat, size = 10 }: { seat: number; size?: number }) {
   );
 }
 
-const DIFFICULTY = ['', 'Жеңіл', 'Орташа', 'Қиын'];
+const difficulty = (level: number): string => (level >= 1 && level <= 3 ? tr(`games.diff.${level}` as 'games.diff.1') : '');
 const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
 
 /** Ойын күйінің баннері (дизайн: Checkers/SeaBattle/AdisBoard.dc.html): ақ карта, сол жақта қалың жиек. */
@@ -92,6 +95,7 @@ export function QuestionPanel({
   /** 50/50 сияқты алынып тасталған нұсқалар. */
   hidden?: string[];
 }) {
+  const { t } = useT();
   const [picked, setPicked] = useState<{ qid: string; option: string } | null>(null);
   const current = picked?.qid === question.qid ? picked.option : null;
   const locked = !canAnswer || Boolean(busy) || Boolean(chosen);
@@ -102,7 +106,7 @@ export function QuestionPanel({
     <>
       <div className="flex items-center gap-2">
         <span className="rounded-full bg-bl-soft px-2.5 py-1 text-xs font-bold text-bl-ink3" style={tagStyle}>
-          {tag ?? `Сұрақ · ${DIFFICULTY[question.difficulty] ?? ''}`.trim()}
+          {tag ?? `${t('games.question')} · ${difficulty(question.difficulty)}`.trim()}
         </span>
         <span className="ml-auto">
           <Countdown deadline={question.deadline} />
@@ -145,7 +149,7 @@ export function QuestionPanel({
       </div>
       {chosen ? (
         <p role="status" className="m-0 rounded-[14px] bg-bl-soft px-3.5 py-3 text-[15px] font-semibold">
-          Жауабыңыз қабылданды. Нәтижесін күтіңіз.
+          {t('games.answerAccepted')}
         </p>
       ) : canAnswer ? (
         <div className="flex gap-2">
@@ -159,7 +163,7 @@ export function QuestionPanel({
               canConfirm ? 'bg-bl-btn text-white' : 'bg-bl-handle text-bl-ink3',
             )}
           >
-            {busy ? 'Жіберілуде…' : 'Бекіту'}
+            {busy ? t('fmt.sending') : t('games.confirm')}
           </button>
         </div>
       ) : (
@@ -175,7 +179,7 @@ export function QuestionPanel({
         <section
           role="dialog"
           aria-modal="true"
-          aria-label="Сұрақ"
+          aria-label={t('games.question')}
           className="mx-auto flex max-h-[88%] w-full max-w-[520px] flex-col gap-3 overflow-y-auto rounded-t-[20px] bg-bl-bg px-4 pb-6 pt-4"
         >
           <span aria-hidden="true" className="h-1 w-10 self-center rounded-full bg-bl-handle" />
@@ -188,6 +192,7 @@ export function QuestionPanel({
 }
 
 export function LastAnswer({ last }: { last: { ok?: boolean; right_option?: string; timeout?: boolean } | null | undefined }) {
+  const { t } = useT();
   if (!last || last.ok === undefined) return null;
   return (
     <p
@@ -197,7 +202,7 @@ export function LastAnswer({ last }: { last: { ok?: boolean; right_option?: stri
         last.ok ? 'bg-bl-okbg text-[#14532D]' : 'bg-bl-badbg text-bl-badtext',
       )}
     >
-      {last.ok ? 'Дұрыс жауап!' : last.timeout ? 'Уақыт бітті: жүріс қарсыласқа өтті.' : 'Қате жауап: жүріс қарсыласқа өтті.'}
+      {last.ok ? t('games.rightAnswer') : last.timeout ? t('games.timeoutTurn') : t('games.wrongTurn')}
     </p>
   );
 }
@@ -212,7 +217,8 @@ export interface ResultRow {
   bot?: boolean;
 }
 
-export function ResultsPanel({ rows, scoreLabel = 'ұпай' }: { rows: ResultRow[]; scoreLabel?: string }) {
+export function ResultsPanel({ rows, unit = 'points' }: { rows: ResultRow[]; unit?: ScoreUnit }) {
+  const { t } = useT();
   return (
     <div className="flex flex-col divide-y divide-bl-soft rounded-2xl border border-bl-line bg-white">
       {rows.map((row, index) => (
@@ -221,8 +227,8 @@ export function ResultsPanel({ rows, scoreLabel = 'ұпай' }: { rows: ResultRo
           {row.seat !== undefined ? <SeatDot seat={row.seat} /> : null}
           <span className="flex-1 truncate font-semibold">{row.name}</span>
           <span className="text-sm text-[#5E5E5E]">
-            {row.score !== undefined ? `${row.score} ${scoreLabel}` : null}
-            {row.right_answers !== undefined ? ` · ${row.right_answers} дұрыс` : null}
+            {row.score !== undefined ? formatScore(row.score, unit) : null}
+            {row.right_answers !== undefined ? ` · ${t('games.nRight', { n: row.right_answers })}` : null}
           </span>
         </div>
       ))}
@@ -232,6 +238,7 @@ export function ResultsPanel({ rows, scoreLabel = 'ұпай' }: { rows: ResultRo
 
 // QR-да кіру бетінің сілтемесі (код қана, D46): телефон камерасы бөлмеге бірден апарады.
 export function JoinQr({ url, size = 176 }: { url: string; size?: number }) {
+  const { t } = useT();
   const cells = useMemo(() => {
     const qr = qrcode(0, 'M');
     qr.addData(url, 'Byte');
@@ -248,7 +255,7 @@ export function JoinQr({ url, size = 176 }: { url: string; size?: number }) {
   const quiet = 2;
   const total = cells.count + quiet * 2;
   return (
-    <svg role="img" aria-label="Бөлмеге кіру QR-коды" width={size} height={size} viewBox={`0 0 ${total} ${total}`}
+    <svg role="img" aria-label={t('games.qrAria')} width={size} height={size} viewBox={`0 0 ${total} ${total}`}
       shapeRendering="crispEdges" className="rounded-lg bg-white">
       <rect width={total} height={total} fill="#FFFFFF" />
       {cells.dark.map(([row, col]) => (

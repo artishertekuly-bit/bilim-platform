@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 
 import { Countdown, LastAnswer, QuestionPanel, StatusBanner, type QuestionView } from '@/components/games/GameUi';
 import type { GameViewProps } from '@/components/games/types';
+import { useT } from '@/i18n';
 import { cn } from '@/lib/utils';
 
 interface Player { id: string; seat: number; name: string; bot: boolean; left: boolean; color: 'w' | 'b' }
@@ -22,6 +23,7 @@ interface CheckersPublic {
 interface CheckersPrivate { color?: 'w' | 'b'; moves?: number[][] }
 
 export default function CheckersView({ view, act, busy }: GameViewProps) {
+  const { t } = useT();
   const pub = view.public as unknown as CheckersPublic;
   const priv = view.private as CheckersPrivate;
   const [selected, setSelected] = useState<number | null>(null);
@@ -51,19 +53,19 @@ export default function CheckersView({ view, act, busy }: GameViewProps) {
   const countOf = (color?: 'w' | 'b') => (color ? pub.board.filter((c) => c && c.toLowerCase() === color).length : 0);
   const finished = pub.phase === 'finished';
 
-  let title = myTurn ? 'Сіздің жүрісіңіз' : `${turnPlayer?.name ?? 'Қарсылас'} жүреді`;
-  let hint = myTurn ? 'Жүру үшін алдымен сұраққа жауап беріңіз. Тас алу міндетті.' : 'Ол сұраққа жауап беріп жатыр.';
+  let title = myTurn ? t('games.ck.yourMove') : t('games.movesNow', { name: turnPlayer?.name ?? t('games.opponent') });
+  let hint = myTurn ? t('games.ck.answerToMove') : t('games.answering');
   if (pub.phase === 'move') {
-    title = myTurn ? 'Енді жүріңіз' : `${turnPlayer?.name ?? 'Қарсылас'} жүріс таңдап жатыр`;
-    hint = myTurn ? (selected === null ? 'Көк жиекті тасты таңдаңыз.' : 'Ақ нүктелі ұяшыққа жүріңіз.') : 'Күте тұрыңыз.';
+    title = myTurn ? t('games.ck.moveNow') : t('games.ck.choosing', { name: turnPlayer?.name ?? t('games.opponent') });
+    hint = myTurn ? (selected === null ? t('games.ck.pickPiece') : t('games.ck.pickTarget')) : t('games.wait');
   }
   if (pub.phase === 'bot') {
-    title = 'Демо-бот ойланып жатыр…';
+    title = t('games.botThinking');
     hint = '';
   }
   if (finished) {
-    title = 'Ойын аяқталды';
-    hint = pub.winner_seat === mySeat ? 'Сіз жеңдіңіз!' : pub.winner_seat === null ? 'Тең ойын.' : `${opponent?.name ?? 'Қарсылас'} жеңді.`;
+    title = t('games.over.checkers');
+    hint = pub.winner_seat === mySeat ? t('games.youWonExcl') : pub.winner_seat === null ? t('games.ck.draw') : t('games.winsDot', { name: opponent?.name ?? t('games.opponent') });
   }
 
   const box = (p: Player | undefined, label: string) => (
@@ -81,7 +83,7 @@ export default function CheckersView({ view, act, busy }: GameViewProps) {
         )}
       />
       <span className="min-w-0 flex-1 truncate text-sm font-semibold">{label}</span>
-      <span className="text-lg font-bold tabular-nums" aria-label={`${countOf(p?.color)} тас`}>
+      <span className="text-lg font-bold tabular-nums" aria-label={t('games.ck.pieces', { n: countOf(p?.color) })}>
         {countOf(p?.color)}
       </span>
     </div>
@@ -90,18 +92,18 @@ export default function CheckersView({ view, act, busy }: GameViewProps) {
   return (
     <div className="flex flex-col gap-3">
       <div className="grid grid-cols-2 gap-2">
-        {box(me, 'Сіз')}
-        {box(opponent, opponent?.name ?? 'Қарсылас')}
+        {box(me, t('games.you'))}
+        {box(opponent, opponent?.name ?? t('games.opponent'))}
       </div>
 
       <StatusBanner title={title} hint={hint || undefined} />
 
       <div className="flex items-center justify-between text-xs text-bl-ink2">
         <Countdown deadline={pub.phase === 'question' ? null : pub.deadline} />
-        <span className="ml-auto">Тассыз жүріс: {pub.quiet_moves}/{pub.draw_moves}</span>
+        <span className="ml-auto">{t('games.ck.quiet', { n: pub.quiet_moves, total: pub.draw_moves })}</span>
       </div>
 
-      <div className="grid grid-cols-8 overflow-hidden rounded-[10px] border-2 border-bl-ink3" role="grid" aria-label="Шашки тақтасы">
+      <div className="grid grid-cols-8 overflow-hidden rounded-[10px] border-2 border-bl-ink3" role="grid" aria-label={t('games.ck.board')}>
         {order.map((square) => {
           const r = Math.floor(square / 8);
           const c = square % 8;
@@ -119,8 +121,8 @@ export default function CheckersView({ view, act, busy }: GameViewProps) {
               onClick={() => onSquare(square)}
               disabled={!dark || !(isTarget || isStart)}
               aria-label={`${String.fromCharCode(97 + c)}${8 - r}${
-                piece ? `, ${mine ? 'сіздің тасыңыз' : 'қарсылас тасы'}${king ? ', дамка' : ''}` : dark ? ', бос' : ''
-              }${isTarget ? ', осында жүруге болады' : ''}${isStart ? ', жүре алады' : ''}`}
+                piece ? `, ${mine ? t('games.ck.myPiece') : t('games.ck.theirPiece')}${king ? `, ${t('games.ck.king')}` : ''}` : dark ? `, ${t('games.empty')}` : ''
+              }${isTarget ? `, ${t('games.ck.canGo')}` : ''}${isStart ? `, ${t('games.ck.canMove')}` : ''}`}
               className="relative flex aspect-square items-center justify-center border-0 p-0 disabled:cursor-default"
               style={{
                 background: dark ? (lastSquares.has(square) ? '#8F8475' : '#A59B8B') : '#F1EFEA',
@@ -137,7 +139,7 @@ export default function CheckersView({ view, act, busy }: GameViewProps) {
                       : 'border-2 border-bl-ink bg-white text-bl-ink shadow-[inset_0_-3px_0_rgba(0,0,0,0.12)]',
                   )}
                 >
-                  {king ? 'Д' : ''}
+                  {king ? t('games.ck.kingMark') : ''}
                 </span>
               ) : null}
               {isTarget ? (
@@ -154,9 +156,9 @@ export default function CheckersView({ view, act, busy }: GameViewProps) {
           canAnswer={myTurn}
           busy={busy}
           sheet
-          tag="Сұрақ · жүріс"
+          tag={t('games.ck.tag')}
           onAnswer={(option) => void act({ type: 'answer', option })}
-          note={myTurn ? 'Дұрыс жауап берсеңіз, жүріс жасайсыз.' : `${turnPlayer?.name ?? ''} сұраққа жауап беріп жатыр.`}
+          note={myTurn ? t('games.ck.note') : t('games.nameAnswering', { name: turnPlayer?.name ?? '' })}
         />
       ) : null}
       <LastAnswer last={pub.last} />

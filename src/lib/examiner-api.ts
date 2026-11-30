@@ -4,6 +4,7 @@
 import { useMemo } from 'react';
 
 import { getAiApiBaseUrl } from '@/lib/ai-api';
+import { localizedRecord, tr, translator, type MessageKey } from '@/i18n';
 import { langHeaders } from '@/lib/locale';
 import { useAuth } from '@/lib/auth-context';
 
@@ -32,7 +33,7 @@ export function mixTarget(count: number): Mix {
 }
 
 export function mixSummary(mix: Pick<Mix, 'mcq' | 'other'>): string {
-  return mix.other > 0 ? `${mix.mcq} тест · ${mix.other} аралас тапсырма` : `${mix.mcq} тест`;
+  return mix.other > 0 ? tr('exam.mix.both', { mcq: mix.mcq, other: mix.other }) : tr('exam.mix.mcq', { mcq: mix.mcq });
 }
 export interface Chapter { id: string; no: string; title: string }
 export interface Topic { id: string; no: string; title: string; chapter_id: string | null }
@@ -294,29 +295,30 @@ export interface LevelCard {
 
 export interface LevelsResponse { scope: Scope; levels: LevelCard[] }
 
-export const FORMAT_TITLES: Record<string, string> = {
-  mcq: 'Тест',
-  matching: 'Сәйкестендіру',
-  short_answer: 'Қысқа жауап',
-  sequence: 'Реттілік',
-  true_false_fix: 'Дұрыс/Бұрыс',
-  error_step: 'Қате қадам',
-  formula_builder: 'Конструктор',
-  slider: 'Слайдер',
-  any_code: 'Ұшқырлық блогы',
-  socratic: 'Сократтық диалог',
-  feynman: 'Фейнман',
-  teach_ai: '«ЖИ-ді оқыт»',
-  priority: 'Басымдық',
-  case_study: 'Кейс',
-};
+/** D103: мәні оқылған сәттегі тілде (getter): шақыру орындары өзгермейді. */
+const FORMAT_IDS = [
+  'mcq', 'matching', 'short_answer', 'sequence', 'true_false_fix', 'error_step', 'formula_builder', 'slider',
+  'any_code', 'socratic', 'feynman', 'teach_ai', 'priority', 'case_study',
+] as const;
 
-export const LEVEL_TITLES: Record<number, string> = {
-  1: 'Білу',
-  2: 'Қолдану',
-  3: 'Пайымдау',
-  4: 'Қолдану + Пайымдау',
-};
+export const FORMAT_TITLES: Record<string, string> = localizedRecord(
+  Object.fromEntries(FORMAT_IDS.map((id) => [id, `exam.format.${id}` as MessageKey])),
+);
+
+export const LEVEL_TITLES: Record<number, string> = localizedRecord({
+  1: 'exam.level.1',
+  2: 'exam.level.2',
+  3: 'exam.level.3',
+  4: 'exam.level.4',
+});
+
+const kkTitle = translator('kk');
+
+/** Сервер деңгей картасында пішін атауын қазақша береді: ағымдағы тілге аударамыз (белгісіз атау — сол күйі). */
+export function localizeFormatTitle(title: string): string {
+  const id = FORMAT_IDS.find((f) => kkTitle(`exam.format.${f}` as MessageKey) === title);
+  return id ? tr(`exam.format.${id}` as MessageKey) : title;
+}
 
 export class ExaminerApiError extends Error {
   constructor(
@@ -334,7 +336,7 @@ const PREFIX = '/api/examiner/v1';
 
 async function request<T>(accessToken: string | undefined, path: string, init: RequestInit = {}): Promise<T> {
   if (!accessToken) {
-    throw new ExaminerApiError('Емтихан тапсыру үшін жүйеге кіріңіз.', 401, 'UNAUTHENTICATED');
+    throw new ExaminerApiError(tr('exam.err.signIn'), 401, 'UNAUTHENTICATED');
   }
   let response: Response;
   try {
@@ -349,7 +351,7 @@ async function request<T>(accessToken: string | undefined, path: string, init: R
       },
     });
   } catch {
-    throw new ExaminerApiError('Серверге қосылу мүмкін болмады. Интернетті тексеріңіз.', 0, 'NETWORK');
+    throw new ExaminerApiError(tr('common.network'), 0, 'NETWORK');
   }
   const text = await response.text();
   const body: unknown = text ? JSON.parse(text) : null;
@@ -358,7 +360,7 @@ async function request<T>(accessToken: string | undefined, path: string, init: R
       ?.error;
     const detail = (body as { detail?: unknown } | null)?.detail;
     throw new ExaminerApiError(
-      error?.message ?? (typeof detail === 'string' ? detail : 'Сұраныс орындалмады.'),
+      error?.message ?? (typeof detail === 'string' ? detail : tr('common.requestFailed')),
       response.status,
       error?.code ?? 'HTTP_ERROR',
       error?.details ?? {},
@@ -397,7 +399,7 @@ async function streamTurnRequest(
   signal?: AbortSignal,
 ): Promise<void> {
   if (!token) {
-    throw new ExaminerApiError('Емтихан тапсыру үшін жүйеге кіріңіз.', 401, 'UNAUTHENTICATED');
+    throw new ExaminerApiError(tr('exam.err.signIn'), 401, 'UNAUTHENTICATED');
   }
   let response: Response;
   try {
@@ -414,13 +416,13 @@ async function streamTurnRequest(
     });
   } catch (err) {
     if ((err as Error).name === 'AbortError') return;
-    throw new ExaminerApiError('Серверге қосылу мүмкін болмады. Интернетті тексеріңіз.', 0, 'NETWORK');
+    throw new ExaminerApiError(tr('common.network'), 0, 'NETWORK');
   }
   if (!response.ok || !response.body) {
     const raw = await response.text();
     const parsed = raw ? (JSON.parse(raw) as { error?: { code?: string; message?: string; details?: Record<string, unknown> } }) : null;
     throw new ExaminerApiError(
-      parsed?.error?.message ?? 'Сұраныс орындалмады.',
+      parsed?.error?.message ?? tr('common.requestFailed'),
       response.status,
       parsed?.error?.code ?? 'HTTP_ERROR',
       parsed?.error?.details ?? {},
@@ -447,7 +449,7 @@ async function streamTurnRequest(
         callbacks.onDone(payload as unknown as TurnStreamDone);
       } else if (currentEvent === 'error') {
         const apiErr = new ExaminerApiError(
-          typeof payload.message === 'string' ? payload.message : 'Диалог қатесі.',
+          typeof payload.message === 'string' ? payload.message : tr('exam.err.dialog'),
           503,
           typeof payload.code === 'string' ? payload.code : 'STREAM_ERROR',
         );

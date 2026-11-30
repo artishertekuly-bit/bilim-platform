@@ -67,7 +67,7 @@ describe('Каталог пен подиум', () => {
     render(<Podium rows={rows} unit={scoreUnit('escape_room')} />);
     expect(screen.getByText('5 құлып')).toBeInTheDocument();
     expect(screen.queryByText(/ұпай/)).not.toBeInTheDocument();
-    expect(scoreUnit('tower_defense')).toBe('ұпай');
+    expect(scoreUnit('tower_defense')).toBe('points');
   });
 });
 

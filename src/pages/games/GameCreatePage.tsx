@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
 import { Banner, BareScreen, Button, ErrorNote, LoadingBlock, Section, Segmented, Select, TextInput, TopBar } from '@/components/bl/ui';
+import { tr, useT, type MessageKey } from '@/i18n';
 import { useAuth } from '@/lib/auth-context';
 import {
   GamesApiError,
@@ -33,62 +34,36 @@ function useDebounced<T>(value: T, ms = 400): T {
 function availabilityText(p: SourcePreview): string {
   if (p.unit === 'cards') {
     // D100: «Шпион» мен «Бункер» — сұрақ емес, элемент (тақырыпша, дәуір, ұғым) саналады; тек банктен.
-    if (!p.ready) return `Элемент жеткіліксіз: ${p.available} / ${p.needed}. Тақырыпты кеңірек жазыңыз не бос қалдырыңыз.`;
-    return `Дайын: ${p.available} элемент · карталар бірден құрылады.`;
+    if (!p.ready) return tr('games.avail.cardsShort', { n: p.available, need: p.needed });
+    return tr('games.avail.cardsReady', { n: p.available });
   }
   const count = p.available >= PREVIEW_CAP ? `${PREVIEW_CAP}+` : String(p.available);
   if (p.generate) {
     return p.available
-      ? `Банкте ${count} сұрақ табылды. Жетпейтін ${p.deficit} сұрақты ЖИ оқулықтан құрады — олар банкте қалады.`
-      : `Бұл тақырыпқа сұрақты ЖИ оқулықтан құрады (${p.deficit} сұрақ) — олар банкте қалады.`;
+      ? tr('games.avail.genPartial', { count, deficit: p.deficit })
+      : tr('games.avail.genAll', { deficit: p.deficit });
   }
-  if (!p.ready) return `Сұрақ жеткіліксіз: ${count} / ${p.needed}. Тақырыпты басқаша жазыңыз не бос қалдырыңыз.`;
-  return `Дайын: ${count} сұрақ · ойын бірден басталады.`;
+  if (!p.ready) return tr('games.avail.short', { count, need: p.needed });
+  return tr('games.avail.ready', { count });
 }
 
-const META: Record<GameType, string> = {
-  conquest: '3–6 ойыншы',
-  checkers: '1 × 1 немесе ботпен',
-  battleship: '1 × 1 немесе ботпен',
-  debate: '1 × 1 · 3 раунд, әрқайсысы 5 мин',
-  baige: '2–6 ойыншы немесе жеке жаттығу',
-  auction: '1–6 ойыншы немесе жеке жаттығу',
-  fact_check: '1–6 ойыншы немесе жеке жаттығу',
-  escape_room: '1–6 ойыншы немесе жеке жаттығу',
-  tower_defense: '1–12 ойыншы немесе жеке жаттығу',
-  spyfall: '3–12 ойыншы · сыныпта не онлайн',
-  bunker: '3–10 ойыншы · сыныпта не онлайн',
-};
+const metaKey = (type: GameType) => `games.meta.${type}` as MessageKey;
+const noteKey = (type: GameType) => `games.note.${type}` as MessageKey;
 
-const MODE_LABEL: Record<GameType, Partial<Record<GameMode, string>>> = {
+const VS_BOT = { multi: 'games.mode.classmate', bot: 'games.mode.bot' } as const;
+const WITH_CLASS = { multi: 'games.mode.classmates', solo: 'games.mode.solo' } as const;
+const MODE_LABEL: Record<GameType, Partial<Record<GameMode, MessageKey>>> = {
   conquest: {},
   debate: {},
-  checkers: { multi: 'Сыныптаспен', bot: 'Ботпен' },
-  battleship: { multi: 'Сыныптаспен', bot: 'Ботпен' },
-  baige: { multi: 'Сыныптастармен', solo: 'Жеке жаттығу' },
-  auction: { multi: 'Сыныптастармен', solo: 'Жеке жаттығу' },
-  fact_check: { multi: 'Сыныптастармен', solo: 'Жеке жаттығу' },
-  escape_room: { multi: 'Жарыс', solo: 'Жеке өту' },
-  tower_defense: { multi: 'Сыныптастармен', solo: 'Жеке жаттығу' },
+  checkers: VS_BOT,
+  battleship: VS_BOT,
+  baige: WITH_CLASS,
+  auction: WITH_CLASS,
+  fact_check: WITH_CLASS,
+  escape_room: { multi: 'games.mode.race', solo: 'games.mode.soloRun' },
+  tower_defense: WITH_CLASS,
   spyfall: {},
   bunker: {},
-};
-
-const NOTES: Record<GameType, string> = {
-  conquest: 'Әр дәуір (не §) картада бір аймақ болады. Ойын бос ұяшықтар біткенде немесе 40 минутта аяқталады.',
-  checkers: 'Әр жүріс алдында сұрақ. Тас алатын жүрісте сұрақ қиынырақ.',
-  battleship: 'Кемелерді өзіңіз орналастырасыз немесе автоматты түрде қойылады.',
-  debate: 'Тақырып таңдалған §-тен алынады. «Жақтаймын» мен «Қарсымын» позициялары кездейсоқ беріледі.',
-  baige: 'Әр сұрақ алдында шешесіз: ұпайды сақтайсыз ба, әлде тәуекел етесіз бе.',
-  auction: 'Әр ойыншыда 1000 ұпай. Сұрақтың тек тақырыбы мен қиындығын көріп ставка қоясыз: дұрыс жауап ставканы еселейді, қатесі күйдіреді.',
-  fact_check: 'Тұжырымға «Сенемін» не «Сенбеймін» дейсіз. Қатесін аңғарсаңыз — жарты ұпай, дұрыс түзетсеңіз — толық ұпай.',
-  escape_room: 'Бес құлып кезекпен ашылады: әрқайсысы шығыс кодының бір таңбасын береді. Қате жауап — +10 секунд айыппұл.',
-  tower_defense:
-    'Әр толқын алдында 3 сұрақ: дұрыс жауап — +50 тиын, қатарынан дұрыс — тағы +20. Тиынға мұнара қойып, базаны (100 HP) қорғайсыз.',
-  spyfall:
-    'Бәріне бір құпия термин беріледі, біреуі ғана — шпион — оны білмейді. Талқылап, шпионды дауыспен табыңыз. Кемінде 3 ойыншы.',
-  bunker:
-    'Әр ойыншыға бір элемент беріледі. Әр раундта 1–2 сөйлеммен оны қорғайсыз, сосын ең әлсіз дәлел дауыспен шығады. Кемінде 3 ойыншы.',
 };
 
 function RadioDot({ on }: { on: boolean }) {
@@ -101,6 +76,7 @@ function RadioDot({ on }: { on: boolean }) {
 }
 
 export default function GameCreatePage() {
+  const { t } = useT();
   const { gameType: legacyType } = useParams<{ gameType?: GameType }>();
   const [params] = useSearchParams();
   const { user } = useAuth();
@@ -176,7 +152,7 @@ export default function GameCreatePage() {
       });
       navigate(isTeacher ? `/teacher/games/${view.room.room_id}` : `/games/rooms/${view.room.room_id}`, { replace: true });
     } catch (err) {
-      setError(err instanceof GamesApiError ? err.message : 'Бөлме ашылмады.');
+      setError(err instanceof GamesApiError ? err.message : t('games.create.failed'));
     } finally {
       setBusy(false);
     }
@@ -194,28 +170,28 @@ export default function GameCreatePage() {
 
   return (
     <BareScreen
-      header={<TopBar back={isTeacher ? '/teacher' : '/games'} backLabel="Ойындарға оралу" title={isTeacher ? 'Сыныпқа бөлме ашу' : 'Бөлме ашу'} />}
+      header={<TopBar back={isTeacher ? '/teacher' : '/games'} backLabel={t('games.backToGames')} title={isTeacher ? t('games.create.classTitle') : t('games.create.title')} />}
       footer={
         canCreate ? (
           <Button onClick={() => void create()} loading={busy}>
-            {generating ? 'Сұрақтар құрылып жатыр…' : busy ? 'Ашылуда…' : mode === 'multi' ? 'Бөлме ашу' : 'Бастау'}
+            {generating ? t('games.create.generating') : busy ? t('games.create.opening') : mode === 'multi' ? t('games.create.title') : t('games.start')}
           </Button>
         ) : (
           <Button disabled>
             {!subject
-              ? 'Пәнді таңдаңыз'
+              ? t('games.create.pickSubject')
               : preview.isFetching || !previewMatches
-                ? 'Тексерілуде…'
+                ? t('auth.checking')
                 : preview.data?.unit === 'cards'
-                  ? 'Элемент жеткіліксіз'
-                  : 'Сұрақ жеткіліксіз'}
+                  ? t('games.create.noCards')
+                  : t('games.create.noQuestions')}
           </Button>
         )
       }
     >
       <div className="flex flex-col gap-5 px-4 pb-5 pt-2">
-        <Section label="Ойын">
-          <div role="radiogroup" aria-label="Ойын" className="flex flex-col overflow-hidden rounded-2xl border border-bl-line bg-white [&>*+*]:border-t [&>*+*]:border-bl-soft">
+        <Section label={t('games.game')}>
+          <div role="radiogroup" aria-label={t('games.game')} className="flex flex-col overflow-hidden rounded-2xl border border-bl-line bg-white [&>*+*]:border-t [&>*+*]:border-bl-soft">
             {OPEN_GAMES.map((g) => {
               const on = g.type === gameType;
               return (
@@ -232,7 +208,7 @@ export default function GameCreatePage() {
                 >
                   <span className="flex flex-1 flex-col gap-0.5">
                     <span className="text-[15px] font-semibold">{g.title}</span>
-                    <span className="text-[13px] text-bl-ink2">{META[g.type]}</span>
+                    <span className="text-[13px] text-bl-ink2">{t(metaKey(g.type))}</span>
                   </span>
                   <RadioDot on={on} />
                 </button>
@@ -242,26 +218,29 @@ export default function GameCreatePage() {
         </Section>
 
         {allowedModes.length > 1 ? (
-          <Section label="Кіммен ойнайсыз">
+          <Section label={t('games.create.withWhom')}>
             <Segmented<GameMode>
-              label="Режим"
+              label={t('games.create.mode')}
               value={mode}
               onChange={setModeChoice}
-              options={allowedModes.map((m) => ({ id: m, label: MODE_LABEL[gameType][m] ?? m }))}
+              options={allowedModes.map((m) => {
+                const key = MODE_LABEL[gameType][m];
+                return { id: m, label: key ? t(key) : m };
+              })}
             />
           </Section>
         ) : null}
 
-        <Section label="Пәндер">
+        <Section label={t('nav.subjects')}>
           {subjects.isLoading ? <LoadingBlock rows={2} /> : null}
           {subjects.isError ? <ErrorNote error={subjects.error} onRetry={() => subjects.refetch()} /> : null}
           {subjects.data && !subjects.data.length ? (
-            <Banner tone="info">Пәндер әлі жоқ: оқулық не сұрақ банкі қосылғанда осында шығады.</Banner>
+            <Banner tone="info">{t('games.create.noSubjects')}</Banner>
           ) : null}
           {subjects.data?.length ? (
             <>
               <label htmlFor="game-subject" className="sr-only">
-                Пән
+                {t('exam.subject')}
               </label>
               <Select
                 id="game-subject"
@@ -279,12 +258,12 @@ export default function GameCreatePage() {
                 ))}
               </Select>
               <label htmlFor="game-topic" className="sr-only">
-                Тақырып
+                {t('exam.topic')}
               </label>
               <TextInput
                 id="game-topic"
                 className="h-12 text-[15px]"
-                placeholder="Тақырып (міндетті емес): бос қалса, бүкіл пән"
+                placeholder={t('exam.topicPlaceholder')}
                 maxLength={200}
                 autoComplete="off"
                 value={topic}
@@ -302,22 +281,22 @@ export default function GameCreatePage() {
             {preview.isError
               ? preview.error instanceof GamesApiError
                 ? preview.error.message
-                : 'Сұрақ санын тексеру мүмкін болмады.'
+                : t('games.create.previewFailed')
               : preview.data && previewMatches
                 ? availabilityText(preview.data)
-                : 'Сұрақ саны тексерілуде…'}
+                : t('games.create.previewing')}
           </p>
         ) : null}
         {generating ? (
-          <Banner tone="info">ЖИ оқулықтан сұрақ құрып жатыр. Бұл бір рет қана, шамамен жарты минут алады.</Banner>
+          <Banner tone="info">{t('games.create.genBanner')}</Banner>
         ) : null}
 
         {gameType === 'conquest' ? (
           <section className="flex flex-col gap-3.5 rounded-2xl border border-bl-line bg-white p-4">
             <div className="flex flex-col gap-2">
-              <span className="text-[13px] text-bl-ink2">Карта</span>
+              <span className="text-[13px] text-bl-ink2">{t('games.create.map')}</span>
               <Segmented
-                label="Карта өлшемі"
+                label={t('games.create.mapSize')}
                 size="sm"
                 value={String(size)}
                 onChange={(id) => setSize(Number(id))}
@@ -325,49 +304,49 @@ export default function GameCreatePage() {
               />
             </div>
             <div className="flex flex-col gap-2">
-              <span className="text-[13px] text-bl-ink2">Сұраққа уақыт, секунд</span>
-              {seg([20, 30, 45, 60], answerS, setAnswerS, 'Сұраққа уақыт')}
+              <span className="text-[13px] text-bl-ink2">{t('games.create.answerTimeSec')}</span>
+              {seg([20, 30, 45, 60], answerS, setAnswerS, t('games.create.answerTime'))}
             </div>
           </section>
         ) : null}
         {gameType === 'checkers' || gameType === 'battleship' ? (
           <section className="flex flex-col gap-2 rounded-2xl border border-bl-line bg-white p-4">
-            <span className="text-[13px] text-bl-ink2">Сұраққа уақыт, секунд</span>
-            {seg([20, 30, 45, 60], answerS, setAnswerS, 'Сұраққа уақыт')}
+            <span className="text-[13px] text-bl-ink2">{t('games.create.answerTimeSec')}</span>
+            {seg([20, 30, 45, 60], answerS, setAnswerS, t('games.create.answerTime'))}
           </section>
         ) : null}
         {gameType === 'baige' ? (
           <section className="flex flex-col gap-2 rounded-2xl border border-bl-line bg-white p-4">
-            <span className="text-[13px] text-bl-ink2">Кезең саны · әр кезеңде 5 сұрақ</span>
-            {seg([3, 4, 5, 6, 7], stages, setStages, 'Кезең саны')}
+            <span className="text-[13px] text-bl-ink2">{t('games.create.stagesHint')}</span>
+            {seg([3, 4, 5, 6, 7], stages, setStages, t('games.create.stages'))}
           </section>
         ) : null}
         {gameType === 'auction' || gameType === 'fact_check' ? (
           <section className="flex flex-col gap-2 rounded-2xl border border-bl-line bg-white p-4">
-            <span className="text-[13px] text-bl-ink2">Раунд саны</span>
-            {seg([5, 8, 10, 12], rounds, setRounds, 'Раунд саны')}
+            <span className="text-[13px] text-bl-ink2">{t('games.create.rounds')}</span>
+            {seg([5, 8, 10, 12], rounds, setRounds, t('games.create.rounds'))}
           </section>
         ) : null}
         {gameType === 'escape_room' ? (
           <section className="flex flex-col gap-2 rounded-2xl border border-bl-line bg-white p-4">
-            <span className="text-[13px] text-bl-ink2">Бөлмеден шығуға уақыт, минут</span>
-            {seg([5, 10, 15], minutes, setMinutes, 'Уақыт')}
+            <span className="text-[13px] text-bl-ink2">{t('games.create.escapeTime')}</span>
+            {seg([5, 10, 15], minutes, setMinutes, t('games.time'))}
           </section>
         ) : null}
         {gameType === 'tower_defense' ? (
           <section className="flex flex-col gap-2 rounded-2xl border border-bl-line bg-white p-4">
-            <span className="text-[13px] text-bl-ink2">Толқын саны · соңғысында бас жау</span>
-            {seg([5, 6], waves, setWaves, 'Толқын саны')}
+            <span className="text-[13px] text-bl-ink2">{t('games.create.wavesHint')}</span>
+            {seg([5, 6], waves, setWaves, t('games.create.waves'))}
           </section>
         ) : null}
         {gameType === 'spyfall' ? (
           <section className="flex flex-col gap-2 rounded-2xl border border-bl-line bg-white p-4">
-            <span className="text-[13px] text-bl-ink2">Талқылау уақыты, минут</span>
-            {seg([3, 4, 5, 6], talk, setTalk, 'Талқылау уақыты')}
+            <span className="text-[13px] text-bl-ink2">{t('games.create.talkMin')}</span>
+            {seg([3, 4, 5, 6], talk, setTalk, t('games.create.talk'))}
           </section>
         ) : null}
 
-        <p className="m-0 text-[13px] leading-[1.45] text-bl-ink2">{NOTES[gameType]}</p>
+        <p className="m-0 text-[13px] leading-[1.45] text-bl-ink2">{t(noteKey(gameType))}</p>
         {error ? <Banner tone="bad">{error}</Banner> : null}
       </div>
     </BareScreen>

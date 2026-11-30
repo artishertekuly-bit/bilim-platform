@@ -3,6 +3,7 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 
+import { useT } from '@/i18n';
 import { cn } from '@/lib/utils';
 
 export function ExamScreen({ children, footer, header }: { children: ReactNode; footer?: ReactNode; header?: ReactNode }) {
@@ -50,6 +51,7 @@ export function SessionHeader({
   onClose: () => void;
   timerSeconds?: number | null;
 }) {
+  const { t } = useT();
   const percent = total ? Math.round((answered / total) * 100) : 0;
   const urgent = timerSeconds !== null && timerSeconds !== undefined && timerSeconds <= 10;
   return (
@@ -57,7 +59,7 @@ export function SessionHeader({
       <button
         type="button"
         onClick={onClose}
-        aria-label="Емтиханнан шығу"
+        aria-label={t('exam.exitAria')}
         className="flex h-11 w-11 flex-none items-center justify-center rounded-xl text-[#111111] hover:bg-[#ECE9E3]"
       >
         <CloseIcon />
@@ -89,7 +91,9 @@ export function SessionHeader({
   );
 }
 
-export function SimpleHeader({ title, to, label = 'Жабу' }: { title: string; to: string; label?: string }) {
+export function SimpleHeader({ title, to, label }: { title: string; to: string; label?: string }) {
+  const { t } = useT();
+  label = label ?? t('common.close');
   return (
     <header className="flex items-center gap-2 pb-1 pl-1 pr-4 pt-3">
       <Link
@@ -189,7 +193,9 @@ export function Banner({ tone, children }: { tone: 'good' | 'bad' | 'warn' | 'in
   );
 }
 
-export function LoadingBlock({ label = 'Жүктелуде…' }: { label?: string }) {
+export function LoadingBlock({ label }: { label?: string }) {
+  const { t } = useT();
+  label = label ?? t('common.loading');
   return (
     <div className="flex flex-col gap-3" aria-live="polite">
       <div className="h-5 w-2/3 animate-pulse rounded-md bg-[#ECE9E3]" />

@@ -37,6 +37,15 @@ export function tr(key: MessageKey, params?: Params): string {
   return translate(getLocale(), key, params);
 }
 
+/** Модуль деңгейіндегі кесте: әр мән оқылған сәтте ағымдағы тілге аударылады (getter). */
+export function localizedRecord<K extends string | number>(keys: Record<K, MessageKey>): Record<K, string> {
+  const out = {} as Record<K, string>;
+  for (const [id, key] of Object.entries(keys) as [K, MessageKey][]) {
+    Object.defineProperty(out, id, { enumerable: true, get: () => tr(key) });
+  }
+  return out;
+}
+
 export function useLocale(): Locale {
   return useSyncExternalStore(subscribeLocale, getLocale, getLocale);
 }

@@ -7,6 +7,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { BareScreen, Button, ErrorNote, LoadingBlock, Section, TextInput, TopBar } from '@/components/bl/ui';
+import { useT } from '@/i18n';
 import { MAX_TOPIC_CHARS, useExamSelection } from '@/lib/exam-selection';
 import { useExaminerApi } from '@/lib/examiner-api';
 import { cn } from '@/lib/utils';
@@ -21,6 +22,7 @@ function RadioDot({ on }: { on: boolean }) {
 }
 
 export default function ExamPickerPage() {
+  const { t } = useT();
   const api = useExaminerApi();
   const navigate = useNavigate();
   const [sel, update] = useExamSelection();
@@ -46,14 +48,14 @@ export default function ExamPickerPage() {
 
   return (
     <BareScreen
-      header={<TopBar back="/exam" backLabel="Деңгей таңдауға оралу" title="Не бойынша тапсырасыз?" />}
+      header={<TopBar back="/exam" backLabel={t('exam.backToLevels')} title={t('exam.whatOn')} />}
       footer={
         <>
           <span className="text-center text-[13px] text-bl-ink2">
-            Таңдалды: {subjectTitle ? `${subjectTitle} · ${clean || 'бүкіл пән'}` : '—'}
+            {t('exam.picked', { value: subjectTitle ? `${subjectTitle} · ${clean || t('exam.wholeSubject')}` : '—' })}
           </span>
           <Button onClick={() => apply()} disabled={!ready}>
-            Деңгей таңдауға өту
+            {t('exam.toLevels')}
           </Button>
         </>
       }
@@ -63,10 +65,10 @@ export default function ExamPickerPage() {
         {subjects.isLoading ? <LoadingBlock rows={3} /> : null}
 
         {subjects.data?.length ? (
-          <Section label="Пән">
+          <Section label={t('exam.subject')}>
             <div
               role="radiogroup"
-              aria-label="Пән"
+              aria-label={t('exam.subject')}
               className="flex flex-col overflow-hidden rounded-2xl border border-bl-line bg-white [&>*+*]:border-t [&>*+*]:border-bl-soft"
             >
               {subjects.data.map((s) => {
@@ -92,13 +94,13 @@ export default function ExamPickerPage() {
           </Section>
         ) : null}
 
-        <Section label="Тақырып">
+        <Section label={t('exam.topic')}>
           <label htmlFor="picker-topic" className="sr-only">
-            Тақырып
+            {t('exam.topic')}
           </label>
           <TextInput
             id="picker-topic"
-            placeholder="Тақырып (міндетті емес): бос қалса, бүкіл пән"
+            placeholder={t('exam.topicPlaceholder')}
             value={topic}
             maxLength={MAX_TOPIC_CHARS}
             autoComplete="off"
@@ -106,7 +108,7 @@ export default function ExamPickerPage() {
             className="h-12 text-[15px]"
           />
           <p className="m-0 text-sm leading-[1.4] text-bl-ink2">
-            Тапсырмалар осы тақырып бойынша дерекқордағы оқулық мәтінінен құрылады. Бос қалса — бүкіл пән бойынша.
+            {t('exam.topicHint')}
           </p>
         </Section>
       </form>

@@ -1,4 +1,5 @@
 // Бәйге (geimifikatsiya §4.5, D55): тоқтау не тәуекел. Кездейсоқтық емес, білім шешеді.
+import { localizedRecord, useT } from '@/i18n';
 import { SEAT_COLORS } from '@/lib/games-api';
 import { Countdown, QuestionPanel, type QuestionView } from '@/components/games/GameUi';
 import type { GameViewProps } from '@/components/games/types';
@@ -21,13 +22,14 @@ interface BaigePublic {
 }
 interface BaigePrivate { riding?: boolean; my_answer?: string | null; my_decision?: string | null }
 
-const STATUS: Record<Player['status'], string> = {
-  riding: 'шауып келеді', stopped: 'тоқтады', fell: 'аттан құлады', finished_stage: 'мәреге жетті',
-};
+const STATUS: Record<Player['status'], string> = localizedRecord({
+  riding: 'games.baige.st.riding', stopped: 'games.baige.st.stopped', fell: 'games.baige.st.fell', finished_stage: 'games.baige.st.finished_stage',
+});
 const MAX_STAGE_POINTS = 15;
 
 // Дизайн: Baige.dc.html — кезең жолдары (қою түс сақталған, ашық түс сақталмаған ұпай), «Тоқтау / Шабу» картасы, сұрақ парағы.
 export default function BaigeView({ view, act, busy }: GameViewProps) {
+  const { t } = useT();
   const pub = view.public as unknown as BaigePublic;
   const priv = view.private as BaigePrivate;
   const mySeat = view.me.seat;
@@ -42,15 +44,15 @@ export default function BaigeView({ view, act, busy }: GameViewProps) {
     <div className="flex flex-col gap-3">
       <div className="flex items-baseline justify-between gap-2 text-[13px] text-bl-ink3">
         <span className="font-semibold text-bl-ink">
-          {pub.stage}/{pub.stages}-кезең
+          {t('games.baige.stageOf', { n: pub.stage, total: pub.stages })}
         </span>
         <span className="flex items-center gap-2">
-          Сұрақ құны: +{pub.value}
+          {t('games.baige.value', { n: pub.value })}
           <Countdown deadline={pub.phase === 'question' ? null : pub.deadline} />
         </span>
       </div>
 
-      <section aria-label="Бәйге жолы" className="flex flex-col gap-2 rounded-2xl border border-bl-line bg-white p-3">
+      <section aria-label={t('games.baige.track')} className="flex flex-col gap-2 rounded-2xl border border-bl-line bg-white p-3">
         {pub.players.map((p) => {
           const banked = Math.min(100, (p.banked / best) * 100);
           const pot = Math.min(100 - banked, (p.unbanked / best) * 100);
@@ -59,7 +61,7 @@ export default function BaigeView({ view, act, busy }: GameViewProps) {
               <div className="flex items-baseline justify-between gap-2 text-[13px]">
                 <span className="flex min-w-0 items-center gap-1.5 font-semibold">
                   <i aria-hidden="true" className="h-2.5 w-2.5 flex-none rounded-[3px]" style={{ background: color(p.seat) }} />
-                  <span className="truncate">{p.seat === mySeat ? 'Сіз' : p.name}</span>
+                  <span className="truncate">{p.seat === mySeat ? t('games.you') : p.name}</span>
                 </span>
                 <span className="whitespace-nowrap tabular-nums text-bl-ink3">
                   {p.banked}
@@ -76,22 +78,22 @@ export default function BaigeView({ view, act, busy }: GameViewProps) {
             </div>
           );
         })}
-        <span className="text-xs text-bl-ink2">Қою түс — сақталған ұпай, ашық түс — кезеңдегі әлі сақталмаған ұпай.</span>
+        <span className="text-xs text-bl-ink2">{t('games.baige.legend')}</span>
       </section>
 
       {pub.phase === 'decide' && pub.next ? (
         <section className="flex flex-col gap-3 rounded-2xl border-2 border-bl-ink bg-white p-4">
           <div className="flex items-baseline justify-between">
-            <span className="text-sm text-bl-ink3">Сақталмаған ұпайыңыз</span>
+            <span className="text-sm text-bl-ink3">{t('games.baige.unbanked')}</span>
             <span className="text-[28px] font-bold tabular-nums">{me?.unbanked ?? 0}</span>
           </div>
           <div className="flex flex-col gap-1 rounded-xl bg-bl-bg p-3">
-            <span className="text-xs font-semibold uppercase tracking-[0.04em] text-bl-ink2">Келесі сұрақ</span>
+            <span className="text-xs font-semibold uppercase tracking-[0.04em] text-bl-ink2">{t('games.baige.next')}</span>
             <span className="text-base font-semibold">{pub.next.paragraph}</span>
-            <span className="text-sm text-bl-ink3">Құны +{pub.next.value}</span>
+            <span className="text-sm text-bl-ink3">{t('games.baige.nextValue', { n: pub.next.value })}</span>
           </div>
           <p className="m-0 text-sm leading-[1.45] text-bl-ink3">
-            Тоқтасаңыз, кезеңнің ұпайы сақталады. Қате жауап берсеңіз, аттан құлап, оны жоғалтасыз.
+            {t('games.baige.rule')}
           </p>
           {riding && !priv.my_decision ? (
             <div className="flex gap-2">
@@ -101,7 +103,7 @@ export default function BaigeView({ view, act, busy }: GameViewProps) {
                 onClick={() => void act({ type: 'decide', choice: 'stop' })}
                 className="h-[52px] flex-1 rounded-[14px] border border-bl-field bg-white text-[15px] font-semibold text-bl-ink"
               >
-                Тоқтау: {me?.unbanked ?? 0} сақтау
+                {t('games.baige.stop', { n: me?.unbanked ?? 0 })}
               </button>
               <button
                 type="button"
@@ -109,16 +111,16 @@ export default function BaigeView({ view, act, busy }: GameViewProps) {
                 onClick={() => void act({ type: 'decide', choice: 'continue' })}
                 className="h-[52px] flex-1 rounded-[14px] border-0 bg-bl-btn text-[15px] font-semibold text-white"
               >
-                Шабу: +{pub.next.value}
+                {t('games.baige.ride', { n: pub.next.value })}
               </button>
             </div>
           ) : (
             <p role="status" className="m-0 rounded-xl bg-bl-soft px-3.5 py-3 text-sm font-semibold">
               {priv.my_decision === 'continue'
-                ? 'Шабасыз! Басқаларды күтудеміз…'
+                ? t('games.baige.riding')
                 : priv.my_decision === 'stop'
-                  ? 'Тоқтадыңыз: ұпай сақталды.'
-                  : 'Бұл кезеңде сіз шаппайсыз.'}
+                  ? t('games.baige.stopped')
+                  : t('games.baige.out')}
             </p>
           )}
         </section>
@@ -137,7 +139,7 @@ export default function BaigeView({ view, act, busy }: GameViewProps) {
           />
         ) : (
           <p className="m-0 rounded-[14px] border border-bl-line bg-white px-3.5 py-3 text-sm">
-            {mySeat === null ? 'Ойыншылар сұраққа жауап беріп жатыр.' : 'Бұл кезеңде сіз шаппайсыз. Келесі кезеңді күтіңіз.'}
+            {mySeat === null ? t('games.playersAnswering') : t('games.baige.outWait')}
           </p>
         )
       ) : null}
@@ -150,7 +152,7 @@ export default function BaigeView({ view, act, busy }: GameViewProps) {
             myResult.ok ? 'bg-bl-okbg text-[#14532D]' : 'bg-bl-badbg text-bl-badtext',
           )}
         >
-          {myResult.ok ? `Дұрыс! +${pub.last?.value}` : 'Қате: аттан құладыңыз, кезең ұпайы жоғалды.'}
+          {myResult.ok ? t('games.correctPlus', { n: pub.last?.value }) : t('games.baige.fell')}
         </p>
       ) : null}
     </div>

@@ -4,6 +4,7 @@ import { useState } from 'react';
 
 import { Countdown } from '@/components/games/GameUi';
 import { nameBySeat, type GameViewProps } from '@/components/games/types';
+import { useT } from '@/i18n';
 import { SEAT_COLORS } from '@/lib/games-api';
 import { cn } from '@/lib/utils';
 
@@ -34,8 +35,9 @@ interface BunkerPrivate {
 }
 
 function PitchText({ row }: { row: PitchRow }) {
-  if (row.hidden) return <span className="text-bl-ink2">Дәлел модерациядан өтпеді</span>;
-  if (row.missing || !row.text) return <span className="text-bl-ink2">Дәлел жазылмады</span>;
+  const { t } = useT();
+  if (row.hidden) return <span className="text-bl-ink2">{t('games.bunker.hidden')}</span>;
+  if (row.missing || !row.text) return <span className="text-bl-ink2">{t('games.bunker.missing')}</span>;
   return <span>«{row.text}»</span>;
 }
 
@@ -53,6 +55,7 @@ function RoleLines({ role }: { role: Role }) {
 }
 
 export default function BunkerView({ view, act, busy }: GameViewProps) {
+  const { t } = useT();
   const pub = view.public as unknown as BunkerPublic;
   const priv = view.private as BunkerPrivate;
   const mySeat = view.me.seat;
@@ -65,32 +68,32 @@ export default function BunkerView({ view, act, busy }: GameViewProps) {
     <div className="flex flex-col gap-3">
       <div className="flex items-baseline justify-between gap-2 text-[13px] text-bl-ink3">
         <span className="font-semibold text-bl-ink">
-          {pub.phase === 'finished' ? 'Бункер жабылды' : `${pub.round}-раунд · ${pub.phase === 'pitch' ? 'дәлел' : 'дауыс'}`}
+          {pub.phase === 'finished' ? t('games.over.bunker') : `${t('games.round', { n: pub.round })} · ${pub.phase === 'pitch' ? t('games.bunker.pitch') : t('games.bunker.vote')}`}
         </span>
         {pub.phase !== 'finished' ? <Countdown deadline={pub.deadline} /> : null}
       </div>
 
-      <section aria-label="Сценарий" className="flex flex-col gap-1.5 rounded-2xl border border-bl-line bg-white p-4">
+      <section aria-label={t('games.bunker.scenario')} className="flex flex-col gap-1.5 rounded-2xl border border-bl-line bg-white p-4">
         <span className="text-[17px] font-bold">{pub.scenario.title}</span>
         <span className="text-[14px] leading-[1.45] text-bl-ink3">{pub.scenario.text}</span>
         <span className="text-[13px] font-semibold">
-          Бункерге {pub.target} элемент сыяды · қазір {alive}
+          {t('games.bunker.capacity', { target: pub.target, alive })}
         </span>
       </section>
 
       {last && pub.phase !== 'finished' ? (
         <p role="status" className="m-0 rounded-[14px] bg-bl-bg px-3.5 py-3 text-[15px] font-semibold">
           {last.tie || last.eliminated_seat === null
-            ? `${last.round}-раунд: дауыс тең түсті, ешкім шықпады.`
+            ? t('games.bunker.tie', { n: last.round })
             : last.eliminated_seat === mySeat
-              ? `${last.round}-раунд: сіз бункерден шықтыңыз.`
-              : `${last.round}-раунд: ${nameBySeat(view, last.eliminated_seat)} бункерден шықты.`}
+              ? t('games.bunker.youOut', { n: last.round })
+              : t('games.bunker.out', { n: last.round, name: nameBySeat(view, last.eliminated_seat) })}
         </p>
       ) : null}
 
       {isPlayer && priv.role && pub.phase !== 'finished' ? (
-        <section aria-label="Менің элементім" className={cn('flex flex-col gap-1.5 rounded-2xl border-2 bg-white p-4', priv.alive ? 'border-bl-ink' : 'border-bl-line opacity-70')}>
-          <span className="text-xs font-semibold uppercase tracking-[0.04em] text-bl-ink2">Сіздің элементіңіз</span>
+        <section aria-label={t('games.bunker.myItem')} className={cn('flex flex-col gap-1.5 rounded-2xl border-2 bg-white p-4', priv.alive ? 'border-bl-ink' : 'border-bl-line opacity-70')}>
+          <span className="text-xs font-semibold uppercase tracking-[0.04em] text-bl-ink2">{t('games.bunker.yourItem')}</span>
           <span className="text-[20px] font-bold leading-[1.2]">{priv.role.title}</span>
           <RoleLines role={priv.role} />
         </section>
@@ -98,7 +101,7 @@ export default function BunkerView({ view, act, busy }: GameViewProps) {
 
       {isPlayer && !priv.alive && pub.phase !== 'finished' ? (
         <p role="status" className="m-0 rounded-[14px] bg-bl-badbg px-3.5 py-3 text-[15px] font-semibold text-bl-badtext">
-          Сіз бункерден шықтыңыз: енді тек бақылайсыз.
+          {t('games.bunker.spectate')}
         </p>
       ) : null}
 
@@ -111,7 +114,7 @@ export default function BunkerView({ view, act, busy }: GameViewProps) {
           }}
         >
           <label htmlFor="bunker-pitch" className="text-[15px] font-semibold">
-            Неге дәл сіздің элементіңіз сақталуы керек? 1–2 сөйлем
+            {t('games.bunker.why')}
           </label>
           <textarea
             id="bunker-pitch"
@@ -123,20 +126,20 @@ export default function BunkerView({ view, act, busy }: GameViewProps) {
           />
           <span className="text-right text-[12px] tabular-nums text-bl-ink2">{text.length}/300</span>
           <button type="submit" disabled={busy || text.trim().length < 5} className="h-[48px] rounded-[14px] bg-bl-btn text-[15px] font-semibold text-white disabled:opacity-50">
-            Дәлелді жіберу
+            {t('games.bunker.send')}
           </button>
         </form>
       ) : null}
 
       {isPlayer && pub.phase === 'pitch' && priv.alive && priv.submitted ? (
         <p role="status" className="m-0 rounded-[14px] bg-bl-okbg px-3.5 py-3 text-[15px] font-semibold text-[#14532D]">
-          Дәлеліңіз қабылданды. Басқаларды күтеміз.
+          {t('games.bunker.accepted')}
         </p>
       ) : null}
 
       {pub.phase === 'vote' && pub.pitches ? (
-        <section aria-label="Дәлелдер" className="flex flex-col gap-2">
-          <span className="text-[15px] font-semibold">Ең әлсіз дәлелді таңдаңыз</span>
+        <section aria-label={t('games.bunker.args')} className="flex flex-col gap-2">
+          <span className="text-[15px] font-semibold">{t('games.bunker.pickWeak')}</span>
           {pub.pitches.map((row) => {
             const me = row.seat === mySeat;
             const chosen = priv.my_vote === row.seat;
@@ -144,7 +147,7 @@ export default function BunkerView({ view, act, busy }: GameViewProps) {
               <article key={row.seat} className={cn('flex flex-col gap-1.5 rounded-2xl border bg-white p-3', chosen ? 'border-2 border-bl-ink' : 'border-bl-line')}>
                 <span className="flex items-center gap-1.5 text-[14px] font-semibold">
                   <i aria-hidden="true" className="h-2.5 w-2.5 rounded-[3px]" style={{ background: SEAT_COLORS[row.seat % SEAT_COLORS.length] }} />
-                  {me ? 'Сіз' : nameBySeat(view, row.seat)} · {row.title}
+                  {me ? t('games.you') : nameBySeat(view, row.seat)} · {row.title}
                 </span>
                 <RoleLines role={row} />
                 <span className="text-[15px] leading-[1.45]">
@@ -158,7 +161,7 @@ export default function BunkerView({ view, act, busy }: GameViewProps) {
                     onClick={() => void act({ type: 'vote', seat: row.seat })}
                     className={cn('h-10 self-start rounded-[10px] border px-3 text-[14px] font-semibold disabled:opacity-50', chosen ? 'border-bl-ink bg-bl-ink text-white' : 'border-bl-line bg-white')}
                   >
-                    {chosen ? 'Таңдалды' : 'Шығаруға дауыс'}
+                    {chosen ? t('games.bunker.chosen') : t('games.bunker.voteOut')}
                   </button>
                 ) : null}
               </article>
@@ -168,12 +171,12 @@ export default function BunkerView({ view, act, busy }: GameViewProps) {
       ) : null}
 
       {pub.phase === 'finished' && pub.survivors ? (
-        <section aria-label="Аман қалғандар" className="flex flex-col gap-2">
-          <span className="text-[17px] font-bold">Бункерде аман қалғандар</span>
+        <section aria-label={t('games.bunker.survivors')} className="flex flex-col gap-2">
+          <span className="text-[17px] font-bold">{t('games.bunker.survivorsTitle')}</span>
           {pub.survivors.map((row) => (
             <article key={row.seat} className="flex flex-col gap-1.5 rounded-2xl border-2 border-bl-ink bg-white p-3">
               <span className="text-[15px] font-semibold">
-                {row.seat === mySeat ? 'Сіз' : nameBySeat(view, row.seat)} · {row.title}
+                {row.seat === mySeat ? t('games.you') : nameBySeat(view, row.seat)} · {row.title}
               </span>
               <RoleLines role={row} />
               <span className="text-[14px] leading-[1.45]">
@@ -184,17 +187,17 @@ export default function BunkerView({ view, act, busy }: GameViewProps) {
         </section>
       ) : null}
 
-      <section aria-label="Ойыншылар" className="flex flex-col gap-1.5 rounded-2xl border border-bl-line bg-white p-3">
+      <section aria-label={t('games.players')} className="flex flex-col gap-1.5 rounded-2xl border border-bl-line bg-white p-3">
         {pub.players.map((p) => (
           <div key={p.seat} className={cn('flex items-center justify-between gap-2 text-[14px]', (!p.alive || p.left) && 'opacity-50')}>
             <span className="flex min-w-0 items-center gap-1.5 font-semibold">
               <i aria-hidden="true" className="h-2.5 w-2.5 flex-none rounded-[3px]" style={{ background: SEAT_COLORS[p.seat % SEAT_COLORS.length] }} />
               <span className="truncate">
-                {p.seat === mySeat ? 'Сіз' : p.name} · {p.title}
+                {p.seat === mySeat ? t('games.you') : p.name} · {p.title}
               </span>
             </span>
             <span className="whitespace-nowrap text-[13px] text-bl-ink3">
-              {!p.alive ? 'шықты' : pub.phase === 'pitch' ? (p.submitted ? 'дәлел дайын' : 'жазып жатыр') : pub.phase === 'vote' ? (p.voted ? 'дауыс берді' : 'ойлануда') : 'аман'}
+              {!p.alive ? t('games.bunker.st.out') : pub.phase === 'pitch' ? (p.submitted ? t('games.bunker.st.ready') : t('games.bunker.st.writing')) : pub.phase === 'vote' ? (p.voted ? t('games.voted') : t('games.bunker.st.thinking')) : t('games.bunker.st.alive')}
             </span>
           </div>
         ))}

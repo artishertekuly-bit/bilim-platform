@@ -2,6 +2,7 @@
 import { useMemo, useState, type CSSProperties } from 'react';
 
 import { Button } from '@/components/bl/ui';
+import { useT } from '@/i18n';
 import { Countdown, LastAnswer, QuestionPanel, StatusBanner, type QuestionView } from '@/components/games/GameUi';
 import type { GameViewProps } from '@/components/games/types';
 
@@ -50,6 +51,7 @@ function Grid({ cells, onCell, label }: { cells: (i: number) => { style: CSSProp
   );
 }
 function Placement({ fleet, act, busy }: { fleet: number[]; act: GameViewProps['act']; busy: boolean }) {
+  const { t } = useT();
   const [ships, setShips] = useState<number[][]>([]);
   const [vertical, setVertical] = useState(false);
   const remaining = useMemo(() => {
@@ -74,30 +76,31 @@ function Placement({ fleet, act, busy }: { fleet: number[]; act: GameViewProps['
   return (
     <div className="flex flex-col gap-3">
       <p className="m-0 text-sm text-bl-ink3">
-        {length ? `Қазір ${length} ұяшықты кемені қойыңыз.` : 'Барлық кеме қойылды.'} Кемелер бір-біріне тимейді.
+        {length ? t('games.bs.placeN', { n: length }) : t('games.bs.allPlaced')} {t('games.bs.noTouch')}
       </p>
-      <Grid label="Менің алаңым" onCell={place}
-        cells={(i) => ({ enabled: Boolean(length) && !busy, mark: '', aria: occupied.has(i) ? 'кеме' : undefined,
+      <Grid label={t('games.bs.myBoard')} onCell={place}
+        cells={(i) => ({ enabled: Boolean(length) && !busy, mark: '', aria: occupied.has(i) ? t('games.bs.ship') : undefined,
           style: { background: occupied.has(i) ? '#4A4A4A' : blocked.has(i) ? '#EEF2F7' : '#DDE7F5' } })} />
       <div className="flex flex-wrap gap-2">
         <Button variant="secondary" size="sm" full={false} aria-pressed={vertical} onClick={() => setVertical((v) => !v)}>
-          {vertical ? 'Тігінен' : 'Көлденең'}
+          {vertical ? t('games.bs.vertical') : t('games.bs.horizontal')}
         </Button>
         <Button variant="secondary" size="sm" full={false} onClick={() => setShips([])}>
-          Тазалау
+          {t('fmt.clear')}
         </Button>
         <Button variant="secondary" size="sm" full={false} disabled={busy} onClick={() => void act({ type: 'auto_place' })}>
-          Автоматты
+          {t('games.bs.auto')}
         </Button>
       </div>
       <Button disabled={remaining.length > 0 || busy} onClick={() => void act({ type: 'place', ships })}>
-        Растау
+        {t('auth.confirm')}
       </Button>
     </div>
   );
 }
 
 export default function BattleshipView({ view, act, busy }: GameViewProps) {
+  const { t } = useT();
   const pub = view.public as unknown as BattlePublic;
   const priv = view.private as BattlePrivate;
   const mySeat = view.me.seat;
@@ -111,11 +114,11 @@ export default function BattleshipView({ view, act, busy }: GameViewProps) {
   if (pub.phase === 'placement') {
     return (
       <div className="flex flex-col gap-3">
-        <StatusBanner title="Кемелерді орналастырыңыз" hint={<Countdown deadline={pub.deadline} label="Қалған уақыт" />} />
+        <StatusBanner title={t('games.bs.placeTitle')} hint={<Countdown deadline={pub.deadline} label={t('games.timeLeft')} />} />
         {me && !me.placed ? (
           <Placement fleet={pub.fleet} act={act} busy={busy} />
         ) : (
-          <p className="m-0 rounded-[14px] border border-bl-line bg-white px-3.5 py-3 text-sm">Кемелеріңіз дайын. Қарсылас орналастырып жатыр…</p>
+          <p className="m-0 rounded-[14px] border border-bl-line bg-white px-3.5 py-3 text-sm">{t('games.bs.readyWait')}</p>
         )}
       </div>
     );
@@ -123,28 +126,28 @@ export default function BattleshipView({ view, act, busy }: GameViewProps) {
 
   const aiming = myTurn && pub.phase === 'shoot';
   const finished = pub.phase === 'finished';
-  let title = myTurn ? 'Сіздің кезегіңіз' : `${turnPlayer?.name ?? 'Қарсылас'} жүреді`;
-  let hint = myTurn ? 'Ату үшін алдымен сұраққа жауап беріңіз.' : 'Ол сұраққа жауап беріп жатыр.';
+  let title = myTurn ? t('games.yourTurn') : t('games.movesNow', { name: turnPlayer?.name ?? t('games.opponent') });
+  let hint = myTurn ? t('games.bs.answerToShoot') : t('games.answering');
   if (aiming) {
-    title = 'Атыңыз';
-    hint = 'Қарсылас алаңындағы атылмаған ұяшықты таңдаңыз.';
+    title = t('games.bs.fire');
+    hint = t('games.bs.pickCell');
   }
   if (pub.phase === 'bot') {
-    title = 'Демо-бот ойланып жатыр…';
+    title = t('games.botThinking');
     hint = '';
   }
   if (finished) {
-    title = 'Шайқас аяқталды';
-    hint = (enemy?.ships_left ?? 0) === 0 ? 'Қарсыластың барлық кемесі батты.' : 'Сіздің барлық кемеңіз батты.';
+    title = t('games.over.battleship');
+    hint = (enemy?.ships_left ?? 0) === 0 ? t('games.bs.enemySunk') : t('games.bs.mySunk');
   }
   const enemySunk = fleetSize - (enemy?.ships_left ?? fleetSize);
 
   const enemyCell = (i: number) => {
     const shot = enemy?.board[String(i)];
     const sunk = enemy?.sunk.some((s) => s.includes(i));
-    if (shot === 'hit' || sunk) return { mark: '×', aria: sunk ? 'батқан кеме' : 'тиді', style: { background: sunk ? '#7F1D1D' : '#B42323', color: '#FFFFFF' } };
-    if (shot === 'miss') return { mark: '•', aria: 'мүлт', style: { background: '#EEF2F7', color: '#5E6B7D' } };
-    return { mark: '', aria: 'атылмаған', style: { background: '#DDE7F5', color: '#1E3A5F' } as CSSProperties };
+    if (shot === 'hit' || sunk) return { mark: '×', aria: sunk ? t('games.bs.sunkShip') : t('games.bs.hit'), style: { background: sunk ? '#7F1D1D' : '#B42323', color: '#FFFFFF' } };
+    if (shot === 'miss') return { mark: '•', aria: t('games.bs.miss'), style: { background: '#EEF2F7', color: '#5E6B7D' } };
+    return { mark: '', aria: t('games.bs.unshot'), style: { background: '#DDE7F5', color: '#1E3A5F' } as CSSProperties };
   };
 
   return (
@@ -156,13 +159,13 @@ export default function BattleshipView({ view, act, busy }: GameViewProps) {
 
       <section className="flex flex-col gap-2">
         <div className="flex items-baseline justify-between">
-          <h2 className="m-0 text-sm font-semibold">{enemy?.name ?? 'Қарсылас'} флоты</h2>
+          <h2 className="m-0 text-sm font-semibold">{t('games.bs.fleetOf', { name: enemy?.name ?? t('games.opponent') })}</h2>
           <span className="text-[13px] text-bl-ink3">
-            Батқан кеме: {enemySunk} / {fleetSize}
+            {t('games.bs.sunkCount', { n: enemySunk, total: fleetSize })}
           </span>
         </div>
         <Grid
-          label="Қарсылас алаңы"
+          label={t('games.bs.enemyBoard')}
           onCell={(i) => void act({ type: 'shoot', cell: i })}
           cells={(i) => {
             const base = enemyCell(i);
@@ -180,7 +183,7 @@ export default function BattleshipView({ view, act, busy }: GameViewProps) {
         <section className="flex items-start gap-3.5 rounded-[14px] border border-bl-line bg-white p-3">
           <div
             role="img"
-            aria-label={`Сіздің флотыңыз: ${me?.ships_left ?? 0} кеме қалды`}
+            aria-label={t('games.bs.myFleetAria', { n: me?.ships_left ?? 0 })}
             className="grid flex-none grid-cols-[repeat(6,18px)] gap-0.5"
           >
             {Array.from({ length: SIZE * SIZE }, (_, i) => {
@@ -197,14 +200,14 @@ export default function BattleshipView({ view, act, busy }: GameViewProps) {
             })}
           </div>
           <div className="flex min-w-0 flex-col gap-1">
-            <span className="text-sm font-semibold">Сіздің флотыңыз</span>
+            <span className="text-sm font-semibold">{t('games.bs.myFleet')}</span>
             <span className="text-[13px] text-bl-ink3">
-              Қалған кеме: {me?.ships_left ?? 0} / {fleetSize}
+              {t('games.bs.shipsLeft', { n: me?.ships_left ?? 0, total: fleetSize })}
             </span>
             {pub.last?.result ? (
               <span className="text-[13px] leading-[1.4]">
-                {pub.last.seat === mySeat ? 'Сіз: ' : `${turnPlayer?.name ?? 'Қарсылас'}: `}
-                {pub.last.result === 'miss' ? 'мүлт кетті.' : pub.last.result === 'sunk' ? 'кеме батты!' : 'тиді!'}
+                {pub.last.seat === mySeat ? `${t('games.you')}: ` : `${turnPlayer?.name ?? t('games.opponent')}: `}
+                {pub.last.result === 'miss' ? t('games.bs.missed') : pub.last.result === 'sunk' ? t('games.bs.sank') : t('games.bs.hitExcl')}
               </span>
             ) : null}
           </div>
@@ -217,10 +220,10 @@ export default function BattleshipView({ view, act, busy }: GameViewProps) {
           canAnswer={myTurn}
           busy={busy}
           sheet
-          tag="Сұрақ · оқ"
+          tag={t('games.bs.tag')}
           tagStyle={{ background: '#DDE7F5', color: '#1E3A5F' }}
           onAnswer={(option) => void act({ type: 'answer', option })}
-          note={myTurn ? 'Дұрыс жауап берсеңіз, атасыз.' : `${turnPlayer?.name ?? ''} сұраққа жауап беріп жатыр.`}
+          note={myTurn ? t('games.bs.note') : t('games.nameAnswering', { name: turnPlayer?.name ?? '' })}
         />
       ) : null}
       {!pub.last?.result ? <LastAnswer last={pub.last} /> : null}

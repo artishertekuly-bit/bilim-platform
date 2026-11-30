@@ -8,16 +8,22 @@ import AppShell from '@/components/bl/AppShell';
 import { PlusIcon } from '@/components/bl/icons';
 import { Badge, Banner, Button, ButtonLink, ErrorNote, Page, PageTitle, Section } from '@/components/bl/ui';
 import { useAuth } from '@/lib/auth-context';
+import { localizedRecord, useT, type MessageKey } from '@/i18n';
 import { GAME_TITLE, GamesApiError, HIDDEN_GAMES, gamesKeys, useGamesApi, type GameType } from '@/lib/games-api';
 
-const STATUS_LABEL = { lobby: 'күтуде', playing: 'жүріп жатыр', finished: 'аяқталды', abandoned: 'жабылды' } as const;
+const STATUS_LABEL = localizedRecord({
+  lobby: 'games.status.lobby',
+  playing: 'games.status.playing',
+  finished: 'games.status.finished',
+  abandoned: 'games.status.abandoned',
+});
 
 const Cell = ({ c }: { c: string }) => <i className="block h-3 rounded-[3px]" style={{ background: c }} />;
 
-const CARDS: { type: GameType; text: string; art: ReactNode; wide?: boolean }[] = [
+const CARDS: { type: GameType; text: MessageKey; art: ReactNode; wide?: boolean }[] = [
   {
     type: 'conquest',
-    text: '3–6 ойыншы. Ұяшықты дұрыс жауаппен басып ал.',
+    text: 'games.card.conquest',
     art: (
       <span aria-hidden="true" className="grid w-fit grid-cols-[repeat(3,12px)] gap-[3px]">
         {['#2563EB', '#ECE9E3', '#C2410C', '#2563EB', '#15803D', '#ECE9E3'].map((c, i) => (
@@ -28,7 +34,7 @@ const CARDS: { type: GameType; text: string; art: ReactNode; wide?: boolean }[] 
   },
   {
     type: 'checkers',
-    text: '1 × 1. Әр жүріс алдында сұрақ.',
+    text: 'games.card.checkers',
     art: (
       <span aria-hidden="true" className="flex h-[27px] items-center gap-1">
         <i className="block h-[18px] w-[18px] rounded-full bg-bl-ink" />
@@ -38,7 +44,7 @@ const CARDS: { type: GameType; text: string; art: ReactNode; wide?: boolean }[] 
   },
   {
     type: 'battleship',
-    text: '1 × 1. Әр оқ алдында сұрақ.',
+    text: 'games.card.battleship',
     art: (
       <span aria-hidden="true" className="flex h-[27px] items-center gap-[3px]">
         {['#4A4A4A', '#4A4A4A', '#4A4A4A', '#DDE7F5', '#B42323'].map((c, i) => (
@@ -49,7 +55,7 @@ const CARDS: { type: GameType; text: string; art: ReactNode; wide?: boolean }[] 
   },
   {
     type: 'debate',
-    text: '1 × 1. Позицияңды дәлелде.',
+    text: 'games.card.debate',
     art: (
       <span aria-hidden="true" className="flex h-[27px] items-center gap-1">
         <i className="block h-4 w-[22px] rounded-[8px_8px_8px_2px] bg-bl-ink" />
@@ -60,7 +66,7 @@ const CARDS: { type: GameType; text: string; art: ReactNode; wide?: boolean }[] 
   {
     type: 'baige',
     wide: true,
-    text: '2–6 ойыншы. Ұпайды сақтайсың ба, әлде тәуекел етесің бе?',
+    text: 'games.card.baige',
     art: (
       <span aria-hidden="true" className="flex w-14 flex-none flex-col gap-1">
         <i className="block h-1.5 w-[90%] rounded-full bg-[#2563EB]" />
@@ -71,7 +77,7 @@ const CARDS: { type: GameType; text: string; art: ReactNode; wide?: boolean }[] 
   },
   {
     type: 'auction',
-    text: '1–6 ойыншы. Сұрақты көрмей ставка қой.',
+    text: 'games.card.auction',
     art: (
       <span aria-hidden="true" className="flex h-[27px] items-end gap-[3px]">
         {[10, 16, 22, 27].map((h) => (
@@ -82,7 +88,7 @@ const CARDS: { type: GameType; text: string; art: ReactNode; wide?: boolean }[] 
   },
   {
     type: 'fact_check',
-    text: '1–6 ойыншы. Тұжырым дұрыс па, қате ме?',
+    text: 'games.card.fact_check',
     art: (
       <span aria-hidden="true" className="flex h-[27px] items-center gap-1">
         <i className="flex h-[18px] w-[26px] items-center justify-center rounded-[6px] bg-bl-ink text-[11px] not-italic text-white">✓</i>
@@ -93,7 +99,7 @@ const CARDS: { type: GameType; text: string; art: ReactNode; wide?: boolean }[] 
   {
     type: 'escape_room',
     wide: true,
-    text: '1–6 ойыншы. Бес құлыпты аш, кодты жинап, бөлмеден шық.',
+    text: 'games.card.escape_room',
     art: (
       <span aria-hidden="true" className="flex w-14 flex-none gap-[3px]">
         {[1, 1, 1, 0, 0].map((on, i) => (
@@ -104,7 +110,7 @@ const CARDS: { type: GameType; text: string; art: ReactNode; wide?: boolean }[] 
   },
   {
     type: 'tower_defense',
-    text: '1–12 ойыншы. Тиын жина, мұнара қой, базаны қорға.',
+    text: 'games.card.tower_defense',
     art: (
       <svg aria-hidden="true" width="44" height="27" viewBox="0 0 44 27">
         <polyline points="2,6 16,6 16,21 30,21 30,11 42,11" fill="none" stroke="#ECE9E3" strokeWidth="5" strokeLinejoin="round" />
@@ -116,7 +122,7 @@ const CARDS: { type: GameType; text: string; art: ReactNode; wide?: boolean }[] 
   },
   {
     type: 'spyfall',
-    text: '3–12 ойыншы. Біреуің — шпион. Кім екенін тап.',
+    text: 'games.card.spyfall',
     art: (
       <span aria-hidden="true" className="flex h-[27px] items-center gap-[3px]">
         {[1, 1, 0, 1].map((known, i) => (
@@ -133,7 +139,7 @@ const CARDS: { type: GameType; text: string; art: ReactNode; wide?: boolean }[] 
   {
     type: 'bunker',
     wide: true,
-    text: '3–10 ойыншы. Апаттан тек бірнеше элемент аман қалады — өзіңдікін дәлелде.',
+    text: 'games.card.bunker',
     art: (
       <span aria-hidden="true" className="flex w-14 flex-none items-end gap-[3px]">
         <i className="block h-[22px] w-3 rounded-t-[6px] bg-bl-ink" />
@@ -154,6 +160,7 @@ const VISIBLE_CARDS = CARDS.filter((card) => !HIDDEN_GAMES.has(card.type)).map((
 });
 
 export default function GamesHomePage() {
+  const { t } = useT();
   const api = useGamesApi();
   const navigate = useNavigate();
   const { user } = useAuth();
@@ -174,7 +181,7 @@ export default function GamesHomePage() {
       const view = await api.join(code);
       navigate(`/games/rooms/${view.room.room_id}`);
     } catch (err) {
-      setError(err instanceof GamesApiError ? err.message : 'Бөлмеге кіру мүмкін болмады.');
+      setError(err instanceof GamesApiError ? err.message : t('games.joinFailed'));
     } finally {
       setJoining(false);
     }
@@ -185,25 +192,25 @@ export default function GamesHomePage() {
   return (
     <AppShell>
       <Page>
-        <PageTitle title="Ойындар" />
+        <PageTitle title={t('nav.games')} />
 
         {isTeacher ? (
           <>
             <ButtonLink to="/teacher/games">
               <PlusIcon size={18} />
-              Сыныпқа бөлме ашу
+              {t('games.create.classTitle')}
             </ButtonLink>
-            <Banner tone="info">Мұғалім бөлмені сыныпқа ашады және ойынды проектордан көрсетеді. Мұғалім өзі ойнамайды.</Banner>
+            <Banner tone="info">{t('games.home.teacherNote')}</Banner>
           </>
         ) : (
           <>
             <div className="grid grid-cols-2 gap-2">
               <ButtonLink to="/games/new" size="lg" className="text-[15px]">
                 <PlusIcon size={18} />
-                Бөлме ашу
+                {t('games.create.title')}
               </ButtonLink>
               <Button variant="secondary" className="text-[15px]" aria-expanded={codeOpen} onClick={() => setCodeOpen((v) => !v)}>
-                Кодпен кіру
+                {t('games.home.joinCode')}
               </Button>
             </div>
 
@@ -211,7 +218,7 @@ export default function GamesHomePage() {
               <form onSubmit={join} className="flex items-end gap-2">
                 <div className="flex flex-1 flex-col gap-1.5">
                   <label htmlFor="room-code" className="text-sm font-semibold">
-                    Бөлме коды
+                    {t('games.roomCode')}
                   </label>
                   <input
                     id="room-code"
@@ -230,7 +237,7 @@ export default function GamesHomePage() {
                   />
                 </div>
                 <Button type="submit" full={false} className="px-[18px] text-[15px]" disabled={code.length !== 6} loading={joining}>
-                  Кіру
+                  {t('games.home.enter')}
                 </Button>
               </form>
             ) : null}
@@ -240,25 +247,25 @@ export default function GamesHomePage() {
 
         {mine.isError ? <ErrorNote error={mine.error} onRetry={() => mine.refetch()} /> : null}
         {active.length ? (
-          <Section label="Ашық бөлмелер">
+          <Section label={t('games.home.openRooms')}>
             <div className="flex flex-col overflow-hidden rounded-2xl border border-bl-line bg-white [&>*+*]:border-t [&>*+*]:border-bl-soft">
               {active.map((r) => (
                 <div key={r.room_id} className="flex items-center gap-3 px-3.5 py-3">
                   <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <span className="flex items-center gap-2 text-[15px] font-semibold">
                       {GAME_TITLE[r.game_type]}
-                      {r.is_host ? <Badge>Мен ашқан</Badge> : null}
+                      {r.is_host ? <Badge>{t('games.home.mine')}</Badge> : null}
                     </span>
                     <span className="text-[13px] text-bl-ink2">
                       {r.join_code ? `${r.join_code} · ` : ''}
-                      {r.players} ойыншы · {STATUS_LABEL[r.status]}
+                      {t('games.home.roomMeta', { n: r.players, status: STATUS_LABEL[r.status] })}
                     </span>
                   </span>
                   <Link
                     to={isTeacher && r.is_host ? `/teacher/games/${r.room_id}` : `/games/rooms/${r.room_id}`}
                     className="flex h-11 items-center justify-center rounded-xl bg-bl-btn px-4 text-sm font-semibold text-white no-underline"
                   >
-                    Кіру
+                    {t('games.home.enter')}
                   </Link>
                 </div>
               ))}
@@ -267,7 +274,7 @@ export default function GamesHomePage() {
         ) : null}
 
         {!isTeacher ? (
-          <Section label="Ойын таңдау">
+          <Section label={t('games.home.pick')}>
             <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-3">
               {VISIBLE_CARDS.map((card) => (
                 <Link
@@ -282,15 +289,15 @@ export default function GamesHomePage() {
                   {card.art}
                   <span className="flex min-w-0 flex-col gap-1">
                     <span className="text-base font-semibold">{GAME_TITLE[card.type]}</span>
-                    <span className="text-[13px] leading-[1.4] text-bl-ink2">{card.text}</span>
+                    <span className="text-[13px] leading-[1.4] text-bl-ink2">{t(card.text)}</span>
                     {card.type === 'baige' && record.data?.best_score != null ? (
-                      <span className="text-xs font-semibold text-bl-ink3">Жеке рекорд: {record.data.best_score} ұпай</span>
+                      <span className="text-xs font-semibold text-bl-ink3">{t('games.home.record', { n: record.data.best_score })}</span>
                     ) : null}
                   </span>
                 </Link>
               ))}
             </div>
-            <p className="m-0 text-[13px] leading-[1.45] text-bl-ink2">Шашки мен Теңіз шайқасында қарсылас табылмаса, ботпен ойнауға болады.</p>
+            <p className="m-0 text-[13px] leading-[1.45] text-bl-ink2">{t('games.home.botNote')}</p>
           </Section>
         ) : null}
       </Page>

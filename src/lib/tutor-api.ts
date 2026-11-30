@@ -5,7 +5,8 @@
 import { useMemo } from 'react';
 
 import { getAiApiBaseUrl } from '@/lib/ai-api';
-import { langHeaders } from '@/lib/locale';
+import { intlLocale, tr } from '@/i18n';
+import { getLocale, langHeaders } from '@/lib/locale';
 import { useAuth } from '@/lib/auth-context';
 
 export const MAX_TUTOR_MESSAGE_CHARS = 2000;
@@ -52,7 +53,7 @@ function parseError(status: number, raw: string): TutorApiError {
   }
   const detail = typeof body?.detail === 'string' ? body.detail : undefined;
   return new TutorApiError(
-    body?.error?.message ?? detail ?? 'Сұраныс орындалмады.',
+    body?.error?.message ?? detail ?? tr('common.requestFailed'),
     status,
     body?.error?.code ?? 'HTTP_ERROR',
     body?.error?.details ?? {},
@@ -60,7 +61,7 @@ function parseError(status: number, raw: string): TutorApiError {
 }
 
 async function request<T>(token: string | undefined, path: string, init: RequestInit = {}): Promise<T> {
-  if (!token) throw new TutorApiError('Тьюторға кіру үшін жүйеге кіріңіз.', 401, 'UNAUTHENTICATED');
+  if (!token) throw new TutorApiError(tr('tutor.signIn'), 401, 'UNAUTHENTICATED');
   let response: Response;
   try {
     response = await fetch(`${getAiApiBaseUrl()}${PREFIX}${path}`, {
@@ -74,7 +75,7 @@ async function request<T>(token: string | undefined, path: string, init: Request
       },
     });
   } catch {
-    throw new TutorApiError('Серверге қосылу мүмкін болмады. Интернетті тексеріңіз.', 0, 'NETWORK');
+    throw new TutorApiError(tr('common.network'), 0, 'NETWORK');
   }
   const text = await response.text();
   if (!response.ok) throw parseError(response.status, text);
@@ -101,7 +102,7 @@ async function streamMessage(
   clientRequestId: string,
   signal?: AbortSignal,
 ): Promise<void> {
-  if (!token) throw new TutorApiError('Тьюторға кіру үшін жүйеге кіріңіз.', 401, 'UNAUTHENTICATED');
+  if (!token) throw new TutorApiError(tr('tutor.signIn'), 401, 'UNAUTHENTICATED');
   let response: Response;
   try {
     response = await fetch(`${getAiApiBaseUrl()}${PREFIX}/conversations/${conversationId}/messages`, {
@@ -117,7 +118,7 @@ async function streamMessage(
     });
   } catch (err) {
     if ((err as Error).name === 'AbortError') return;
-    throw new TutorApiError('Серверге қосылу мүмкін болмады. Интернетті тексеріңіз.', 0, 'NETWORK');
+    throw new TutorApiError(tr('common.network'), 0, 'NETWORK');
   }
   if (!response.ok || !response.body) throw parseError(response.status, await response.text());
 
@@ -145,7 +146,7 @@ async function streamMessage(
     else if (name === 'error') {
       callbacks.onError(
         new TutorApiError(
-          typeof payload.message === 'string' ? payload.message : 'Тьютор жауабында қате шықты.',
+          typeof payload.message === 'string' ? payload.message : tr('tutor.replyError'),
           503,
           typeof payload.code === 'string' ? payload.code : 'STREAM_ERROR',
         ),
@@ -215,5 +216,5 @@ export const tutorKeys = {
 
 export function formatBlockedUntil(value: string | null): string {
   if (!value) return '';
-  return new Date(value).toLocaleTimeString('kk-KZ', { hour: '2-digit', minute: '2-digit' });
+  return new Date(value).toLocaleTimeString(intlLocale(getLocale()), { hour: '2-digit', minute: '2-digit' });
 }
