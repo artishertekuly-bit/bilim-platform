@@ -2,7 +2,9 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 
+import LanguageSwitcher from '@/components/bl/LanguageSwitcher';
 import { Banner, BareScreen, Button, Field, OrDivider, PasswordInput, TextInput, TopBar } from '@/components/bl/ui';
+import { useT } from '@/i18n';
 import { useAuth } from '@/lib/auth-context';
 import { authErrorText } from '@/pages/auth/authText';
 
@@ -19,6 +21,7 @@ function safeNext(state: FromState): string {
 
 export default function LoginPage() {
   const { login, loginWithGoogle } = useAuth();
+  const { t } = useT();
   const navigate = useNavigate();
   const location = useLocation();
   const state = location.state as FromState;
@@ -45,7 +48,7 @@ export default function LoginPage() {
       }
       navigate(safeNext(state), { replace: true });
     } catch (err) {
-      const text = authErrorText(err, 'Кіру мүмкін болмады. Қайталап көріңіз.');
+      const text = authErrorText(err, t('auth.err.login'));
       if (err instanceof Error && err.message.toLowerCase().includes('email not confirmed')) setNeedsCode(true);
       else setError(text);
     } finally {
@@ -59,32 +62,32 @@ export default function LoginPage() {
     try {
       await loginWithGoogle();
     } catch (err) {
-      setError(authErrorText(err, 'Google арқылы кіру мүмкін болмады.'));
+      setError(authErrorText(err, t('auth.err.google')));
       setGoogleBusy(false);
     }
   };
 
   return (
     <BareScreen
-      header={<TopBar back="/" backLabel="Басты бетке оралу" />}
+      header={<TopBar back="/" backLabel={t('auth.backHome')} right={<LanguageSwitcher compact />} />}
       footer={
         <>
           <Button type="submit" form="login-form" disabled={!ready} loading={busy}>
-            {busy ? 'Кіруде…' : 'Кіру'}
+            {busy ? t('auth.loggingIn') : t('auth.login')}
           </Button>
           <Link to="/register" className="flex min-h-11 items-center justify-center text-sm text-bl-ink3 no-underline">
-            Аккаунтыңыз жоқ па?&nbsp;<span className="font-semibold text-bl-ink underline">Тіркелу</span>
+            {t('auth.noAccount')}&nbsp;<span className="font-semibold text-bl-ink underline">{t('auth.register')}</span>
           </Link>
         </>
       }
     >
       <form id="login-form" noValidate onSubmit={submit} className="flex flex-col gap-[18px] px-5 pb-5 pt-1">
-        <h1 className="m-0 text-[28px] font-bold leading-[1.15] tracking-[-0.02em]">Кіру</h1>
+        <h1 className="m-0 text-[28px] font-bold leading-[1.15] tracking-[-0.02em]">{t('auth.login')}</h1>
 
         {state?.info ? <Banner tone="info">{state.info}</Banner> : null}
 
         <Button variant="secondary" onClick={google} loading={googleBusy}>
-          Google арқылы кіру
+          {t('auth.google')}
         </Button>
         <OrDivider />
 
@@ -105,7 +108,7 @@ export default function LoginPage() {
 
         <div className="flex flex-col gap-2">
           <label htmlFor="login-password" className="text-sm font-semibold">
-            Құпиясөз
+            {t('auth.password')}
           </label>
           <PasswordInput
             id="login-password"
@@ -117,7 +120,7 @@ export default function LoginPage() {
             }}
           />
           <Link to="/forgot-password" state={{ email }} className="flex min-h-11 items-center self-start text-sm font-semibold text-bl-ink">
-            Құпиясөзді ұмыттыңыз ба?
+            {t('auth.forgot')}
           </Link>
         </div>
 
@@ -129,9 +132,9 @@ export default function LoginPage() {
         {needsCode ? (
           <Banner tone="warn">
             <span className="flex flex-col items-start gap-2">
-              Email әлі расталмаған. Поштаға келген 6 таңбалы кодты енгізіңіз.
+              {t('auth.notConfirmed')}
               <Link to="/verify-email" state={{ email: email.trim() }} className="font-semibold text-bl-warntext underline">
-                Кодты енгізу
+                {t('auth.enterCode')}
               </Link>
             </span>
           </Banner>

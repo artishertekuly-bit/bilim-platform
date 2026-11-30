@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 
 import { Banner, BareScreen, Button, Field, OrDivider, Segmented, TextInput, TopBar } from '@/components/bl/ui';
+import { useT } from '@/i18n';
 import type { PublicRole } from '@/lib/auth-context';
 import { useAuth } from '@/lib/auth-context';
 import { MIN_PASSWORD, authErrorText, isEmailLike } from '@/pages/auth/authText';
@@ -13,6 +14,7 @@ const RESEND_SECONDS = 60;
 
 export default function RegisterPage({ initialStep = 'form' }: { initialStep?: 'form' | 'code' }) {
   const { register, loginWithGoogle, verifyEmailOtp, resendSignupOtp } = useAuth();
+  const { t } = useT();
   const navigate = useNavigate();
   const location = useLocation();
   const incomingEmail = (location.state as { email?: string } | null)?.email ?? '';
@@ -59,7 +61,7 @@ export default function RegisterPage({ initialStep = 'form' }: { initialStep?: '
         navigate(nextPath, { replace: true });
       }
     } catch (err) {
-      setError(authErrorText(err, 'Тіркелу мүмкін болмады. Қайталап көріңіз.'));
+      setError(authErrorText(err, t('auth.err.register')));
     } finally {
       setBusy(false);
     }
@@ -74,7 +76,7 @@ export default function RegisterPage({ initialStep = 'form' }: { initialStep?: '
       const verified = await verifyEmailOtp(email.trim(), otp);
       navigate(verified?.role === 'parent' || role === 'parent' ? '/parent/link' : '/onboarding', { replace: true });
     } catch (err) {
-      setError(authErrorText(err, 'Кодты растау мүмкін болмады.'));
+      setError(authErrorText(err, t('auth.err.code')));
     } finally {
       setBusy(false);
     }
@@ -87,7 +89,7 @@ export default function RegisterPage({ initialStep = 'form' }: { initialStep?: '
     try {
       await resendSignupOtp(email.trim());
       setLeft(RESEND_SECONDS);
-      setInfo('Жаңа код жіберілді.');
+      setInfo(t('auth.codeSent'));
     } catch (err) {
       setError(authErrorText(err));
     }
@@ -99,7 +101,7 @@ export default function RegisterPage({ initialStep = 'form' }: { initialStep?: '
     try {
       await loginWithGoogle(role);
     } catch (err) {
-      setError(authErrorText(err, 'Google арқылы тіркелу мүмкін болмады.'));
+      setError(authErrorText(err, t('auth.err.googleRegister')));
       setGoogleBusy(false);
     }
   };
@@ -108,7 +110,7 @@ export default function RegisterPage({ initialStep = 'form' }: { initialStep?: '
     <TopBar
       back={step === 'form' ? '/' : undefined}
       onBack={step === 'code' && initialStep === 'form' ? () => setStep('form') : undefined}
-      backLabel={step === 'form' ? 'Басты бетке оралу' : 'Деректерге оралу'}
+      backLabel={step === 'form' ? t('auth.backHome') : t('auth.backData')}
       right={initialStep === 'form' ? <span className="text-sm text-bl-ink2">{step === 'form' ? '1 / 2' : '2 / 2'}</span> : undefined}
     />
   );
@@ -116,19 +118,20 @@ export default function RegisterPage({ initialStep = 'form' }: { initialStep?: '
   if (step === 'code') {
     return (
       <BareScreen
-        header={initialStep === 'code' ? <TopBar back="/login" backLabel="Кіруге оралу" /> : header}
+        header={initialStep === 'code' ? <TopBar back="/login" backLabel={t('auth.backLogin')} /> : header}
         footer={
           <Button type="submit" form="otp-form" disabled={!otpReady} loading={busy}>
-            {busy ? 'Тексерілуде…' : 'Растау'}
+            {busy ? t('auth.checking') : t('auth.confirm')}
           </Button>
         }
       >
         <form id="otp-form" noValidate onSubmit={submitCode} className="flex flex-col gap-[18px] px-5 pb-5 pt-1">
           <div className="flex flex-col gap-1.5">
-            <h1 className="m-0 text-[26px] font-bold leading-[1.2] tracking-[-0.02em]">Поштаңызды растаңыз</h1>
+            <h1 className="m-0 text-[26px] font-bold leading-[1.2] tracking-[-0.02em]">{t('auth.confirmMail')}</h1>
             <p className="m-0 text-[15px] leading-[1.45] text-bl-ink2">
-              {incomingEmail || initialStep === 'form' ? `${email} адресіне` : 'Поштаңызға'} 6 таңбалы код жібердік. Хат келмесе, «Спам»
-              қалтасын тексеріңіз.
+              {t('auth.codeSentTo', {
+                target: incomingEmail || initialStep === 'form' ? t('auth.toAddress', { email }) : t('auth.toMailbox'),
+              })}
             </p>
           </div>
 
@@ -140,7 +143,7 @@ export default function RegisterPage({ initialStep = 'form' }: { initialStep?: '
 
           <div className="flex flex-col gap-2">
             <label htmlFor="otp-code" className="text-sm font-semibold">
-              Код
+              {t('auth.code')}
             </label>
             <TextInput
               id="otp-code"
@@ -168,11 +171,11 @@ export default function RegisterPage({ initialStep = 'form' }: { initialStep?: '
 
           {left > 0 ? (
             <span className="text-sm text-bl-ink2" aria-live="polite">
-              Кодты қайта жіберу · 0:{String(left).padStart(2, '0')}
+              {t('auth.resendIn', { s: String(left).padStart(2, '0') })}
             </span>
           ) : (
             <Button variant="secondary" size="sm" full={false} className="self-start" onClick={resend} disabled={!isEmailLike(email)}>
-              Кодты қайта жіберу
+              {t('auth.resend')}
             </Button>
           )}
         </form>
@@ -186,43 +189,41 @@ export default function RegisterPage({ initialStep = 'form' }: { initialStep?: '
       footer={
         <>
           <Button type="submit" form="register-form" disabled={!formReady} loading={busy}>
-            {busy ? 'Тіркелуде…' : 'Тіркелу'}
+            {busy ? t('auth.registering') : t('auth.register')}
           </Button>
           <Link to="/login" className="flex min-h-11 items-center justify-center text-sm text-bl-ink3 no-underline">
-            Аккаунтыңыз бар ма?&nbsp;<span className="font-semibold text-bl-ink underline">Кіру</span>
+            {t('auth.hasAccount')}&nbsp;<span className="font-semibold text-bl-ink underline">{t('auth.login')}</span>
           </Link>
         </>
       }
     >
       <form id="register-form" noValidate onSubmit={submitForm} className="flex flex-col gap-[18px] px-5 pb-5 pt-1">
         <div className="flex flex-col gap-1.5">
-          <h1 className="m-0 text-[28px] font-bold leading-[1.15] tracking-[-0.02em]">Тіркелу</h1>
+          <h1 className="m-0 text-[28px] font-bold leading-[1.15] tracking-[-0.02em]">{t('auth.register')}</h1>
           <p className="m-0 text-[15px] leading-[1.45] text-bl-ink2">
-            {role === 'parent'
-              ? 'Ата-ана аккаунты ашылады. Кейін баланың email-і арқылы байланыс сұрайсыз, бала растайды.'
-              : 'Оқушы аккаунты ашылады. Мұғалім болсаңыз, тіркелген соң «Баптаулар → Басқарма» бетінде басқарма кодын енгізіңіз.'}
+            {role === 'parent' ? t('auth.hint.parent') : t('auth.hint.student')}
           </p>
         </div>
 
         <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
-          <legend className="mb-2 p-0 text-sm font-semibold">Мен</legend>
+          <legend className="mb-2 p-0 text-sm font-semibold">{t('auth.me')}</legend>
           <Segmented<PublicRole>
-            label="Аккаунт түрі"
+            label={t('auth.accountType')}
             value={role}
             onChange={setRole}
             options={[
-              { id: 'student', label: 'Оқушымын' },
-              { id: 'parent', label: 'Ата-анамын' },
+              { id: 'student', label: t('auth.iStudent') },
+              { id: 'parent', label: t('auth.iParent') },
             ]}
           />
         </fieldset>
 
         <Button variant="secondary" onClick={google} loading={googleBusy}>
-          Google арқылы жалғастыру
+          {t('auth.googleContinue')}
         </Button>
         <OrDivider />
 
-        <Field label="Аты-жөніңіз" htmlFor="reg-name">
+        <Field label={t('auth.fullName')} htmlFor="reg-name">
           <TextInput
             id="reg-name"
             type="text"
@@ -249,7 +250,7 @@ export default function RegisterPage({ initialStep = 'form' }: { initialStep?: '
         </Field>
         <div className="flex flex-col gap-2">
           <label htmlFor="reg-password" className="text-sm font-semibold">
-            Құпиясөз
+            {t('auth.password')}
           </label>
           <TextInput
             id="reg-password"
@@ -263,7 +264,7 @@ export default function RegisterPage({ initialStep = 'form' }: { initialStep?: '
             id="reg-password-hint"
             className={cn('text-[13px]', password.length > 0 && !pwOk ? 'font-semibold text-bl-danger' : 'text-bl-ink2')}
           >
-            {password.length === 0 || pwOk ? `Кемінде ${MIN_PASSWORD} таңба` : `Тағы ${MIN_PASSWORD - password.length} таңба керек`}
+            {password.length === 0 || pwOk ? t('auth.minChars', { n: MIN_PASSWORD }) : t('auth.moreChars', { n: MIN_PASSWORD - password.length })}
           </span>
         </div>
 

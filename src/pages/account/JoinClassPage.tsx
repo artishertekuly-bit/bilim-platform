@@ -5,6 +5,7 @@ import AppShell from '@/components/bl/AppShell';
 import JoinClassPanel from '@/components/bl/JoinClassPanel';
 import { CheckIcon } from '@/components/bl/icons';
 import { Banner, Button, ButtonLink, Page, TopBar } from '@/components/bl/ui';
+import { useT } from '@/i18n';
 import type { ClassPreview } from '@/lib/classes-api';
 
 type Detector = { detect: (src: CanvasImageSource) => Promise<{ rawValue: string }[]> };
@@ -17,6 +18,8 @@ function barcodeDetector(): DetectorCtor | null {
 
 function QrScanner({ onCode, onClose }: { onCode: (code: string) => void; onClose: () => void }) {
   const video = useRef<HTMLVideoElement>(null);
+  const { t } = useT();
+  const deniedText = t('join.cameraDenied');
   const [error, setError] = useState<string | null>(null);
   const onCodeRef = useRef(onCode);
   onCodeRef.current = onCode;
@@ -51,12 +54,13 @@ function QrScanner({ onCode, onClose }: { onCode: (code: string) => void; onClos
         };
         timer = window.setTimeout(tick, 350);
       })
-      .catch(() => setError('Камераға рұқсат берілмеді. Кодты қолмен енгізіңіз.'));
+      .catch(() => setError(deniedText));
     return () => {
       stopped = true;
       window.clearTimeout(timer);
       stream?.getTracks().forEach((t) => t.stop());
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- камера тек бір рет ашылады
   }, []);
 
   return (
@@ -64,10 +68,10 @@ function QrScanner({ onCode, onClose }: { onCode: (code: string) => void; onClos
       {error ? (
         <Banner tone="warn">{error}</Banner>
       ) : (
-        <video ref={video} muted playsInline aria-label="QR-кодты камераға көрсетіңіз" className="aspect-square w-full rounded-2xl bg-black object-cover" />
+        <video ref={video} muted playsInline aria-label={t('join.cameraAria')} className="aspect-square w-full rounded-2xl bg-black object-cover" />
       )}
       <Button variant="secondary" size="md" onClick={onClose}>
-        Сканерлеуді тоқтату
+        {t('join.stopScan')}
       </Button>
     </div>
   );
@@ -75,13 +79,14 @@ function QrScanner({ onCode, onClose }: { onCode: (code: string) => void; onClos
 
 export default function JoinClassPage() {
   const [joined, setJoined] = useState<ClassPreview | null>(null);
+  const { t } = useT();
   const [scanning, setScanning] = useState(false);
   const [scanned, setScanned] = useState<string | null>(null);
   const canScan = Boolean(barcodeDetector()) && Boolean(navigator.mediaDevices?.getUserMedia);
 
   return (
     <AppShell nav={false}>
-      <TopBar back="/profile" backLabel="Профильге оралу" title="Сыныпқа қосылу" />
+      <TopBar back="/profile" backLabel={t('settings.backToProfile')} title={t('join.title')} />
       <Page className="gap-4 pt-3">
         {joined ? (
           <>
@@ -89,22 +94,21 @@ export default function JoinClassPage() {
               <span aria-hidden="true" className="flex h-14 w-14 items-center justify-center rounded-full bg-bl-okbg text-bl-oktext">
                 <CheckIcon size={28} />
               </span>
-              <h1 className="m-0 text-[22px] font-bold">Сыныпқа қосылдыңыз</h1>
+              <h1 className="m-0 text-[22px] font-bold">{t('join.done')}</h1>
               <span className="text-[15px] font-semibold">
                 {joined.title} · {joined.teacher_name}
               </span>
               <p className="m-0 text-[15px] leading-normal text-bl-ink3">
-                Енді мұғалім {joined.subject} бойынша емтихан нәтижелеріңізді көреді және сізбен чатта жазыса алады. Тьютормен
-                диалогтарыңыз жеке болып қалады: мұғалімге тек қауіпсіздік ережесін бұзған хабарлама жіберіледі.
+                {t('join.doneText', { subject: joined.subject })}
               </p>
             </section>
-            <ButtonLink to="/profile">Профильге оралу</ButtonLink>
+            <ButtonLink to="/profile">{t('settings.backToProfile')}</ButtonLink>
           </>
         ) : (
           <>
             <div className="flex flex-col gap-1.5">
-              <h1 className="m-0 text-[22px] font-bold leading-[1.3]">Мұғалім берген кодты енгізіңіз</h1>
-              <p className="m-0 text-[15px] leading-[1.45] text-bl-ink2">Код 6 таңбадан тұрады. Оны мұғалім сабақта немесе хабарламада береді.</p>
+              <h1 className="m-0 text-[22px] font-bold leading-[1.3]">{t('join.enterCode')}</h1>
+              <p className="m-0 text-[15px] leading-[1.45] text-bl-ink2">{t('join.codeHint')}</p>
             </div>
             {scanning ? (
               <QrScanner
@@ -123,10 +127,10 @@ export default function JoinClassPage() {
                   <path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3" />
                   <path d="M8 12h8" />
                 </svg>
-                QR-кодты сканерлеу
+                {t('join.scan')}
               </Button>
             ) : null}
-            <p className="m-0 text-sm text-bl-ink2">Код жоқ па? Мұғаліміңізден сұраңыз.</p>
+            <p className="m-0 text-sm text-bl-ink2">{t('join.noCode')}</p>
           </>
         )}
       </Page>

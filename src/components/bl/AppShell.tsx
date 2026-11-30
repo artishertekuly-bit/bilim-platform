@@ -5,13 +5,15 @@ import { Link, useLocation } from 'react-router-dom';
 
 import { LogoMark } from '@/components/bl/icons';
 import { NAV, type NavItem } from '@/components/bl/nav';
+import { useT } from '@/i18n';
 import { useAuth } from '@/lib/auth-context';
 import { cn } from '@/lib/utils';
 
 function BottomNav({ items, pathname }: { items: NavItem[]; pathname: string }) {
+  const { t } = useT();
   return (
     <nav
-      aria-label="Негізгі мәзір"
+      aria-label={t('common.mainMenu')}
       className="sticky bottom-0 z-20 grid border-t border-bl-line bg-white px-2 pb-[max(18px,env(safe-area-inset-bottom))] pt-1.5 lg:hidden"
       style={{ gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }}
     >
@@ -31,7 +33,7 @@ function BottomNav({ items, pathname }: { items: NavItem[]; pathname: string }) 
             <span className={cn('flex h-7 w-14 items-center justify-center rounded-full', on && 'bg-bl-soft')}>
               <Icon size={22} />
             </span>
-            <span className="max-w-full truncate px-0.5">{item.label}</span>
+            <span className="max-w-full truncate px-0.5">{t(item.labelKey)}</span>
           </Link>
         );
       })}
@@ -40,9 +42,10 @@ function BottomNav({ items, pathname }: { items: NavItem[]; pathname: string }) 
 }
 
 function SideRail({ items, pathname }: { items: NavItem[]; pathname: string }) {
+  const { t } = useT();
   return (
     <nav
-      aria-label="Негізгі мәзір"
+      aria-label={t('common.mainMenu')}
       className="sticky top-0 hidden h-[100dvh] w-[240px] flex-none flex-col gap-1 border-r border-bl-line bg-white px-4 py-6 lg:flex"
     >
       <div className="flex items-center gap-2.5 px-2 pb-5">
@@ -65,7 +68,7 @@ function SideRail({ items, pathname }: { items: NavItem[]; pathname: string }) {
             )}
           >
             <Icon size={22} />
-            {item.label}
+            {t(item.labelKey)}
           </Link>
         );
       })}

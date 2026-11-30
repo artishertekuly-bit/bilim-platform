@@ -15,6 +15,7 @@ import { Link, type LinkProps } from 'react-router-dom';
 
 import { AlertIcon, BackIcon, CheckIcon, ChevronIcon, CloseIcon } from '@/components/bl/icons';
 import { buttonClass, type ButtonSize, type ButtonVariant } from '@/components/bl/styles';
+import { useT } from '@/i18n';
 import { cn } from '@/lib/utils';
 
 /* ───────── Экран қаңқасы ───────── */
@@ -70,7 +71,7 @@ export function Page({ children, className, wide }: { children: ReactNode; class
 
 export function TopBar({
   back,
-  backLabel = 'Артқа',
+  backLabel,
   onBack,
   title,
   right,
@@ -83,6 +84,8 @@ export function TopBar({
   right?: ReactNode;
   dark?: boolean;
 }) {
+  const { t } = useT();
+  backLabel = backLabel ?? t('common.back');
   const iconCls = cn(
     'flex h-11 w-11 flex-none items-center justify-center rounded-xl no-underline',
     dark ? 'text-white hover:bg-white/10' : 'text-bl-ink hover:bg-bl-soft',
@@ -106,7 +109,9 @@ export function TopBar({
   );
 }
 
-export function CloseLink({ to, label = 'Жабу' }: { to: string; label?: string }) {
+export function CloseLink({ to, label }: { to: string; label?: string }) {
+  const { t } = useT();
+  label = label ?? t('common.close');
   return (
     <Link
       to={to}
@@ -243,6 +248,7 @@ export const TextArea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<H
 export const PasswordInput = forwardRef<HTMLInputElement, Omit<InputHTMLAttributes<HTMLInputElement>, 'type'>>(
   function PasswordInput({ className, ...rest }, ref) {
     const [shown, setShown] = useState(false);
+    const { t } = useT();
     return (
       <div className="flex gap-2">
         <input ref={ref} type={shown ? 'text' : 'password'} className={cn(fieldCls, 'min-w-0 flex-1', className)} {...rest} />
@@ -250,10 +256,10 @@ export const PasswordInput = forwardRef<HTMLInputElement, Omit<InputHTMLAttribut
           type="button"
           onClick={() => setShown((v) => !v)}
           aria-pressed={shown}
-          aria-label={shown ? 'Құпиясөзді жасыру' : 'Құпиясөзді көрсету'}
+          aria-label={shown ? t('common.hidePassword') : t('common.showPassword')}
           className="h-[52px] flex-none rounded-[14px] border border-bl-field bg-white px-3.5 text-sm font-semibold text-bl-ink"
         >
-          {shown ? 'Жасыру' : 'Көрсету'}
+          {shown ? t('common.hide') : t('common.show')}
         </button>
       </div>
     );
@@ -264,7 +270,9 @@ export function Select({ className, ...rest }: SelectHTMLAttributes<HTMLSelectEl
   return <select className={cn(fieldCls, 'appearance-auto pr-3 text-[15px] font-medium', className)} {...rest} />;
 }
 
-export function OrDivider({ children = 'немесе' }: { children?: ReactNode }) {
+export function OrDivider({ children }: { children?: ReactNode }) {
+  const { t } = useT();
+  children = children ?? t('common.or');
   return (
     <div aria-hidden="true" className="flex items-center gap-3 text-[13px] text-bl-ink2">
       <span className="h-px flex-1 bg-bl-line" />
@@ -572,7 +580,7 @@ export function ConfirmSheet({
   title,
   description,
   confirmLabel,
-  cancelLabel = 'Болдырмау',
+  cancelLabel,
   onConfirm,
   busy,
   destructive = true,
@@ -590,6 +598,8 @@ export function ConfirmSheet({
   /** Қай батырма негізгі (қара): әдепкіде — «Болдырмау», қауіпсіз әрекетте — растау. */
   primary?: 'cancel' | 'confirm';
 }) {
+  const { t } = useT();
+  cancelLabel = cancelLabel ?? t('common.cancel');
   if (primary === 'confirm') {
     return (
       <Sheet open={open} onClose={onClose} title={title} description={description}>
@@ -620,7 +630,9 @@ export function Skeleton({ className }: { className?: string }) {
   return <span aria-hidden="true" className={cn('block animate-pulse rounded-2xl bg-bl-soft', className)} />;
 }
 
-export function LoadingBlock({ label = 'Жүктелуде…', rows = 3 }: { label?: string; rows?: number }) {
+export function LoadingBlock({ label, rows = 3 }: { label?: string; rows?: number }) {
+  const { t } = useT();
+  label = label ?? t('common.loading');
   return (
     <div className="flex flex-col gap-3" aria-busy="true" aria-live="polite">
       <Skeleton className="h-5 w-2/3 rounded-md" />
@@ -674,14 +686,15 @@ export function EmptyNote({ children }: { children: ReactNode }) {
 }
 
 export function ErrorNote({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
-  const message = error instanceof Error ? error.message : 'Бірдеңе дұрыс болмады. Сәлден кейін қайталап көріңіз.';
+  const { t } = useT();
+  const message = error instanceof Error ? error.message : t('common.genericError');
   return (
     <Banner tone="bad" icon>
       <span className="flex flex-col items-start gap-2">
         {message}
         {onRetry ? (
           <button type="button" onClick={onRetry} className="min-h-9 border-0 bg-transparent p-0 text-sm font-semibold text-bl-badtext underline">
-            Қайталау
+            {t('common.retry')}
           </button>
         ) : null}
       </span>

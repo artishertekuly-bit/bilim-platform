@@ -15,11 +15,12 @@ import {
   TutorIcon,
   UsersIcon,
 } from '@/components/bl/icons';
+import type { MessageKey } from '@/i18n';
 import type { UserRole } from '@/lib/auth-context';
 
 export type NavItem = {
   to: string;
-  label: string;
+  labelKey: MessageKey;   // D103: мәтін — i18n сөздігінен (src/i18n/messages/nav.ts)
   icon: ComponentType<{ size?: number }>;
   match: (path: string) => boolean;
 };
@@ -31,13 +32,13 @@ const starts =
 
 export const NAV: Record<UserRole, NavItem[]> = {
   student: [
-    { to: '/ai-tutor', label: 'Тьютор', icon: TutorIcon, match: starts('/ai-tutor') },
-    { to: '/exam', label: 'Емтихан', icon: ExamIcon, match: (p) => starts('/exam')(p) && !p.startsWith('/exam/profile') },
-    { to: '/games', label: 'Ойындар', icon: GamesIcon, match: starts('/games') },
-    { to: '/lessons', label: 'Сабақтар', icon: LessonsIcon, match: starts('/lessons', '/lab') },
+    { to: '/ai-tutor', labelKey: 'nav.tutor', icon: TutorIcon, match: starts('/ai-tutor') },
+    { to: '/exam', labelKey: 'nav.exam', icon: ExamIcon, match: (p) => starts('/exam')(p) && !p.startsWith('/exam/profile') },
+    { to: '/games', labelKey: 'nav.games', icon: GamesIcon, match: starts('/games') },
+    { to: '/lessons', labelKey: 'nav.lessons', icon: LessonsIcon, match: starts('/lessons', '/lab') },
     {
       to: '/profile',
-      label: 'Профиль',
+      labelKey: 'nav.profile',
       icon: ProfileIcon,
       match: starts('/profile', '/settings', '/notifications', '/classes', '/chat', '/exam/profile'),
     },
@@ -45,46 +46,46 @@ export const NAV: Record<UserRole, NavItem[]> = {
   teacher: [
     {
       to: '/teacher',
-      label: 'Панель',
+      labelKey: 'nav.panel',
       icon: PanelIcon,
       match: (p) =>
         p === '/teacher' || starts('/teacher/classes', '/teacher/students', '/teacher/games', '/settings', '/games', '/notifications')(p),
     },
-    { to: '/teacher/review', label: 'Растау', icon: ReviewIcon, match: starts('/teacher/review', '/teacher/grades') },
+    { to: '/teacher/review', labelKey: 'nav.review', icon: ReviewIcon, match: starts('/teacher/review', '/teacher/grades') },
     // D93: мұғалім де тақырып жазып, емтихан тапсырмаларын құра алады.
-    { to: '/exam', label: 'Емтихан', icon: ExamIcon, match: starts('/exam') },
-    { to: '/teacher/lessons', label: 'Сабақтар', icon: LessonsIcon, match: starts('/teacher/lessons', '/lessons', '/lab') },
-    { to: '/chat', label: 'Чат', icon: ChatIcon, match: starts('/chat') },
+    { to: '/exam', labelKey: 'nav.exam', icon: ExamIcon, match: starts('/exam') },
+    { to: '/teacher/lessons', labelKey: 'nav.lessons', icon: LessonsIcon, match: starts('/teacher/lessons', '/lessons', '/lab') },
+    { to: '/chat', labelKey: 'nav.chat', icon: ChatIcon, match: starts('/chat') },
   ],
   parent: [
-    { to: '/parent', label: 'Балам', icon: ChildIcon, match: starts('/parent') },
-    { to: '/chat', label: 'Чат', icon: ChatIcon, match: starts('/chat') },
-    { to: '/settings', label: 'Баптаулар', icon: SettingsIcon, match: starts('/settings', '/notifications') },
+    { to: '/parent', labelKey: 'nav.child', icon: ChildIcon, match: starts('/parent') },
+    { to: '/chat', labelKey: 'nav.chat', icon: ChatIcon, match: starts('/chat') },
+    { to: '/settings', labelKey: 'nav.settings', icon: SettingsIcon, match: starts('/settings', '/notifications') },
   ],
   // Білім басқармасының әкімшісі (басшысы): тек өз басқармасының мұғалімдері мен оқушылары.
   head: [
-    { to: '/department', label: 'Басқарма', icon: PanelIcon, match: (p) => p === '/department' || p === '/dashboard' },
-    { to: '/department/teachers', label: 'Мұғалімдер', icon: UsersIcon, match: starts('/department/teachers') },
-    { to: '/department/students', label: 'Оқушылар', icon: ChildIcon, match: starts('/department/students') },
-    { to: '/manage-lessons', label: 'Модерация', icon: ShieldIcon, match: starts('/manage-lessons', '/lessons') },
-    { to: '/settings', label: 'Баптаулар', icon: SettingsIcon, match: starts('/settings', '/notifications') },
+    { to: '/department', labelKey: 'nav.department', icon: PanelIcon, match: (p) => p === '/department' || p === '/dashboard' },
+    { to: '/department/teachers', labelKey: 'nav.teachers', icon: UsersIcon, match: starts('/department/teachers') },
+    { to: '/department/students', labelKey: 'nav.students', icon: ChildIcon, match: starts('/department/students') },
+    { to: '/manage-lessons', labelKey: 'nav.moderation', icon: ShieldIcon, match: starts('/manage-lessons', '/lessons') },
+    { to: '/settings', labelKey: 'nav.settings', icon: SettingsIcon, match: starts('/settings', '/notifications') },
   ],
   // Платформа иесі (ішкі рөл атауы — admin).
   admin: [
-    { to: '/departments', label: 'Басқармалар', icon: PanelIcon, match: starts('/departments', '/dashboard') },
-    { to: '/manage-users', label: 'Пайдаланушылар', icon: UsersIcon, match: starts('/manage-users') },
-    { to: '/subjects', label: 'Пәндер', icon: LessonsIcon, match: starts('/subjects') },
-    { to: '/manage-lessons', label: 'Модерация', icon: ShieldIcon, match: starts('/manage-lessons', '/lessons') },
-    { to: '/settings', label: 'Баптаулар', icon: SettingsIcon, match: starts('/settings', '/notifications') },
+    { to: '/departments', labelKey: 'nav.departments', icon: PanelIcon, match: starts('/departments', '/dashboard') },
+    { to: '/manage-users', labelKey: 'nav.users', icon: UsersIcon, match: starts('/manage-users') },
+    { to: '/subjects', labelKey: 'nav.subjects', icon: LessonsIcon, match: starts('/subjects') },
+    { to: '/manage-lessons', labelKey: 'nav.moderation', icon: ShieldIcon, match: starts('/manage-lessons', '/lessons') },
+    { to: '/settings', labelKey: 'nav.settings', icon: SettingsIcon, match: starts('/settings', '/notifications') },
   ],
 };
 
-export const ROLE_TITLE: Record<UserRole, string> = {
-  student: 'Оқушы',
-  teacher: 'Мұғалім',
-  parent: 'Ата-ана',
-  head: 'Әкімші',
-  admin: 'Платформа иесі',
+export const ROLE_TITLE: Record<UserRole, MessageKey> = {
+  student: 'role.student',
+  teacher: 'role.teacher',
+  parent: 'role.parent',
+  head: 'role.head',
+  admin: 'role.admin',
 };
 
 export function homePathFor(role?: UserRole | null): string {

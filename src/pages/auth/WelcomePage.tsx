@@ -2,22 +2,25 @@
 import type { ComponentType } from 'react';
 
 import { ExamIcon, GamesIcon, LogoMark, TutorIcon } from '@/components/bl/icons';
+import LanguageSwitcher from '@/components/bl/LanguageSwitcher';
 import { BareScreen, ButtonLink } from '@/components/bl/ui';
+import { useT, type MessageKey } from '@/i18n';
 
-const FEATURES: { title: string; text: string; icon: ComponentType<{ size?: number }> }[] = [
-  { title: 'Тьютор', text: 'Оқулықтағы тақырыпты сұрақпен түсіндіреді. Баға қоймайды.', icon: TutorIcon },
-  { title: 'Емтихан', text: 'Білу, қолдану және пайымдау деңгейлерін бөлек тексереді.', icon: ExamIcon },
-  { title: 'Ойындар', text: 'Сұрақтары оқулықтан алынған бес ойын: сыныппен немесе ботпен.', icon: GamesIcon },
+const FEATURES: { title: MessageKey; text: MessageKey; icon: ComponentType<{ size?: number }> }[] = [
+  { title: 'nav.tutor', text: 'welcome.tutor', icon: TutorIcon },
+  { title: 'nav.exam', text: 'welcome.exam', icon: ExamIcon },
+  { title: 'nav.games', text: 'welcome.games', icon: GamesIcon },
 ];
 
 export default function WelcomePage() {
+  const { t } = useT();
   return (
     <BareScreen
       footer={
         <div className="flex flex-col gap-2.5 pb-1">
-          <ButtonLink to="/register">Тіркелу</ButtonLink>
+          <ButtonLink to="/register">{t('auth.register')}</ButtonLink>
           <ButtonLink to="/login" variant="secondary">
-            Кіру
+            {t('auth.login')}
           </ButtonLink>
         </div>
       }
@@ -28,12 +31,13 @@ export default function WelcomePage() {
             <LogoMark size={24} />
           </span>
           <span className="text-[26px] font-bold tracking-[-0.02em]">Bilim</span>
+          <LanguageSwitcher compact className="ml-auto" />
         </div>
 
         <div className="flex flex-col gap-2.5">
-          <h1 className="m-0 text-[30px] font-bold leading-[1.15] tracking-[-0.02em]">Оқулық бойынша оқу, емтихан және ойын</h1>
+          <h1 className="m-0 text-[30px] font-bold leading-[1.15] tracking-[-0.02em]">{t('welcome.title')}</h1>
           <p className="m-0 text-base leading-normal text-bl-ink2">
-            Сұрағыңызға оқулықтан түсіндіретін Тьютор, төрт деңгейлі емтихан және сыныптастармен ойындар бір қосымшада.
+            {t('welcome.text')}
           </p>
         </div>
 

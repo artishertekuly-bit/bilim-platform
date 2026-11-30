@@ -7,6 +7,8 @@ import { Link } from 'react-router-dom';
 import AppShell from '@/components/bl/AppShell';
 import { homePathFor } from '@/components/bl/nav';
 import { EmptyNote, ErrorNote, LoadingBlock, Page, Section, TopBar } from '@/components/bl/ui';
+import { intlLocale, useT, type MessageKey } from '@/i18n';
+import type { Locale } from '@/lib/locale';
 import { useAuth } from '@/lib/auth-context';
 import {
   listNotifications,
@@ -20,16 +22,22 @@ import {
 import { incomingParentRequests, platformKeys, respondParentLink } from '@/lib/platform-api';
 import { cn } from '@/lib/utils';
 
-const GROUP_TITLES = { today: 'Бүгін', week: 'Осы аптада', earlier: 'Ертерек' } as const;
+const GROUP_TITLES: Record<'today' | 'week' | 'earlier', MessageKey> = {
+  today: 'notif.today',
+  week: 'notif.week',
+  earlier: 'notif.earlier',
+};
 
-function timeOf(iso: string, group: keyof typeof GROUP_TITLES) {
+function timeOf(iso: string, group: keyof typeof GROUP_TITLES, locale: Locale) {
   const d = new Date(iso);
-  const hm = d.toLocaleTimeString('kk-KZ', { hour: '2-digit', minute: '2-digit' });
-  return group === 'today' ? hm : `${d.toLocaleDateString('kk-KZ', { day: 'numeric', month: 'short' })}, ${hm}`;
+  const tag = intlLocale(locale);
+  const hm = d.toLocaleTimeString(tag, { hour: '2-digit', minute: '2-digit' });
+  return group === 'today' ? hm : `${d.toLocaleDateString(tag, { day: 'numeric', month: 'short' })}, ${hm}`;
 }
 
 export default function NotificationsPage() {
   const { user } = useAuth();
+  const { t, locale } = useT();
   const queryClient = useQueryClient();
   const [done, setDone] = useState<string | null>(null);
   const isStudent = user?.role === 'student';
@@ -41,7 +49,7 @@ export default function NotificationsPage() {
   const respond = useMutation({
     mutationFn: ({ id, accept }: { id: string; accept: boolean }) => respondParentLink(id, accept),
     onSuccess: async (_, v) => {
-      setDone(v.accept ? 'Ата-ана байланысы расталды' : 'Сұраныс қабылданбады');
+      setDone(v.accept ? t('notif.linkConfirmed') : t('notif.linkDeclined'));
       await queryClient.invalidateQueries({ queryKey: platformKeys.incoming });
     },
   });
@@ -61,8 +69,8 @@ export default function NotificationsPage() {
     <AppShell nav={false}>
       <TopBar
         back={back}
-        backLabel={isStudent ? 'Профильге оралу' : user?.role === 'parent' ? 'Баптауларға оралу' : 'Басты бетке оралу'}
-        title="Хабарламалар"
+        backLabel={isStudent ? t('settings.backToProfile') : user?.role === 'parent' ? t('notif.backSettings') : t('notif.backHome')}
+        title={t('settings.notifications')}
         right={
           hasUnread ? (
             <button
@@ -71,7 +79,7 @@ export default function NotificationsPage() {
               disabled={readAll.isPending}
               className="-mr-2 h-11 border-0 bg-transparent px-2.5 text-sm font-semibold text-bl-ink"
             >
-              Бәрін оқыдым
+              {t('notif.readAll')}
             </button>
           ) : undefined
         }
@@ -79,10 +87,10 @@ export default function NotificationsPage() {
       <Page className="gap-4 pt-2">
         {pending.map((r) => (
           <section key={r.id} className="flex flex-col gap-3 rounded-2xl border-2 border-bl-ink bg-white p-4">
-            <span className="text-[13px] font-semibold text-bl-ink2">Ата-ана байланысы</span>
-            <span className="text-base font-semibold leading-[1.4]">{r.parent_name} сізді баласы ретінде қосқысы келеді</span>
+            <span className="text-[13px] font-semibold text-bl-ink2">{t('settings.parentLink')}</span>
+            <span className="text-base font-semibold leading-[1.4]">{t('notif.parentRequest', { name: r.parent_name })}</span>
             <span className="text-sm leading-[1.45] text-bl-ink3">
-              Растасаңыз, ол тек емтихан нәтижелеріңізді көреді. Тьютор диалогтары мен жауаптарыңыз жеке қалады.
+              {t('notif.parentRequestText')}
             </span>
             <div className="grid grid-cols-2 gap-2">
               <button
@@ -91,7 +99,7 @@ export default function NotificationsPage() {
                 onClick={() => respond.mutate({ id: r.id, accept: false })}
                 className="h-12 rounded-xl border border-bl-field bg-white text-[15px] font-semibold text-bl-ink disabled:opacity-60"
               >
-                Қабылдамау
+                {t('notif.decline')}
               </button>
               <button
                 type="button"
@@ -99,7 +107,7 @@ export default function NotificationsPage() {
                 onClick={() => respond.mutate({ id: r.id, accept: true })}
                 className="h-12 rounded-xl border-0 bg-bl-btn text-[15px] font-semibold text-white disabled:opacity-60"
               >
-                Растау
+                {t('notif.accept')}
               </button>
             </div>
           </section>
@@ -115,11 +123,11 @@ export default function NotificationsPage() {
         {list.isLoading ? <LoadingBlock rows={3} /> : null}
         {list.isError ? <ErrorNote error={list.error} onRetry={() => list.refetch()} /> : null}
         {list.data && !list.data.length && !pending.length ? (
-          <EmptyNote>{isStudent ? 'Әзірге хабарлама жоқ. Ата-ана сізді email арқылы қосса, сұраныс осында шығады.' : 'Әзірге хабарлама жоқ.'}</EmptyNote>
+          <EmptyNote>{isStudent ? t('notif.emptyStudent') : t('notif.empty')}</EmptyNote>
         ) : null}
 
         {groups.map(({ g, items }) => (
-          <Section key={g} label={GROUP_TITLES[g]}>
+          <Section key={g} label={t(GROUP_TITLES[g])}>
             <div className="flex flex-col overflow-hidden rounded-2xl border border-bl-line bg-white [&>*+*]:border-t [&>*+*]:border-bl-soft">
               {items.map((n) => {
                 const href = safeNotificationLink(n.link);
@@ -129,10 +137,10 @@ export default function NotificationsPage() {
                     <span className="flex min-w-0 flex-1 flex-col gap-[3px]">
                       <span className={cn('text-[15px]', n.is_read ? 'font-medium' : 'font-bold')}>
                         {n.title}
-                        {!n.is_read ? <span className="sr-only"> · оқылмаған</span> : null}
+                        {!n.is_read ? <span className="sr-only">{t('notif.unread')}</span> : null}
                       </span>
                       <span className="text-sm leading-[1.4] text-bl-ink3">{n.message}</span>
-                      <span className="text-xs text-bl-ink2">{timeOf(n.created_at, g)}</span>
+                      <span className="text-xs text-bl-ink2">{timeOf(n.created_at, g, locale)}</span>
                     </span>
                   </>
                 );

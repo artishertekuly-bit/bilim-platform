@@ -1,0 +1,55 @@
+// D103: frontend i18n. Пайдалану: `const { t } = useT(); t('games.create.title')`.
+// Компоненттен тыс (API клиенті, утилита): `tr('common.network')` — ағымдағы тіл.
+import { useMemo, useSyncExternalStore } from 'react';
+
+import { getLocale, setLocale, subscribeLocale, type Locale } from '@/lib/locale';
+
+import { createTranslator, type Params } from './core';
+import { account } from './messages/account';
+import { auth } from './messages/auth';
+import { common } from './messages/common';
+import { exam } from './messages/exam';
+import { games } from './messages/games';
+import { nav } from './messages/nav';
+import { tutor } from './messages/tutor';
+
+const SETS = [common, nav, auth, account, games, exam, tutor];
+
+export type MessageKey =
+  | keyof typeof common.kk
+  | keyof typeof nav.kk
+  | keyof typeof auth.kk
+  | keyof typeof account.kk
+  | keyof typeof games.kk
+  | keyof typeof exam.kk
+  | keyof typeof tutor.kk;
+
+const translate = createTranslator(SETS as never);
+
+export type T = (key: MessageKey, params?: Params) => string;
+
+export function translator(locale: Locale): T {
+  return (key, params) => translate(locale, key, params);
+}
+
+/** Компоненттен тыс: ағымдағы тілмен. */
+export function tr(key: MessageKey, params?: Params): string {
+  return translate(getLocale(), key, params);
+}
+
+export function useLocale(): Locale {
+  return useSyncExternalStore(subscribeLocale, getLocale, getLocale);
+}
+
+/** Тіл ауысқанда компонент қайта салынады. */
+export function useT(): { t: T; locale: Locale; setLocale: (locale: Locale) => void } {
+  const locale = useLocale();
+  return useMemo(() => ({ t: translator(locale), locale, setLocale }), [locale]);
+}
+
+/** Intl пішімдері: күн мен сан тілге қарай. */
+export function intlLocale(locale: Locale): string {
+  return locale === 'kk' ? 'kk-KZ' : locale === 'ru' ? 'ru-RU' : 'en-US';
+}
+
+export { type Locale };

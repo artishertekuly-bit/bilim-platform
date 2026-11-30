@@ -6,6 +6,7 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 
 import { CheckIcon } from '@/components/bl/icons';
 import { Banner, BareScreen, Button, ButtonLink, Field, TextInput, TopBar } from '@/components/bl/ui';
+import { useT } from '@/i18n';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/lib/auth-context';
 import { MIN_PASSWORD, authErrorText, isEmailLike } from '@/pages/auth/authText';
@@ -39,6 +40,7 @@ function DoneCard({ title, text, icon }: { title: string; text: string; icon: 'm
 
 export function ForgotPasswordPage() {
   const { requestPasswordReset } = useAuth();
+  const { t } = useT();
   const location = useLocation();
   const [email, setEmail] = useState((location.state as { email?: string } | null)?.email ?? '');
   const [sent, setSent] = useState(false);
@@ -62,7 +64,7 @@ export function ForgotPasswordPage() {
       setSent(true);
       setCooldown(60);
     } catch (err) {
-      setError(authErrorText(err, 'Сілтеме жіберу мүмкін болмады.'));
+      setError(authErrorText(err, t('auth.err.link')));
     } finally {
       setBusy(false);
     }
@@ -70,13 +72,13 @@ export function ForgotPasswordPage() {
 
   return (
     <BareScreen
-      header={<TopBar back="/login" backLabel="Кіруге оралу" />}
+      header={<TopBar back="/login" backLabel={t('auth.backLogin')} />}
       footer={
         sent ? (
-          <ButtonLink to="/login">Кіруге оралу</ButtonLink>
+          <ButtonLink to="/login">{t('auth.backLogin')}</ButtonLink>
         ) : (
           <Button type="submit" form="forgot-form" disabled={!isEmailLike(email)} loading={busy}>
-            Сілтеме жіберу
+            {t('auth.sendLink')}
           </Button>
         )
       }
@@ -86,19 +88,19 @@ export function ForgotPasswordPage() {
           <>
             <DoneCard
               icon="mail"
-              title="Хатты тексеріңіз"
-              text={`${email} адресіне сілтеме жібердік. Хат келмесе, «Спам» қалтасын тексеріңіз немесе қайта жіберіңіз.`}
+              title={t('auth.checkMail')}
+              text={t('auth.linkSent', { email })}
             />
             <Button variant="secondary" size="md" onClick={() => send()} disabled={cooldown > 0} loading={busy}>
-              {cooldown > 0 ? `Қайта жіберу · 0:${String(cooldown).padStart(2, '0')}` : 'Қайта жіберу'}
+              {cooldown > 0 ? t('auth.resendShortIn', { s: String(cooldown).padStart(2, '0') }) : t('auth.resendShort')}
             </Button>
           </>
         ) : (
           <form id="forgot-form" noValidate onSubmit={send} className="flex flex-col gap-[18px]">
             <div className="flex flex-col gap-1.5">
-              <h1 className="m-0 text-[26px] font-bold leading-[1.2] tracking-[-0.02em]">Құпиясөзді қалпына келтіру</h1>
+              <h1 className="m-0 text-[26px] font-bold leading-[1.2] tracking-[-0.02em]">{t('auth.recoverTitle')}</h1>
               <p className="m-0 text-[15px] leading-[1.45] text-bl-ink2">
-                Аккаунтыңыздың email-ын енгізіңіз. Жаңа құпиясөз қоятын сілтеме жібереміз.
+                {t('auth.recoverText')}
               </p>
             </div>
             <Field label="Email" htmlFor="forgot-email">
@@ -133,6 +135,7 @@ function safeNextPath(value: string | null): string {
 
 export function NewPasswordPage({ mode }: { mode: 'recovery' | 'setup' | 'change' }) {
   const { session, isLoading, updatePassword, refreshUser, logout } = useAuth();
+  const { t } = useT();
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const [pw1, setPw1] = useState('');
@@ -163,7 +166,7 @@ export function NewPasswordPage({ mode }: { mode: 'recovery' | 'setup' | 'change
       setPw1('');
       setPw2('');
     } catch (err) {
-      setError(authErrorText(err, 'Құпиясөзді сақтау мүмкін болмады.'));
+      setError(authErrorText(err, t('auth.err.savePassword')));
     } finally {
       setBusy(false);
     }
@@ -174,15 +177,15 @@ export function NewPasswordPage({ mode }: { mode: 'recovery' | 'setup' | 'change
 
   const footer = saved ? (
     mode === 'change' ? (
-      <ButtonLink to="/settings">Баптауларға оралу</ButtonLink>
+      <ButtonLink to="/settings">{t('notif.backSettings')}</ButtonLink>
     ) : (
-      <ButtonLink to="/dashboard">Жалғастыру</ButtonLink>
+      <ButtonLink to="/dashboard">{t('auth.continue')}</ButtonLink>
     )
   ) : linkExpired ? (
-    <ButtonLink to="/forgot-password">Жаңа сілтеме сұрау</ButtonLink>
+    <ButtonLink to="/forgot-password">{t('auth.newLink')}</ButtonLink>
   ) : (
     <Button type="submit" form="new-password-form" disabled={!ready} loading={busy}>
-      {busy ? 'Сақталуда…' : 'Сақтау'}
+      {busy ? t('settings.saving') : t('settings.save')}
     </Button>
   );
 
@@ -190,7 +193,7 @@ export function NewPasswordPage({ mode }: { mode: 'recovery' | 'setup' | 'change
     <BareScreen
       header={
         back ? (
-          <TopBar back={back} backLabel={mode === 'change' ? 'Баптауларға оралу' : 'Кіруге оралу'} />
+          <TopBar back={back} backLabel={mode === 'change' ? t('notif.backSettings') : t('auth.backLogin')} />
         ) : (
           <TopBar
             right={
@@ -202,7 +205,7 @@ export function NewPasswordPage({ mode }: { mode: 'recovery' | 'setup' | 'change
                 }}
                 className="h-11 rounded-xl border-0 bg-transparent px-3 text-sm font-semibold text-bl-ink3 hover:bg-bl-soft"
               >
-                Шығу
+                {t('settings.signOut')}
               </button>
             }
           />
@@ -212,28 +215,28 @@ export function NewPasswordPage({ mode }: { mode: 'recovery' | 'setup' | 'change
     >
       <div className="flex flex-col gap-[18px] px-5 pb-5 pt-1">
         {saved ? (
-          <DoneCard icon="check" title="Құпиясөз жаңартылды" text="Енді жаңа құпиясөзбен кіре аласыз." />
+          <DoneCard icon="check" title={t('auth.pwUpdated')} text={t('auth.pwUpdatedText')} />
         ) : linkExpired ? (
           <DoneCard
             icon="mail"
-            title="Сілтеме ескірген"
-            text="Құпиясөз сілтемесі бір рет және шектеулі уақыт жұмыс істейді. Жаңа сілтеме сұраңыз."
+            title={t('auth.linkExpired')}
+            text={t('auth.linkExpiredText')}
           />
         ) : (
           <form id="new-password-form" noValidate onSubmit={save} className="flex flex-col gap-[18px]">
             <div className="flex flex-col gap-1.5">
               <h1 className="m-0 text-[26px] font-bold leading-[1.2] tracking-[-0.02em]">
-                {mode === 'change' ? 'Құпиясөзді өзгерту' : 'Жаңа құпиясөз'}
+                {mode === 'change' ? t('settings.password') : t('auth.newPw')}
               </h1>
               <p className="m-0 text-[15px] leading-[1.45] text-bl-ink2">
                 {mode === 'setup'
-                  ? 'Аккаунтыңызға алғаш кіріп тұрсыз. Келесі жолы email мен осы құпиясөз арқылы кіресіз.'
+                  ? t('auth.text.setup')
                   : mode === 'change'
-                    ? 'Жаңа құпиясөз барлық құрылғыда бірден қолданылады.'
-                    : 'Мұғалім немесе ата-ана аккаунтына алғаш кіргенде де құпиясөз осы бетте қойылады.'}
+                    ? t('auth.text.change')
+                    : t('auth.text.recovery')}
               </p>
             </div>
-            <Field label="Жаңа құпиясөз" htmlFor="pw-new" hint={`Кемінде ${MIN_PASSWORD} таңба`}>
+            <Field label={t('auth.newPw')} htmlFor="pw-new" hint={t('auth.minChars', { n: MIN_PASSWORD })}>
               <TextInput
                 id="pw-new"
                 type="password"
@@ -243,7 +246,7 @@ export function NewPasswordPage({ mode }: { mode: 'recovery' | 'setup' | 'change
                 aria-describedby="pw-new-hint"
               />
             </Field>
-            <Field label="Құпиясөзді қайталаңыз" htmlFor="pw-repeat" error={mismatch ? 'Құпиясөздер сәйкес емес' : undefined}>
+            <Field label={t('auth.repeatPw')} htmlFor="pw-repeat" error={mismatch ? t('auth.mismatch') : undefined}>
               <TextInput
                 id="pw-repeat"
                 type="password"

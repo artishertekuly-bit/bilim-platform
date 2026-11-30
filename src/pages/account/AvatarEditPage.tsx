@@ -5,6 +5,7 @@ import Cropper, { type Area } from 'react-easy-crop';
 import Avatar from '@/components/bl/Avatar';
 import { CameraIcon, GalleryIcon, RotateIcon } from '@/components/bl/icons';
 import { Banner, BareScreen, Button, ButtonLink, ConfirmSheet, TopBar } from '@/components/bl/ui';
+import { useT } from '@/i18n';
 import { useAuth } from '@/lib/auth-context';
 import {
   AVATAR_ERRORS,
@@ -73,6 +74,7 @@ function FilePickButton({
 
 export default function AvatarEditPage() {
   const { user, refreshUser } = useAuth();
+  const { t } = useT();
   const [step, setStep] = useState<Step>('pick');
   const [src, setSrc] = useState<string | null>(null);
   const [crop, setCrop] = useState({ x: 0, y: 0 });
@@ -145,7 +147,7 @@ export default function AvatarEditPage() {
       setPhoto(null);
       await refreshUser();
       setConfirmRemove(false);
-      setNote('Сурет өшірілді');
+      setNote(t('avatar.removed'));
       setError(null);
     } catch {
       setConfirmRemove(false);
@@ -167,13 +169,13 @@ export default function AvatarEditPage() {
             disabled={busy}
             className="h-11 border-0 bg-transparent px-3 text-[15px] font-semibold text-white"
           >
-            Болдырмау
+            {t('common.cancel')}
           </button>
-          <h1 className="m-0 text-base font-semibold">Суретті қию</h1>
+          <h1 className="m-0 text-base font-semibold">{t('avatar.crop')}</h1>
           <button
             type="button"
             onClick={() => setRotation((r) => (r + 90) % 360)}
-            aria-label="90° бұру"
+            aria-label={t('avatar.rotate')}
             className="flex h-11 w-11 items-center justify-center rounded-xl border-0 bg-transparent text-white hover:bg-white/10"
           >
             <RotateIcon />
@@ -185,7 +187,7 @@ export default function AvatarEditPage() {
             ref={stageRef}
             tabIndex={0}
             role="application"
-            aria-label="Суретті жылжыту: саусақпен сүйреңіз немесе бағыт пернелерін басыңыз"
+            aria-label={t('avatar.dragAria')}
             onKeyDown={(e) => {
               const d = 10;
               if (e.key === 'ArrowLeft') nudge(-d, 0);
@@ -217,13 +219,13 @@ export default function AvatarEditPage() {
               }}
             />
           </div>
-          <p className="m-0 text-center text-[13px] text-[#BDB9B1]">Сүйреп жылжытыңыз, жылжытқышпен үлкейтіңіз</p>
+          <p className="m-0 text-center text-[13px] text-[#BDB9B1]">{t('avatar.dragHint')}</p>
 
           <div className="flex items-center gap-2.5">
             <button
               type="button"
               onClick={() => setZoom((z) => Math.max(1, z - 0.25))}
-              aria-label="Кішірейту"
+              aria-label={t('avatar.zoomOut')}
               className="h-11 w-11 flex-none rounded-xl border-0 bg-[#2A2A2A] text-[22px] font-semibold text-white"
             >
               −
@@ -235,13 +237,13 @@ export default function AvatarEditPage() {
               step={0.01}
               value={zoom}
               onChange={(e) => setZoom(Number(e.target.value))}
-              aria-label="Масштаб"
+              aria-label={t('avatar.zoom')}
               className="h-11 flex-1 accent-white"
             />
             <button
               type="button"
               onClick={() => setZoom((z) => Math.min(3, z + 0.25))}
-              aria-label="Үлкейту"
+              aria-label={t('avatar.zoomIn')}
               className="h-11 w-11 flex-none rounded-xl border-0 bg-[#2A2A2A] text-[22px] font-semibold text-white"
             >
               +
@@ -251,10 +253,10 @@ export default function AvatarEditPage() {
 
         <div className="flex flex-col gap-2.5 px-4 pb-7 pt-3">
           <Button variant="light" onClick={save} loading={busy} disabled={!area}>
-            {busy ? 'Сақталуда…' : 'Сақтау'}
+            {busy ? t('settings.saving') : t('settings.save')}
           </Button>
           <FilePickButton variant="onDark" onFile={openFile} disabled={busy}>
-            Басқа сурет таңдау
+            {t('avatar.pickOther')}
           </FilePickButton>
         </div>
       </BareScreen>
@@ -267,28 +269,28 @@ export default function AvatarEditPage() {
         <section className="flex flex-col items-center gap-3 rounded-[20px] border border-bl-line bg-white px-4 py-7 text-center">
           <Avatar name={user?.fullName} url={photo} size="hero" />
           <h1 role="status" className="m-0 text-[22px] font-bold">
-            Сурет сақталды
+            {t('avatar.saved')}
           </h1>
           <p className="m-0 text-[15px] leading-normal text-bl-ink3">
-            Жаңа сурет профильде, чатта және сынып тізімінде көрінеді.
+            {t('avatar.savedText')}
           </p>
         </section>
-        <ButtonLink to="/settings">Жеке деректерге оралу</ButtonLink>
+        <ButtonLink to="/settings">{t('avatar.backToPersonal')}</ButtonLink>
         <Button variant="secondary" size="md" onClick={() => setStep('pick')}>
-          Тағы өзгерту
+          {t('avatar.changeAgain')}
         </Button>
       </BareScreen>
     );
   }
 
   return (
-    <BareScreen header={<TopBar back="/settings" backLabel="Жеке деректерге оралу" title="Профиль суреті" />}>
+    <BareScreen header={<TopBar back="/settings" backLabel={t('avatar.backToPersonal')} title={t('avatar.title')} />}>
       <div className="flex flex-col gap-5 px-4 pb-6 pt-2">
         <section className="flex flex-col items-center gap-3 rounded-[20px] border border-bl-line bg-white px-4 py-6">
           <Avatar name={user?.fullName} url={photo} size="hero" />
           <span className="text-lg font-bold">{user?.fullName}</span>
           <span className="text-center text-sm leading-[1.45] text-bl-ink2">
-            Суретті мұғалім, сыныптастар және ата-ана көреді
+            {t('avatar.whoSees')}
           </span>
         </section>
 
@@ -301,10 +303,10 @@ export default function AvatarEditPage() {
 
         <section className="flex flex-col gap-2.5">
           <FilePickButton variant="primary" icon={<GalleryIcon />} onFile={openFile}>
-            {photo ? 'Суретті ауыстыру' : 'Галереядан таңдау'}
+            {photo ? t('avatar.replace') : t('avatar.gallery')}
           </FilePickButton>
           <FilePickButton variant="secondary" icon={<CameraIcon />} capture="user" onFile={openFile}>
-            Камерамен түсіру
+            {t('avatar.camera')}
           </FilePickButton>
           {photo ? (
             <button
@@ -312,19 +314,19 @@ export default function AvatarEditPage() {
               onClick={() => setConfirmRemove(true)}
               className="h-12 border-0 bg-transparent text-[15px] font-semibold text-bl-danger"
             >
-              Суретті өшіру
+              {t('avatar.remove')}
             </button>
           ) : null}
-          <span className="text-center text-[13px] text-bl-ink2">JPG, PNG немесе WEBP · {MAX_AVATAR_MB} MB дейін</span>
+          <span className="text-center text-[13px] text-bl-ink2">{t('avatar.formats', { mb: MAX_AVATAR_MB })}</span>
         </section>
       </div>
 
       <ConfirmSheet
         open={confirmRemove}
         onClose={() => setConfirmRemove(false)}
-        title="Суретті өшіресіз бе?"
-        description="Сурет орнына аты-жөніңіздің бас әріптері көрінеді. Кейін жаңа сурет қоя аласыз."
-        confirmLabel="Иә, өшіру"
+        title={t('avatar.removeTitle')}
+        description={t('avatar.removeText')}
+        confirmLabel={t('avatar.removeConfirm')}
         onConfirm={remove}
         busy={busy}
       />

@@ -21,7 +21,9 @@ import {
   TextInput,
   TopBar,
 } from '@/components/bl/ui';
+import LanguageSwitcher from '@/components/bl/LanguageSwitcher';
 import { ROLE_TITLE } from '@/components/bl/nav';
+import { useT, type MessageKey } from '@/i18n';
 import { useAuth, type UserRole } from '@/lib/auth-context';
 import { JOIN_CODE_PATTERN, normalizeJoinCode } from '@/lib/classes-api';
 import {
@@ -44,9 +46,10 @@ import { removeAllAvatars, updateFullName } from '@/lib/profile-api';
 
 
 function AvatarButton({ name, url, size }: { name: string; url?: string; size: 'md' | 'xl' }) {
+  const { t } = useT();
   const badge = size === 'xl' ? 'h-[26px] w-[26px] -right-0.5 -bottom-0.5 border-bl-bg' : 'h-[22px] w-[22px] -right-[3px] -bottom-[3px] border-white';
   return (
-    <Link to="/settings/avatar" aria-label="Профиль суретін өзгерту" className="relative flex-none rounded-full no-underline">
+    <Link to="/settings/avatar" aria-label={t('settings.changeAvatarAria')} className="relative flex-none rounded-full no-underline">
       <Avatar name={name} url={url} size={size} />
       <span
         aria-hidden="true"
@@ -59,12 +62,13 @@ function AvatarButton({ name, url, size }: { name: string; url?: string; size: '
 }
 
 function ParentChildren() {
+  const { t } = useT();
   const children = useQuery({ queryKey: platformKeys.children, queryFn: myChildren });
   const requests = useQuery({ queryKey: platformKeys.outgoing, queryFn: outgoingParentRequests });
   const pending = (requests.data ?? []).filter((r) => r.status === 'pending');
 
   return (
-    <Section label="Балаларым">
+    <Section label={t('settings.children')}>
       {children.isError ? <ErrorNote error={children.error} onRetry={() => children.refetch()} /> : null}
       <ListGroup>
         {(children.data ?? []).map((c) => (
@@ -72,7 +76,7 @@ function ParentChildren() {
             <Avatar name={c.full_name} url={c.avatar_url} tone="soft" />
             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span className="truncate text-[15px] font-semibold">{c.full_name}</span>
-              <span className="text-[13px] font-semibold text-bl-oktext">Расталды</span>
+              <span className="text-[13px] font-semibold text-bl-oktext">{t('settings.confirmed')}</span>
             </span>
           </div>
         ))}
@@ -86,7 +90,7 @@ function ParentChildren() {
             </span>
             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span className="truncate text-[15px] font-semibold">{r.child_email}</span>
-              <span className="text-[13px] text-bl-ink2">Баланың растауын күтуде</span>
+              <span className="text-[13px] text-bl-ink2">{t('settings.awaitingChild')}</span>
             </span>
           </div>
         ))}
@@ -95,7 +99,7 @@ function ParentChildren() {
           className="flex min-h-[52px] items-center gap-2.5 px-4 text-[15px] font-semibold text-bl-ink no-underline hover:bg-[#FBFAF8]"
         >
           <PlusIcon size={18} />
-          Баланы қосу
+          {t('settings.addChild')}
         </Link>
       </ListGroup>
     </Section>
@@ -105,6 +109,7 @@ function ParentChildren() {
 // Мұғалім басқарма кодымен өтінім береді; басшы растағанда оқушы аккаунты мұғалім рөлін алады (D90).
 function DepartmentSection({ role }: { role: UserRole }) {
   const queryClient = useQueryClient();
+  const { t } = useT();
   const { refreshUser } = useAuth();
   const mine = useQuery({ queryKey: departmentKeys.mine, queryFn: myDepartment });
   const [code, setCode] = useState('');
@@ -143,7 +148,7 @@ function DepartmentSection({ role }: { role: UserRole }) {
   return (
     <section aria-labelledby="dept-title" className="flex flex-col gap-2.5 rounded-2xl border border-bl-line bg-white p-4">
       <h2 id="dept-title" className="m-0 text-base font-bold">
-        Басқарма
+        {t('dept.title')}
       </h2>
       {mine.isLoading ? <LoadingBlock rows={1} /> : null}
       {mine.isError ? <ErrorNote error={mine.error} onRetry={() => mine.refetch()} /> : null}
@@ -156,12 +161,10 @@ function DepartmentSection({ role }: { role: UserRole }) {
           }}
         >
           <p className="m-0 text-sm leading-[1.45] text-bl-ink3">
-            {role === 'teacher'
-              ? 'Білім басқармасынан алған кодты енгізіңіз. Басшы растағанда ол сізді және оқушыларыңызды көреді.'
-              : 'Мұғалім болсаңыз, білім басқармасынан алған кодты енгізіңіз. Басшы растағанда мұғалім рөлін аласыз.'}
+            {role === 'teacher' ? t('dept.hint.teacher') : t('dept.hint.student')}
           </p>
           <label htmlFor="dept-code" className="text-sm font-semibold">
-            Басқарма коды
+            {t('dept.code')}
           </label>
           <div className="flex gap-2">
             <input
@@ -183,12 +186,12 @@ function DepartmentSection({ role }: { role: UserRole }) {
               className="box-border h-12 min-w-0 flex-1 rounded-xl border border-bl-field bg-white px-3.5 text-lg font-semibold uppercase tracking-[0.14em] focus:outline focus:outline-2 focus:outline-offset-2 focus:outline-bl-ink"
             />
             <Button type="submit" size="md" full={false} className="h-12" disabled={!valid} loading={send.isPending}>
-              Жіберу
+              {t('dept.send')}
             </Button>
           </div>
           {notFound ? (
             <p id="dept-code-error" role="alert" className="m-0 text-sm font-semibold text-bl-danger">
-              Мұндай код жоқ. Басқармадан кодты қайта сұраңыз.
+              {t('dept.notFound')}
             </p>
           ) : null}
           {send.isError ? <ErrorNote error={send.error} /> : null}
@@ -198,10 +201,10 @@ function DepartmentSection({ role }: { role: UserRole }) {
         <>
           <div className="flex flex-col gap-1 rounded-xl bg-bl-warnbg px-3.5 py-3 text-bl-warntext">
             <span className="text-[15px] font-semibold">{d.name}</span>
-            <span className="text-sm">Өтінім жіберілді. Басшы растағанда хабарлама келеді.</span>
+            <span className="text-sm">{t('dept.pending')}</span>
           </div>
           <Button variant="secondary" size="sm" full={false} className="self-start" loading={cancel.isPending} onClick={() => cancel.mutate()}>
-            Өтінімді қайтарып алу
+            {t('dept.cancel')}
           </Button>
           {cancel.isError ? <ErrorNote error={cancel.error} /> : null}
         </>
@@ -210,17 +213,17 @@ function DepartmentSection({ role }: { role: UserRole }) {
         <>
           <div className="flex flex-col gap-0.5">
             <span className="text-[15px] font-semibold">{d.name}</span>
-            <span className="text-sm text-bl-ink2">{d.region ? `${d.region} · ` : ''}сіз осы басқарманың мұғалімісіз</span>
+            <span className="text-sm text-bl-ink2">{d.region ? `${d.region} · ` : ''}{t('dept.memberOf')}</span>
           </div>
           <Button variant="secondary" size="sm" full={false} className="self-start text-bl-danger" onClick={() => setConfirmLeave(true)}>
-            Басқармадан шығу
+            {t('dept.leave')}
           </Button>
           <ConfirmSheet
             open={confirmLeave}
             onClose={() => setConfirmLeave(false)}
-            title="Басқармадан шығасыз ба?"
-            description="Рөліңіз бен сыныптарыңыз сақталады, бірақ басқарма әкімшісі сізді және оқушыларыңызды енді көрмейді."
-            confirmLabel="Шығу"
+            title={t('dept.leaveTitle')}
+            description={t('dept.leaveText')}
+            confirmLabel={t('dept.leaveConfirm')}
             busy={leave.isPending}
             onConfirm={() => leave.mutate()}
           />
@@ -230,21 +233,22 @@ function DepartmentSection({ role }: { role: UserRole }) {
       {d?.member_role === 'head' ? (
         <div className="flex flex-col gap-0.5">
           <span className="text-[15px] font-semibold">{d.name}</span>
-          <span className="text-sm text-bl-ink2">Сіз осы басқарманың әкімшісісіз · коды {d.join_code}</span>
+          <span className="text-sm text-bl-ink2">{t('dept.headOf', { code: d.join_code })}</span>
         </div>
       ) : null}
     </section>
   );
 }
 
-const DELETE_EXTRA: Partial<Record<UserRole, string>> = {
-  teacher: ' Сыныптарыңыз да жойылады, оқушылар сыныптан шығады.',
-  head: ' Басқарма басшысыз қалады: жаңасын платформа иесі тағайындайды.',
-  parent: ' Балаларыңызбен байланыс үзіледі.',
+const DELETE_EXTRA: Partial<Record<UserRole, MessageKey>> = {
+  teacher: 'delete.extra.teacher',
+  head: 'delete.extra.head',
+  parent: 'delete.extra.parent',
 };
 
 function DeleteAccount({ role }: { role: UserRole }) {
   const { user, logout } = useAuth();
+  const { t } = useT();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const del = useMutation({
@@ -266,15 +270,15 @@ function DeleteAccount({ role }: { role: UserRole }) {
         onClick={() => setOpen(true)}
         className="h-11 self-start border-0 bg-transparent p-0 text-[15px] font-semibold text-bl-danger"
       >
-        Аккаунтты жою
+        {t('delete.button')}
       </button>
       {del.isError ? <ErrorNote error={del.error} /> : null}
       <ConfirmSheet
         open={open}
         onClose={() => setOpen(false)}
-        title="Аккаунтты жоясыз ба?"
-        description={`Емтихан нәтижелері, Тьютор диалогтары, жазбалар мен чаттар өшіріледі.${DELETE_EXTRA[role] ?? ''} Мұны қайтару мүмкін емес.`}
-        confirmLabel="Иә, жою"
+        title={t('delete.title')}
+        description={t('delete.text', { extra: DELETE_EXTRA[role] ? t(DELETE_EXTRA[role]!) : '' })}
+        confirmLabel={t('delete.confirm')}
         busy={del.isPending}
         onConfirm={() => del.mutate()}
       />
@@ -284,6 +288,7 @@ function DeleteAccount({ role }: { role: UserRole }) {
 
 export default function SettingsPage() {
   const { user, refreshUser, logout } = useAuth();
+  const { t } = useT();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [name, setName] = useState(user?.fullName ?? '');
@@ -301,8 +306,8 @@ export default function SettingsPage() {
   const notifications = useQuery({ queryKey: notificationKeys.list, queryFn: () => listNotifications(), enabled: role !== 'student' });
   const unread = (notifications.data ?? []).filter((n) => !n.is_read).length;
   const notificationsRow = (
-    <ListRow to="/notifications" trailing={unread ? `${unread} жаңа` : undefined}>
-      Хабарламалар
+    <ListRow to="/notifications" trailing={unread ? t('settings.unread', { n: unread }) : undefined}>
+      {t('settings.notifications')}
     </ListRow>
   );
 
@@ -327,20 +332,23 @@ export default function SettingsPage() {
     return (
       <AppShell>
         <Page>
-          <PageTitle title="Баптаулар" />
+          <PageTitle title={t('settings.title')} />
           <div className="flex items-center gap-3.5 rounded-2xl border border-bl-line bg-white p-3.5">
             <AvatarButton name={user.fullName} url={user.avatarUrl} size="md" />
             <span className="flex min-w-0 flex-col gap-0.5">
               <span className="truncate text-[17px] font-semibold">{user.fullName}</span>
-              <span className="truncate text-sm text-bl-ink2">Ата-ана · {user.email}</span>
+              <span className="truncate text-sm text-bl-ink2">{t('settings.parentLine', { email: user.email })}</span>
             </span>
           </div>
           <ParentChildren />
           <ListGroup>
             {notificationsRow}
-            <ListRow to="/settings/password">Құпиясөзді өзгерту</ListRow>
-            <ListRow onClick={signOut}>Шығу</ListRow>
+            <ListRow to="/settings/password">{t('settings.password')}</ListRow>
+            <ListRow onClick={signOut}>{t('settings.signOut')}</ListRow>
           </ListGroup>
+          <Section label={t('language.title')}>
+            <LanguageSwitcher />
+          </Section>
           <DeleteAccount role={role} />
         </Page>
       </AppShell>
@@ -349,25 +357,25 @@ export default function SettingsPage() {
 
   return (
     <AppShell nav={role !== 'student'}>
-      {role === 'student' ? <TopBar back="/profile" backLabel="Профильге оралу" title="Жеке деректер" /> : null}
+      {role === 'student' ? <TopBar back="/profile" backLabel={t('settings.backToProfile')} title={t('settings.personal')} /> : null}
       <Page className={role === 'student' ? 'pt-2' : undefined}>
-        {role !== 'student' ? <PageTitle title="Баптаулар" /> : null}
+        {role !== 'student' ? <PageTitle title={t('settings.title')} /> : null}
         <div className="flex items-center gap-3.5">
           <AvatarButton name={name || user.fullName} url={user.avatarUrl} size="xl" />
           <span className="flex min-w-0 flex-col gap-0.5">
             <span className="truncate text-lg font-bold">{name || user.fullName}</span>
-            <span className="text-sm text-bl-ink2">{ROLE_TITLE[role]}</span>
+            <span className="text-sm text-bl-ink2">{t(ROLE_TITLE[role])}</span>
             <Link to="/settings/avatar" className="text-sm font-semibold text-bl-ink">
-              Суретті өзгерту
+              {t('settings.changePhoto')}
             </Link>
           </span>
         </div>
 
         <section className="flex flex-col gap-3.5">
           <Field
-            label="Аты-жөні"
+            label={t('settings.name')}
             htmlFor="settings-name"
-            hint={role === 'student' ? 'Мұғалім мен сыныптастарыңыз осы атты көреді' : 'Оқушылар мен ата-аналар осы атты көреді'}
+            hint={role === 'student' ? t('settings.nameHint.student') : t('settings.nameHint.other')}
             error={saveName.isError ? (saveName.error as Error).message : undefined}
           >
             <TextInput
@@ -383,27 +391,31 @@ export default function SettingsPage() {
             />
           </Field>
           <div className="flex flex-col gap-2">
-            <span className="text-sm font-semibold">Email</span>
+            <span className="text-sm font-semibold">{t('settings.email')}</span>
             <span className="flex h-[52px] items-center truncate rounded-[14px] bg-bl-soft px-3.5 text-base text-bl-ink3">{user.email}</span>
           </div>
           {dirty ? (
             <Button size="md" onClick={() => saveName.mutate()} loading={saveName.isPending}>
-              {saveName.isPending ? 'Сақталуда…' : 'Сақтау'}
+              {saveName.isPending ? t('settings.saving') : t('settings.save')}
             </Button>
           ) : null}
-          {saved && !dirty ? <Banner tone="good">Сақталды</Banner> : null}
+          {saved && !dirty ? <Banner tone="good">{t('settings.saved')}</Banner> : null}
         </section>
 
         <ListGroup>
-          <ListRow to="/settings/password">Құпиясөзді өзгерту</ListRow>
+          <ListRow to="/settings/password">{t('settings.password')}</ListRow>
           {role === 'student' ? (
-            <ListRow to="/notifications" trailing={pendingIncoming ? `${pendingIncoming} сұраныс` : undefined}>
-              Ата-ана байланысы
+            <ListRow to="/notifications" trailing={pendingIncoming ? t('settings.requests', { n: pendingIncoming }) : undefined}>
+              {t('settings.parentLink')}
             </ListRow>
           ) : null}
           {role !== 'student' ? notificationsRow : null}
-          {role !== 'student' ? <ListRow onClick={signOut}>Шығу</ListRow> : null}
+          {role !== 'student' ? <ListRow onClick={signOut}>{t('settings.signOut')}</ListRow> : null}
         </ListGroup>
+
+        <Section label={t('language.title')}>
+          <LanguageSwitcher />
+        </Section>
 
         {role === 'student' || role === 'teacher' || role === 'head' ? <DepartmentSection role={role} /> : null}
 
