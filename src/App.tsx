@@ -17,6 +17,7 @@ import ProtectedRoute from '@/components/ProtectedRoute';
 import { OfflineBanner } from '@/components/bl/SystemScreens';
 import { LogoMark } from '@/components/bl/icons';
 import { useAppDeepLink } from '@/lib/useAppDeepLink';
+import { tr } from '@/i18n';
 
 const AuthCallbackPage = lazy(() => import('./pages/AuthCallbackPage'));
 
@@ -129,7 +130,7 @@ function AppLoadingScreen() {
       <span className="flex h-11 w-11 animate-pulse items-center justify-center rounded-xl bg-bl-ink text-white">
         <LogoMark size={24} />
       </span>
-      <span className="sr-only">Жүктелуде…</span>
+      <span className="sr-only">{tr('common.loading')}</span>
     </div>
   );
 }
