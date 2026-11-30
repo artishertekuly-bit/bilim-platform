@@ -23,6 +23,8 @@ function readStored(): Locale | null {
 
 let current: Locale = readStored() ?? DEFAULT_LOCALE;
 const listeners = new Set<(locale: Locale) => void>();
+// index.html-де lang="kk": сақталған тіл басқа болса, бет ашылғанда-ақ түзетеміз (экран оқитын құралдар үшін).
+if (typeof document !== 'undefined') document.documentElement.lang = current;
 
 export function getLocale(): Locale {
   return current;

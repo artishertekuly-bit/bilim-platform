@@ -48,8 +48,8 @@ export default function WelcomePage() {
                 <Icon size={22} />
               </span>
               <span className="flex flex-col gap-[3px]">
-                <span className="text-base font-semibold">{title}</span>
-                <span className="text-sm leading-[1.4] text-bl-ink2">{text}</span>
+                <span className="text-base font-semibold">{t(title)}</span>
+                <span className="text-sm leading-[1.4] text-bl-ink2">{t(text)}</span>
               </span>
             </div>
           ))}

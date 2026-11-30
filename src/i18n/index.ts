@@ -32,6 +32,15 @@ export function translator(locale: Locale): T {
   return (key, params) => translate(locale, key, params);
 }
 
+/** Қойындының атауы: index.html-дегі қазақша атау тілге қарай ауысады. Бет өз атауын қойса (404), оған тимейміз. */
+function syncAppTitle(locale: Locale): void {
+  if (typeof document === 'undefined') return;
+  const known = (['kk', 'ru', 'en'] as const).map((l) => translate(l, 'common.appTitle'));
+  if (known.includes(document.title)) document.title = translate(locale, 'common.appTitle');
+}
+syncAppTitle(getLocale());
+subscribeLocale(syncAppTitle);
+
 /** Компоненттен тыс: ағымдағы тілмен. */
 export function tr(key: MessageKey, params?: Params): string {
   return translate(getLocale(), key, params);
