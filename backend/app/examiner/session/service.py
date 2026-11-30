@@ -18,7 +18,10 @@ from typing import Any
 
 import asyncpg
 
+from ...i18n_messages import localize
+from ...lang import normalize_lang
 from ...llm_gateway import LLMGateway, LLMRequestError, LLMStreamInterrupted, LLMUnavailableError, Task, get_gateway
+from ...translate import QUESTIONS_PROMPT_REF, SourceQuestion, translate_questions
 from ..bank.formats import AI_FORMATS, CACHEABLE_TEXT_FORMATS, CODE_FORMATS, DIALOG_FORMATS, HYBRID_FORMATS
 from .ai_grader import (
     GradingDeferredError,
@@ -126,6 +129,31 @@ PREPARE_STALE = "Тапсырмаларды дайындау үзіліп қал
 # Cost guard: one generation fills a § level for everyone (~$0.5, D80 prices), but a single user should not
 # start dozens a day. Sessions served from the bank do not count.
 ON_DEMAND_DAILY_ENV = "EXAM_ON_DEMAND_DAILY_LIMIT"
+# D103: талап бойынша аударма (сұрақ бір тілге бір рет). Күнделікті шек — платформа бойынша жаңа LLM аудармасының
+# саны (≈ $0.0015 бір тест үшін, small): 2000 → ≈ $3/күн ең көбі. Шектен кейін сұрақ қазақша беріледі.
+TRANSLATION_DAILY_ENV = "TRANSLATION_DAILY_LIMIT"
+DEFAULT_TRANSLATION_DAILY = 2000
+TRANSLATE_TIMEOUT_S = 45.0
+
+MISSING_TRANSLATIONS = """
+select q.question_id::text as question_id, q.question_content, q.explanation, q.era, q.subtopic, q.period_label
+from examiner.questions q
+where q.question_id = any($1::text[]::uuid[])
+  and not exists (select 1 from examiner.question_translations t where t.question_id = q.question_id and t.lang = $2)
+"""
+
+TRANSLATIONS_TODAY = """
+select count(*)::int from examiner.question_translations where source = 'llm' and created_at >= date_trunc('day', now())
+"""
+
+INSERT_TRANSLATIONS = """
+insert into examiner.question_translations
+  (question_id, lang, question_content, era, subtopic, period_label, explanation, source, model, prompt_version)
+select r.question_id::uuid, $1, r.content::jsonb, r.era, r.subtopic, r.period_label, r.explanation, 'llm', $8, $9
+from unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[])
+  as r(question_id, content, era, subtopic, period_label, explanation)
+on conflict (question_id, lang) do nothing
+"""
 DEFAULT_ON_DEMAND_DAILY = 5
 ON_DEMAND_LIMIT_TEXT = ("Бүгін жаңа тапсырма құру шегі бітті. Тапсырмасы дайын тақырыптарды тапсыра аласыз, "
                         "жаңа тақырыпты ертең бастаңыз.")
@@ -233,6 +261,13 @@ def session_targets(
 
 def on_demand_enabled() -> bool:
     return os.getenv(ON_DEMAND_ENV, "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def translation_daily_limit() -> int:
+    try:
+        return max(0, int(os.getenv(TRANSLATION_DAILY_ENV, str(DEFAULT_TRANSLATION_DAILY))))
+    except ValueError:
+        return DEFAULT_TRANSLATION_DAILY
 
 
 def on_demand_daily_limit() -> int:
@@ -742,6 +777,10 @@ class ExaminerService:
         )
 
     async def start(self, student_id: str, request: StartSessionRequest) -> ExamSession:
+        session = await self._start_level(student_id, request)
+        return await self._serve_translated(student_id, session, request.lang)  # D103
+
+    async def _start_level(self, student_id: str, request: StartSessionRequest) -> ExamSession:
         if request.level not in AVAILABLE_LEVELS:
             raise ExaminerError(409, "LEVEL_NOT_AVAILABLE", "Мұндай деңгей жоқ.", {"level": request.level})
         payload = request.model_dump(mode="json")
@@ -879,6 +918,10 @@ class ExaminerService:
         return [mixed.BankItem(**dict(row)) for row in rows]
 
     async def start_mixed(self, student_id: str, request: StartMixedRequest) -> ExamSession:
+        session = await self._start_mixed_session(student_id, request)
+        return await self._serve_translated(student_id, session, request.lang)  # D103
+
+    async def _start_mixed_session(self, student_id: str, request: StartMixedRequest) -> ExamSession:
         """«Пән бойынша тест» (D97): 60 % MCQ / 40 % other formats from the active bank, nothing generated or
         embedded ($0). A short non-MCQ pool is backfilled with bank MCQs. The session runs through the usual answer,
         grading, $0 explanation and result flow; it writes no level result (profiles and ratings stay level-only)."""
@@ -1351,6 +1394,70 @@ class ExaminerService:
             student_id,
         ) or 0)
 
+    async def ensure_translations(self, question_ids: Sequence[str], lang: str) -> int:
+        """D103: жетпейтін аудармалар (question_id, lang) бір пакетпен жасалып, `question_translations`-ке
+        сақталады; қазақша түпнұсқа өзгермейді. kk, бос тізім, шек, қате не уақыт біту — 0: сұрақ қазақша беріледі,
+        сессия ешқашан тоқтамайды. Қайтарады: жаңа аударма саны."""
+        target = normalize_lang(lang)
+        ids = list(dict.fromkeys(str(i) for i in question_ids if i))
+        if target == "kk" or not ids:
+            return 0
+        try:
+            rows = await self._pool.fetch(MISSING_TRANSLATIONS, ids, target)
+            if not rows:
+                return 0
+            room = translation_daily_limit() - int(await self._pool.fetchval(TRANSLATIONS_TODAY) or 0)
+        except asyncpg.PostgresError as exc:
+            logger.warning("translation cache unavailable: %s", type(exc).__name__)
+            return 0
+        if room <= 0:
+            logger.warning("daily translation limit reached", extra={"lang": target, "missing": len(rows)})
+            return 0
+        sources = [SourceQuestion(r["question_id"], _loads(r["question_content"]) or {}, r["explanation"], r["era"],
+                                  r["subtopic"], r["period_label"]) for r in rows[:room]]
+        try:
+            report = await asyncio.wait_for(translate_questions(sources, target, gateway=self._gateway()),
+                                            TRANSLATE_TIMEOUT_S)
+        except (asyncio.TimeoutError, LLMUnavailableError, LLMRequestError) as exc:
+            logger.warning("question translation failed: %s", type(exc).__name__)
+            return 0
+        if not report.items:
+            return 0
+        items = report.items
+        try:
+            await self._pool.execute(
+                INSERT_TRANSLATIONS, target, [t.question_id for t in items],
+                [json.dumps(t.content, ensure_ascii=False) for t in items], [t.era for t in items],
+                [t.subtopic for t in items], [t.period_label for t in items], [t.explanation for t in items],
+                report.model, QUESTIONS_PROMPT_REF.version,
+            )
+        except asyncpg.PostgresError as exc:
+            logger.warning("question translations were not stored: %s", type(exc).__name__)
+            return 0
+        logger.info("question translations stored", extra={
+            "lang": target, "requested": report.requested, "stored": len(items), "rejected": report.rejected,
+            "calls": report.calls, "cost_usd": round(report.cost_usd, 4)})
+        return len(items)
+
+    async def _translate_session(self, session_id: str, lang: str) -> int:
+        if normalize_lang(lang) == "kk":
+            return 0
+        rows = await self._pool.fetch(
+            "select question_id::text as question_id from examiner.session_items where session_id = $1::uuid",
+            session_id,
+        )
+        return await self.ensure_translations([r["question_id"] for r in rows], lang)
+
+    async def _serve_translated(self, student_id: str, session: ExamSession, lang: str) -> ExamSession:
+        """Сессия ашылғаннан кейін (транзакция мен байланыстан тыс): ru/en-да жетпейтін аудармалар жасалып,
+        сессия қайта оқылады. kk не дайындалып жатқан сессия — өзгеріссіз."""
+        if normalize_lang(lang) == "kk" or session.status != "active":
+            return session
+        if not await self._translate_session(session.session_id, lang):
+            return session
+        async with self._pool.acquire() as conn:
+            return await self._session(conn, student_id, session.session_id)
+
     async def subjects_with_textbooks(self) -> set[str]:
         """Subjects whose textbooks are on the RAG database: only they can generate questions (D102)."""
         rows = await self._rag.fetch("select distinct subject_id::text as subject_id from corpus.paragraphs")
@@ -1432,6 +1539,9 @@ class ExaminerService:
                 "where session_id = $1::uuid",
                 session_id,
             )
+        if scope.lang != "kk":
+            # D103: генерацияланған сессия да оқушының тілінде (транзакциядан тыс, сәтсіз болса — қазақша).
+            await self._translate_session(session_id, scope.lang)
 
     async def _fail_preparing(self, session_id: str, message: str) -> None:
         try:
@@ -1525,6 +1635,10 @@ class ExaminerService:
         )
         if not pending_rows:
             return
+        lang = await conn.fetchval(
+            "select coalesce(composition ->> 'lang', 'kk') from examiner.sessions where session_id = $1::uuid",
+            session_id,
+        ) or "kk"
         for prow in pending_rows:
             fmt = prow["format"]
             is_hybrid = fmt in HYBRID_FORMATS
@@ -1544,6 +1658,7 @@ class ExaminerService:
                     reference_context=_loads(prow["reference_context"]),
                     item_id=prow["item_id"],
                     hybrid_base_c=c_val,
+                    lang=lang,
                 )
             except GradingDeferredError:
                 continue
@@ -1684,7 +1799,8 @@ class ExaminerService:
             current=current_dto,
             upcoming=upcoming_dtos,
             strike_count=row["strike_count"], started_at=row["started_at"] or row["created_at"],
-            notice=composition.get("notice") if row["status"] == "abandoned" else None,
+            notice=localize(composition["notice"], composition.get("lang", "kk"))
+            if row["status"] == "abandoned" and composition.get("notice") else None,
             mode=composition.get("mode", "level"),
             mix=Mix.model_validate(composition["mix"]) if composition.get("mix") else None,
         )
@@ -1865,6 +1981,7 @@ class ExaminerService:
                 item = await self._fetch_open_current_item(conn, session_id, item_id)
                 composition = _loads(session["composition"])
                 topic_ctx = (composition.get("scope") or {}).get("title", "")
+                lang = composition.get("lang", "kk")  # D101/D103: оқушыға көрінетін мәтін осы тілде
 
             fmt = item["format"]
             if fmt in DIALOG_FORMATS:
@@ -1925,7 +2042,7 @@ class ExaminerService:
                 if spawn_explanation:
                     self._spawn(generate_explanation(
                         self._pool, self._gateway(), item_id=item_id, question_content=content,
-                        key=key, reference_context=ref_ctx, student_answer=request.answer,
+                        key=key, reference_context=ref_ctx, student_answer=request.answer, lang=lang,
                     ))
                 return result
 
@@ -1982,7 +2099,7 @@ class ExaminerService:
                 if spawn_explanation:
                     self._spawn(generate_explanation(
                         self._pool, self._gateway(), item_id=item_id, question_content=content,
-                        key=key, reference_context=ref_ctx, student_answer=request.answer,
+                        key=key, reference_context=ref_ctx, student_answer=request.answer, lang=lang,
                     ))
                 return result
 
@@ -2008,6 +2125,8 @@ class ExaminerService:
                         conn, student_id=student_id, session_id=session_id, item=item,
                         category=mod.category, evidence_text=eval_text, raw_answer=request.answer,
                     )
+                    moderation_dto = moderation_dto.model_copy(
+                        update={"message": localize(moderation_dto.message, lang)})  # D103
                     result = AnswerResult(
                         item_id=item_id,
                         check="pending" if moderation_dto.retry_allowed else "incorrect",
@@ -2038,6 +2157,7 @@ class ExaminerService:
                     reference_context=ref_ctx,
                     item_id=item_id,
                     hybrid_base_c=hybrid_c or 0,
+                    lang=lang,
                 )
             except GradingDeferredError:
                 deferred = True
@@ -2202,6 +2322,7 @@ class ExaminerService:
 
             composition = _loads(session["composition"])
             topic_ctx = (composition.get("scope") or {}).get("title", "")
+            lang = composition.get("lang", "kk")  # D103: диалог оқушының тілінде
             gw = self._gateway()
             mod = await moderate_text(gw, text, topic_context=topic_ctx)
             if mod.flagged:
@@ -2213,6 +2334,8 @@ class ExaminerService:
                         conn, student_id=student_id, session_id=session_id, item=item_locked,
                         category=mod.category, evidence_text=text, raw_answer={"text": text},
                     )
+                    moderation_dto = moderation_dto.model_copy(
+                        update={"message": localize(moderation_dto.message, lang)})  # D103
                     updated_session = await self._session(conn, student_id, session_id)
 
                 async def _moderation_stream() -> AsyncIterator[str]:
@@ -2249,6 +2372,7 @@ class ExaminerService:
             student_text=text,
             turn_no=turn_no,
             checkpoints=checkpoints,
+            lang=lang,
         )
         queue: asyncio.Queue[tuple[str, dict[str, Any]] | None] = asyncio.Queue()
 
@@ -2309,6 +2433,7 @@ class ExaminerService:
                                 rubric_0_4=rubric,
                                 reference_context=ref_ctx,
                                 item_id=item_id,
+                                lang=lang,
                             )
                         except GradingDeferredError:
                             deferred = True

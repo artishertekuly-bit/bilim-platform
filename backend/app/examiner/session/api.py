@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
+from typing import Any
 
 import asyncpg
 from fastapi import APIRouter, Depends, FastAPI, Header, Query, Request
@@ -20,7 +21,8 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from ... import rag_db
 from ...dependencies.auth import get_current_user_id, get_current_user_with_role
 from ...i18n_messages import localize_body
-from ...lang import lang_of
+from ...lang import Lang, lang_of, request_lang
+from . import messages as _messages  # noqa: F401 — D103: емтихан хабарламаларын каталогқа тіркейді
 from ..bank.repository import create_pool
 from .dto import (
     AbandonRequest,
@@ -158,13 +160,21 @@ async def levels(
 # ------------------------------------------------------------------ сессия
 
 
+def _with_lang(body: Any, lang: Lang) -> Any:
+    """D103: денеде `lang` берілмесе — X-Lang тақырыбы (жоқ болса kk; kk сұранысының хэші D101-дегідей өзгермейді)."""
+    if "lang" in body.model_fields_set:
+        return body
+    return body.model_copy(update={"lang": lang})
+
+
 @router.post("/sessions", response_model=ExamSession)
 async def start_session(
     body: StartSessionRequest,
     user_id: str = Depends(get_current_user_id),
     service: ExaminerService = Depends(get_service),
+    lang: Lang = Depends(request_lang),
 ) -> ExamSession:
-    return await service.start(user_id, body)
+    return await service.start(user_id, _with_lang(body, lang))
 
 
 @router.get("/mixed-subjects", response_model=list[MixedSubject])
@@ -180,9 +190,10 @@ async def start_mixed_session(
     body: StartMixedRequest,
     user_id: str = Depends(get_current_user_id),
     service: ExaminerService = Depends(get_service),
+    lang: Lang = Depends(request_lang),
 ) -> ExamSession:
     """D97: a 10 / 20 / 50 item mixed test from the bank only (60 % MCQ, 40 % other formats, $0 at start)."""
-    return await service.start_mixed(user_id, body)
+    return await service.start_mixed(user_id, _with_lang(body, lang))
 
 
 @router.get("/sessions/active", response_model=ExamSession | None)

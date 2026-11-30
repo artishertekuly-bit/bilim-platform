@@ -13,7 +13,7 @@ Tier = Literal["X1", "X2", "X3"]
 # preparing (D93): the bank had too few questions, so they are being generated for this session.
 SessionStatus = Literal["preparing", "active", "completed", "blocked", "abandoned"]
 Availability = Literal["ready", "low_stock", "unavailable"]
-Lang = Literal["kk", "ru"]   # D101: serving language of bank questions
+Lang = Literal["kk", "ru", "en"]   # D101/D103: serving language of bank questions
 
 
 # ------------------------------------------------------------------ сұраныстар

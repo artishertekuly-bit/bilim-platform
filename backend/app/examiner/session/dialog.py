@@ -7,6 +7,7 @@ import re
 from collections.abc import Sequence
 from typing import Any
 
+from ...lang import LANG_ENGLISH
 from ...llm_gateway import Message, PromptRef, wrap_untrusted
 
 MAX_DIALOG_TURNS = 3  # Т3: сұрақ санын ЖИ емес, бэкенд санайды
@@ -25,6 +26,7 @@ def build_dialog_messages(
     student_text: str,
     turn_no: int,
     checkpoints: Sequence[dict[str, Any]] | None = None,
+    lang: str = "kk",
 ) -> list[Message]:
     """Жүйелік промпт пен <textbook> барлық қадамда бірдей: prompt cache префиксі соңғы қадамда да сақталады (D81).
     Соңғы қадамның нұсқауы тек соңғы хабарламаға, оқушы мәтінінің шектеуішінен тыс қосылады."""
@@ -91,8 +93,21 @@ def build_dialog_messages(
     last = wrap_untrusted(student_text, "student_answer")
     if final_turn:
         last += "\n\n" + wrap_untrusted(final_note, "turn_note")
+    note = dialog_language_note(lang)
+    if note:
+        # D103: жүйелік промпт пен <textbook> өзгермейді (кэш префиксі), нұсқау тек соңғы хабарламада.
+        last += "\n\n" + note
     messages.append(Message("user", last))
     return messages
+
+
+def dialog_language_note(lang: str) -> str | None:
+    if lang not in LANG_ENGLISH or lang == "kk":
+        return None
+    name = LANG_ENGLISH[lang]
+    return (f"<reply_language>{lang}</reply_language> The student writes in {name}. Reply ONLY in {name} with the "
+            f"standard {name} school terminology (this overrides the language rule above); keep the polite form. "
+            f"<textbook> and the scenario are in Kazakh: keep every fact exact. Keep `{END_MARKER}` unchanged.")
 
 
 def strip_end_marker(text: str) -> tuple[str, bool]:

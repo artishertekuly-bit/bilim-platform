@@ -24,6 +24,7 @@ from ...llm_gateway import (
     Task,
     wrap_untrusted,
 )
+from ...lang import LANG_ENGLISH
 from ..bank.formats import CACHEABLE_TEXT_FORMATS
 from .cache_filters import answer_hash, cache_filters_pass
 
@@ -176,6 +177,7 @@ def _grading_messages(
     reference_context: dict[str, Any] | None,
     answer_text: str,
     retry_quote_hint: bool = False,
+    lang: str = "kk",
 ) -> list[Message]:
     ref_text = str((reference_context or {}).get("text") or "")
     system = (
@@ -203,7 +205,21 @@ def _grading_messages(
         + "\n\n"
         + wrap_untrusted(answer_text, "student_answer")
     )
+    note = grading_language_note(lang)
+    if note:
+        user += "\n\n" + note
     return [Message("system", system), Message("user", user)]
+
+
+def grading_language_note(lang: str) -> str | None:
+    """D103: оқушы ru/en тілінде жауап берсе. Рубрика, эталон мен оқулық қазақша қалады: балл мағынаға қойылады,
+    тілге емес. Дәйексөз — оқушының өз тіліндегі сөзбе-сөз үзінді; `reason` мұғалімге, қазақша. kk-да — None."""
+    if lang not in LANG_ENGLISH or lang == "kk":
+        return None
+    name = LANG_ENGLISH[lang]
+    return (f"<answer_language>{lang}</answer_language> The student answered in {name}; the rubric, the reference "
+            "and <textbook> are in Kazakh. Grade the meaning only: do not lower the score because of the language. "
+            f"Copy evidence_quotes verbatim from <student_answer> in {name}. Write `reason` in Kazakh for the teacher.")
 
 
 async def grade_text_answer(
@@ -221,6 +237,7 @@ async def grade_text_answer(
     item_id: str,
     hybrid_base_c: int = 0,
     task: Task = Task.OFFICIAL_GRADING,
+    lang: str = "kk",
 ) -> GradeOutput:
     """3-сатылы бағалау: 1) нақты hash → 2) D66 сүзгісімен verified вектор → 3) ресми ЖИ."""
     cacheable = format_name in CACHEABLE_TEXT_FORMATS
@@ -326,6 +343,7 @@ async def grade_text_answer(
             reference_context=reference_context,
             answer_text=answer_text,
             retry_quote_hint=(attempt == 1),
+            lang=lang,
         )
         try:
             result = await gateway.complete(
@@ -415,6 +433,28 @@ async def verify_candidate_vector(
         logger.debug("second grading background check skipped/failed for %s: %s", answer_id, type(exc).__name__)
 
 
+EXPLANATION_SYSTEM_KK = (
+    "Сен мектеп оқушысына емтихандағы қате жауабын қысқаша түсіндіресің.\n"
+    "2–3 сөйлеммен, жылы әрі нақты қазақ тілінде, сыпайы «сіз» формасында неліктен таңдалған жауап қате "
+    "екенін және оқулық бойынша дұрыс ой қандай екенін түсіндір.\n"
+    'Тек JSON қайтар: {"text": "..."}.'
+)
+
+
+def explanation_system(lang: str) -> str:
+    """kk — бұрынғы промпт байтқа дейін; ru/en — сол нұсқау мақсатты тілде жауап беруге (оқулық қазақша қалады)."""
+    if lang not in LANG_ENGLISH or lang == "kk":
+        return EXPLANATION_SYSTEM_KK
+    name = LANG_ENGLISH[lang]
+    return (
+        "You briefly explain a school student's wrong exam answer.\n"
+        f"In 2–3 sentences, warmly and precisely, ONLY in {name} with the standard {name} school terminology, "
+        "politely explain why the chosen answer is wrong and what the correct idea is according to the textbook. "
+        "The question and <textbook> may be in Kazakh: keep every fact, date and name exact.\n"
+        'Return JSON only: {"text": "..."}.'
+    )
+
+
 async def generate_explanation(
     pool: Any,
     gateway: LLMGateway,
@@ -424,16 +464,12 @@ async def generate_explanation(
     key: dict[str, Any],
     reference_context: dict[str, Any] | None,
     student_answer: dict[str, Any],
+    lang: str = "kk",
 ) -> None:
-    """2-саты (examiner §6): қате жауаптың қысқаша түсіндірмесін фонда дайындайды."""
+    """2-саты (examiner §6): қате жауаптың қысқаша түсіндірмесін фонда дайындайды. D103: оқушының тілінде."""
     try:
         ref_text = str((reference_context or {}).get("text") or "")
-        system = (
-            "Сен мектеп оқушысына емтихандағы қате жауабын қысқаша түсіндіресің.\n"
-            "2–3 сөйлеммен, жылы әрі нақты қазақ тілінде, сыпайы «сіз» формасында неліктен таңдалған жауап қате "
-            "екенін және оқулық бойынша дұрыс ой қандай екенін түсіндір.\n"
-            'Тек JSON қайтар: {"text": "..."}.'
-        )
+        system = explanation_system(lang)
         user = (
             (wrap_untrusted(ref_text, "textbook") + "\n\n" if ref_text else "")
             + wrap_untrusted(json.dumps({"question": question_content, "correct": key}, ensure_ascii=False), "question")
