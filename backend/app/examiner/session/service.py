@@ -89,6 +89,7 @@ from .dto import (
     Total,
     X3Result,
 )
+from . import messages as _messages  # noqa: F401 — D103: емтихан хабарламаларын каталогқа тіркейді
 from . import mixed, retrieval
 from . import topics as topic_search
 from .errors import ExaminerError, not_found, validation

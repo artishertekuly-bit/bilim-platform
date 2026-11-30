@@ -23,6 +23,8 @@ import asyncpg
 from . import queries as Q
 from .dto import ActionRequest, CreateRoomRequest, PreviewRequest
 from .engines import CARD_GAMES, CARD_MIN, ENGINES, MIN_BANK, MODES, debate, deck_format
+from ..lang import normalize_lang
+from . import messages as _messages  # noqa: F401 — D103: ойын хабарламаларын каталогқа тіркейді
 from .exam_bank import ExaminerError, examiner_service
 from .provider import (
     INSERT_ANSWERS_SOURCED,
@@ -155,7 +157,7 @@ class GamesService:
         deck = scope.get("deck")
         if deck:
             labels = dict(zip(scope.get("topic_ids") or [], scope.get("labels") or []))
-            return DeckQuestions(conn, deck, labels, self._rng)
+            return DeckQuestions(conn, deck, labels, self._rng, lang=scope.get("lang", "kk"))
         return DbQuestions(conn)
 
     @staticmethod
@@ -172,6 +174,7 @@ class GamesService:
             "host_role": room["host_role"],
             "scope": {"subject_id": scope.get("subject_id"), "book": scope.get("book"),
                       "labels": scope.get("labels") or []},
+            "lang": scope.get("lang", "kk"),   # D103: бөлменің (сұрақтардың) тілі — ашқан адамның тілі
             "settings": _json(room["settings"]) or {},
             "min_players": getattr(engine, "SOLO_PLAYERS", None) if room["mode"] == "solo" else (
                 1 if room["mode"] == "bot" else engine.MIN_PLAYERS),
@@ -276,7 +279,7 @@ class GamesService:
         """Банкте тесті бар не оқулығы RAG базасында бар пәндер; `can_generate` — тапшылықты оқулықтан құра ала ма."""
         return [s.to_json() for s in await self._bank.subjects()]
 
-    async def preview(self, user_id: str, req: PreviewRequest) -> dict[str, Any]:
+    async def preview(self, user_id: str, req: PreviewRequest, lang: str = "kk") -> dict[str, Any]:
         """Бөлме ашпай: банкте қанша сұрақ (не карта элементі) бар, ойынға қанша керек, генерация керек пе.
         LLM де, вектор да шақырылмайды (тек метадерек), сондықтан нақты бөлмеде табылғаны одан көп болуы мүмкін."""
         game = req.game_type
@@ -286,12 +289,12 @@ class GamesService:
                                                  need=CARD_MIN[game])
             return {"source": SOURCE, "game": game, **data}
         data = await self._examiner_call(self._bank.preview(user_id, subject_id, req.topic_query,
-                                                            needed=MIN_BANK[game]))
+                                                            needed=MIN_BANK[game], lang=lang))
         return {"source": SOURCE, **data}
 
     # ------------------------------------------------------------------ бөлмелер
 
-    async def create_room(self, user_id: str, role: str, req: CreateRoomRequest) -> dict[str, Any]:
+    async def create_room(self, user_id: str, role: str, req: CreateRoomRequest, lang: str = "kk") -> dict[str, Any]:
         if role not in ("student", "teacher"):
             raise forbidden("Ойын бөлмесін тек оқушы не мұғалім ашады.")
         game = req.game_type
@@ -309,12 +312,14 @@ class GamesService:
         # D102: колода бөлмені ашатын байланыстан бұрын құрылады (генерация керек болса, LLM шақырылады —
         # ол кезде games_svc байланысы ұсталмайды).
         subject_id = _uuid(req.subject_id)
+        # D103: бөлменің тілі — ашқан адамның тілі (сұрақ ортақ арнада бәріне бірдей көрсетіледі).
+        lang = normalize_lang(lang)
         if game in CARD_GAMES:
             deck = await self._deck(self._bank.subject_cards(subject_id, req.topic_query, fmt=deck_format(game),
-                                                             need=CARD_MIN[game]))
+                                                             need=CARD_MIN[game], lang=lang))
         else:
             deck = await self._deck(self._bank.subject_deck(user_id, subject_id, req.topic_query,
-                                                            min_bank=MIN_BANK[game]))
+                                                            min_bank=MIN_BANK[game], lang=lang))
         scope = deck.scope(SOURCE, subject_id=subject_id, book=None)
         async with self._pool.acquire() as conn:
             name = _short_name(await conn.fetchval(Q.DISPLAY_NAME, user_id) or "", 0)

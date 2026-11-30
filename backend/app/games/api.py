@@ -18,7 +18,8 @@ from fastapi.responses import JSONResponse
 from .. import rag_db
 from ..dependencies.auth import get_current_user_with_role
 from ..i18n_messages import localize_body
-from ..lang import lang_of
+from ..lang import Lang, lang_of, request_lang
+from . import messages as _messages  # noqa: F401 — D103: ойын хабарламаларын каталогқа тіркейді
 from .db import create_pool
 from .dto import ActionRequest, CreateRoomRequest, JoinRoomRequest, PreviewRequest
 from .errors import GamesError, forbidden, unavailable
@@ -111,15 +112,16 @@ async def scopes(_: tuple[str, str] = Depends(current_user)):
 
 @router.post("/sources/preview")
 async def preview_source(body: PreviewRequest, user: tuple[str, str] = Depends(current_user),
-                         service: GamesService = Depends(get_service)):
+                         service: GamesService = Depends(get_service), lang: Lang = Depends(request_lang)):
     """Банктегі сұрақ саны және генерация керек пе — бөлме ашпай, LLM мен вектор шақырмай."""
-    return await _db(lambda: service.preview(user[0], body))
+    return await _db(lambda: service.preview(user[0], body, lang))
 
 
 @router.post("/rooms", status_code=201)
 async def create_room(body: CreateRoomRequest, user: tuple[str, str] = Depends(current_user),
-                      service: GamesService = Depends(get_service)):
-    return await _db(lambda: service.create_room(user[0], user[1], body))
+                      service: GamesService = Depends(get_service), lang: Lang = Depends(request_lang)):
+    """D103: бөлменің тілі — ашқан адамның X-Lang-ы (kk әдепкі)."""
+    return await _db(lambda: service.create_room(user[0], user[1], body, lang))
 
 
 @router.post("/rooms/join")

@@ -83,6 +83,17 @@ select question_id::text as question_id, topic_id, era, subtopic, tier, content,
 from games.examiner_mcq_items($1::uuid[])
 """
 
+# D103: ru/en бөлме — көпірдің тілді нұсқасы аударманы береді (жоқ болса қазақшасы). kk бұрынғы сұрауды қолданады.
+EXAMINER_META_LANG = """/* games:examiner_meta_lang */
+select question_id::text as question_id, topic_id, era, subtopic, tier
+from games.examiner_mcq_items($1::uuid[], $2::text)
+"""
+
+EXAMINER_ITEMS_LANG = """/* games:examiner_items_lang */
+select question_id::text as question_id, topic_id, era, subtopic, tier, content, correct_option_id
+from games.examiner_mcq_items($1::uuid[], $2::text)
+"""
+
 GAME_ITEMS = """/* games:game_items */
 select question_id::text as question_id, topic_id, paragraph, difficulty, content, answer_key
 from games.game_questions
@@ -105,6 +116,10 @@ group by 1
 
 CARD_FACTS_EXAMINER = """/* games:card_facts_examiner */
 select question_id::text as question_id, content, correct_option_id from games.examiner_mcq_items($1::uuid[])
+"""
+
+CARD_FACTS_LANG = """/* games:card_facts_lang */
+select question_id::text as question_id, content, correct_option_id from games.examiner_mcq_items($1::uuid[], $2::text)
 """
 
 # D102: таңдалған нұсқа (option_id) да жазылады — типтік қателер мен эталон бағалау үшін.
@@ -181,7 +196,13 @@ def deck_size(min_bank: int) -> int:
     return max(DECK_MIN, min(DECK_MAX, min_bank * DECK_FACTOR))
 
 
-def regions(rows: Sequence[Mapping[str, Any]], *, max_regions: int = MAX_TOPICS) -> tuple[list[str], list[str], list[str]]:
+REGION_LABELS: dict[str, tuple[str, str]] = {   # (жалпы, аралас) — D103
+    "kk": ("Жалпы", "Аралас"), "ru": ("Общее", "Смешанное"), "en": ("General", "Mixed"),
+}
+
+
+def regions(rows: Sequence[Mapping[str, Any]], *, max_regions: int = MAX_TOPICS,
+            lang: str = "kk") -> tuple[list[str], list[str], list[str]]:
     """Сұрақтарды карта аймақтарына бөлу: дәуір бойынша (бір дәуір болса — тақырыпша бойынша). Ең үлкен
     `max_regions − 1` топ өз аймағы, қалғаны «Аралас» аймағына қосылады. (кілттер, атаулар, әр жолдың кілті)."""
     def era_of(row: Mapping[str, Any]) -> str:
@@ -197,11 +218,12 @@ def regions(rows: Sequence[Mapping[str, Any]], *, max_regions: int = MAX_TOPICS)
         sizes[key_of(row)] = sizes.get(key_of(row), 0) + 1
     ordered = sorted(sizes, key=lambda k: (-sizes[k], k))
     kept = ordered if len(ordered) <= max_regions else ordered[: max_regions - 1]
+    general, mixed = REGION_LABELS.get(lang, REGION_LABELS["kk"])
     topic_ids = [f"r{i + 1}" for i in range(len(kept))]
-    labels = [name or "Жалпы" for name in kept]
+    labels = [name or general for name in kept]
     if len(ordered) > len(kept):
         topic_ids.append(f"r{len(kept) + 1}")
-        labels.append("Аралас")
+        labels.append(mixed)
     index = {name: topic_ids[i] for i, name in enumerate(kept)}
     rest = topic_ids[-1]
     return topic_ids, labels, [index.get(key_of(row), rest) for row in rows]
@@ -244,6 +266,7 @@ CARD_DECKS = 3            # term_card: бөлмеге ең көбі 3 карта
 CARD_CANDIDATES = 12
 CARD_GROUP_MIN = 8        # бір дәуірде осынша ұғым болса, санат — сол дәуір
 ROLE_CARDS = 12
+CARD_TRANSLATE_MAX = 40   # D103: ru/en карталарында аударылатын ұғым өкілдерінің ең көп саны
 TERM_CHARS = 60
 ARCHIVE_TITLE = "Тарихи мұрағат апаты"
 ARCHIVE_TEXT = ("Мұрағатты өрт шалды. «{subject}» жинағының бәрін құтқаруға үлгермейсіздер: тек бірнеше оқиға мен "
@@ -307,23 +330,51 @@ def fact_text(content: Any, correct: str) -> str | None:
     return f"{stem} — {answer}" if stem and answer else None
 
 
-def role_deck(concepts: Sequence[Mapping[str, Any]], facts: Mapping[str, str], subject: str) -> dict[str, Any]:
+# D103: «Бункер» мәтіндері ru/en тілінде (kk — жоғарыдағы тұрақтылар, бұрынғыдай).
+ROLE_TEXTS: dict[str, dict[str, Any]] = {
+    "kk": {"title": ARCHIVE_TITLE, "text": ARCHIVE_TEXT, "flaws": FLAWS, "fact": "Дерек: {fact}",
+           "bank": "Банкте {n} сұрақпен бекітілген тақырып.", "subject": "Тарих"},
+    "ru": {"title": "Катастрофа в историческом архиве",
+           "text": ("Архив охватил пожар. Спасти всё собрание «{subject}» вы не успеете: в будущее попадут лишь "
+                    "несколько событий и эпох. Каждый из вас защищает один элемент — почему сохранить нужно именно его?"),
+           "flaws": ("По этой теме в банке всего {n} вопроса: сведений мало.",
+                     "Из периода «{category}» в бункере есть и другой элемент: поместится только один.",
+                     "Если он останется один, причины и последствия события будут непонятны.",
+                     "Связь с сегодняшней жизнью доказать непросто.",
+                     "Кто его не знает, может спутать с другим событием."),
+           "fact": "Факт: {fact}", "bank": "Тема подтверждена {n} вопросами банка.", "subject": "История"},
+    "en": {"title": "Disaster in the history archive",
+           "text": ("A fire has broken out in the archive. You can't save the whole “{subject}” collection: only a few "
+                    "events and eras will reach the future. Each of you defends one item — why must it be the one?"),
+           "flaws": ("The bank has only {n} questions on this topic: little evidence.",
+                     "The bunker holds another item from “{category}”: only one may fit.",
+                     "Left alone, the event's causes and effects would be unclear.",
+                     "Its link to today's life is hard to prove.",
+                     "Someone who doesn't know it may confuse it with another event."),
+           "fact": "Fact: {fact}", "bank": "A topic backed by {n} bank questions.", "subject": "History"},
+}
+
+
+def role_deck(concepts: Sequence[Mapping[str, Any]], facts: Mapping[str, str], subject: str,
+              lang: str = "kk") -> dict[str, Any]:
     """«Тарихи мұрағат апаты»: әр ұғым — бір элемент. Күшті жағы — банктің дерегі, әлсіз жағы — үлгі (LLM жоқ)."""
+    texts = ROLE_TEXTS.get(lang, ROLE_TEXTS["kk"])
+    flaws = texts["flaws"]
     chosen = list(concepts[:ROLE_CARDS])
     categories = Counter(c["category"] for c in chosen if c["category"])
     roles = []
     for index, concept in enumerate(chosen):
         fact = next((facts[qid] for _, qid in concept["ids"] if qid in facts), None)
         if concept["n"] <= 2:
-            flaw = FLAWS[0].format(n=concept["n"])
+            flaw = flaws[0].format(n=concept["n"])
         elif concept["category"] and categories[concept["category"]] > 1:
-            flaw = FLAWS[1].format(category=concept["category"])
+            flaw = flaws[1].format(category=concept["category"])
         else:
-            flaw = FLAWS[2 + index % 3]
+            flaw = flaws[2 + index % 3]
         roles.append({"title": concept["term"],
-                      "strength": f"Дерек: {fact}" if fact else f"Банкте {concept['n']} сұрақпен бекітілген тақырып.",
+                      "strength": texts["fact"].format(fact=fact) if fact else texts["bank"].format(n=concept["n"]),
                       "flaw": flaw})
-    return {"title": ARCHIVE_TITLE, "text": ARCHIVE_TEXT.format(subject=subject or "Тарих"), "roles": roles}
+    return {"title": texts["title"], "text": texts["text"].format(subject=subject or texts["subject"]), "roles": roles}
 
 
 def card_count(fmt: str, cards: Sequence[Mapping[str, Any]]) -> int:
@@ -396,19 +447,23 @@ class QuestionBank:
             rooms = int(await conn.fetchval(ROOMS_GENERATED_TODAY, user_id) or 0)
         return rooms + await examiner.on_demand_used_today(user_id) >= on_demand_daily_limit()
 
-    async def preview(self, user_id: str, subject_id: str, topic_query: str | None, *, needed: int) -> dict[str, Any]:
+    async def preview(self, user_id: str, subject_id: str, topic_query: str | None, *, needed: int,
+                      lang: str = "kk") -> dict[str, Any]:
         """Бөлме ашпай: банкте қанша табылады (метадерек, LLM мен вектор жоқ) және генерация керек пе."""
         examiner = await self._examiner()
         found = await examiner.assemble_mcqs(user_id, subject_id, clean_query(topic_query), PREVIEW_CAP,
-                                             bank_only=True, tiers=GAME_TIERS)
+                                             bank_only=True, tiers=GAME_TIERS, lang=lang)
         available = len(found.question_ids)
         can_generate = await self._can_generate(subject_id)
         deficit = max(0, needed - available) if can_generate else 0
         return {"available": available, "needed": needed, "deficit": deficit, "generate": bool(deficit),
                 "ready": available >= needed or bool(deficit), "can_generate": can_generate}
 
-    async def subject_deck(self, user_id: str, subject_id: str, topic_query: str | None, *, min_bank: int) -> Deck:
-        """Тест колодасы: емтихан іздеуі (банк бірінші), жетпесе тек `min_bank`-қа дейін § мәтінінен генерация."""
+    async def subject_deck(self, user_id: str, subject_id: str, topic_query: str | None, *, min_bank: int,
+                           lang: str = "kk") -> Deck:
+        """Тест колодасы: емтихан іздеуі (банк бірінші), жетпесе тек `min_bank`-қа дейін § мәтінінен генерация.
+        D103: ru/en бөлмеде колоданың жетпейтін аудармалары емтихан сервисінде бір рет жасалады (кэш); сәтсіз
+        болса, сұрақ қазақша беріледі."""
         examiner = await self._examiner()
         query = clean_query(topic_query)
         can_generate = await self._can_generate(subject_id)
@@ -416,22 +471,27 @@ class QuestionBank:
         fill_to = min_bank if can_generate and not limited else 0
         # LLM шақырылуы мүмкін: games_svc байланысы бұл кезде ұсталмайды.
         assembly = await examiner.assemble_mcqs(user_id, subject_id, query, deck_size(min_bank), tiers=GAME_TIERS,
-                                                fill_to=fill_to)
+                                                fill_to=fill_to, lang=lang)
         ids = list(dict.fromkeys(assembly.question_ids))
         if len(ids) < min_bank:
             if limited:
                 raise GenerationLimit()
             raise BankShort(len(ids), min_bank)
+        if lang != "kk":
+            await examiner.ensure_translations(ids, lang)
         async with self._pool.acquire() as conn:
-            meta = {r["question_id"]: dict(r) for r in await conn.fetch(EXAMINER_META, ids)}
+            rows_meta = await (conn.fetch(EXAMINER_META, ids) if lang == "kk"
+                               else conn.fetch(EXAMINER_META_LANG, ids, lang))
+            meta = {r["question_id"]: dict(r) for r in rows_meta}
         rows = [meta[qid] for qid in ids if qid in meta]
         if len(rows) < min_bank:
             raise BankShort(len(rows), min_bank)
         await self._label_paragraphs(rows)
-        topic_ids, labels, keys = regions(rows)
+        topic_ids, labels, keys = regions(rows, lang=lang)
         items = [DeckItem("examiner", r["question_id"], key, tier_difficulty(r["tier"])) for r, key in zip(rows, keys)]
+        extra = {"lang": lang} if lang != "kk" else {}
         return Deck(topic_ids, labels, items, {"topic_query": query, "generated": assembly.generated,
-                                               "from_bank": assembly.from_bank})
+                                               "from_bank": assembly.from_bank, **extra})
 
     async def _label_paragraphs(self, rows: list[dict[str, Any]]) -> None:
         """Дәуірі жоқ (генерацияланған) сұрақтың аймағы — оның §-і: «§12 Абылай хан»."""
@@ -446,36 +506,66 @@ class QuestionBank:
     # -------------------------------------------------------------- D100: карта колодалары ($0)
 
     @staticmethod
-    async def _facts(conn: Any, question_ids: Sequence[str]) -> dict[str, str]:
+    async def _facts(conn: Any, question_ids: Sequence[str], lang: str = "kk") -> dict[str, str]:
         """Ұғымның бір тест дерегі (сұрақ — жауап): «Бункер» элементінің күшті жағы."""
         facts: dict[str, str] = {}
         ids = [qid for qid in question_ids if _uuid_like(qid)]
         if ids:
-            for row in await conn.fetch(CARD_FACTS_EXAMINER, ids):
+            rows = await (conn.fetch(CARD_FACTS_EXAMINER, ids) if lang == "kk" else conn.fetch(CARD_FACTS_LANG, ids, lang))
+            for row in rows:
                 text = fact_text(row["content"], str(row["correct_option_id"] or ""))
                 if text:
                     facts[row["question_id"]] = text
         return facts
 
-    async def subject_cards(self, subject_id: str, topic_query: str | None, *, fmt: str, need: int) -> Deck:
-        """«Шпион» мен «Бункер»: банктің тақырыпшалары мен дәуірлері — ұғымдар. LLM жоқ."""
+    async def _translated_terms(self, rows: list[dict[str, Any]], lang: str) -> list[dict[str, Any]]:
+        """D103: карта ұғымдары (тақырыпша, дәуір) ru/en тілінде. Әр ұғымның бір өкілі аударылады (кэш; импортталған
+        банктің ru аудармасы бар — $0), аударма атау бойынша сол ұғымның барлық жолына қойылады: бір ұғым екі тілде
+        екі ұғым болып кетпейді. Аудармасы жоқ ұғым қазақша қалады."""
+        representatives = [c["ids"][0][1] for c in exam_concepts(rows)[:CARD_TRANSLATE_MAX] if c["ids"]]
+        examiner = await self._examiner()
+        await examiner.ensure_translations(representatives, lang)
+        async with self._pool.acquire() as conn:
+            meta = {r["question_id"]: r for r in await conn.fetch(EXAMINER_META_LANG, [r["question_id"] for r in rows],
+                                                                   lang)}
+        eras: dict[str, str] = {}
+        subtopics: dict[str, str] = {}
+        for row in rows:
+            translated = meta.get(row["question_id"])
+            if translated is None:
+                continue
+            if row.get("era") and translated["era"] and translated["era"] != row["era"]:
+                eras.setdefault(row["era"], translated["era"])
+            if row.get("subtopic") and translated["subtopic"] and translated["subtopic"] != row["subtopic"]:
+                subtopics.setdefault(row["subtopic"], translated["subtopic"])
+        return [row | {"era": eras.get(row.get("era"), row.get("era")),
+                       "subtopic": subtopics.get(row.get("subtopic"), row.get("subtopic"))} for row in rows]
+
+    async def subject_cards(self, subject_id: str, topic_query: str | None, *, fmt: str, need: int,
+                            lang: str = "kk") -> Deck:
+        """«Шпион» мен «Бункер»: банктің тақырыпшалары мен дәуірлері — ұғымдар. LLM жоқ (ru/en-да — тек жетпейтін
+        аударма, бір рет)."""
         query = clean_query(topic_query)
         async with self._pool.acquire() as conn:
-            rows = await conn.fetch(EXAMINER_POOL, subject_id, None, like_patterns(query), POOL_LIMIT)
+            rows = [dict(r) for r in await conn.fetch(EXAMINER_POOL, subject_id, None, like_patterns(query), POOL_LIMIT)]
             title = next((r["title"] for r in await conn.fetch(BANK_SUBJECTS) if r["subject_id"] == subject_id), "")
+        if lang != "kk" and rows:
+            rows = await self._translated_terms(rows, lang)   # LLM мүмкін: байланыс ұсталмайды
+        async with self._pool.acquire() as conn:
             concepts = exam_concepts(rows)
             if fmt == "term_card":
                 cards = term_cards(concepts, title, self._rng)
             else:
                 chosen = concepts[:ROLE_CARDS]
-                facts = await self._facts(conn, [c["ids"][0][1] for c in chosen if c["ids"]])
-                cards = [role_deck(chosen, facts, title)] if chosen else []
+                facts = await self._facts(conn, [c["ids"][0][1] for c in chosen if c["ids"]], lang)
+                cards = [role_deck(chosen, facts, title, lang)] if chosen else []
         count = card_count(fmt, cards)
         if count < need:
             raise BankShort(count, need, "элемент")
         label = f"{title} · {query}" if query else title
+        extra = {"lang": lang} if lang != "kk" else {}
         return Deck(["cards"], [clean_title(label or "Пән", 120)], [],
-                    {"cards": cards, "card_count": count, "topic_query": query, "generated": 0})
+                    {"cards": cards, "card_count": count, "topic_query": query, "generated": 0, **extra})
 
     async def card_preview(self, subject_id: str, topic_query: str | None, *, fmt: str, need: int) -> dict[str, Any]:
         try:
@@ -493,11 +583,12 @@ class DeckQuestions:
     LOAD_TRIES = 5
 
     def __init__(self, conn: Any, deck: Sequence[Mapping[str, Any]], labels: Mapping[str, str], rng: random.Random,
-                 ) -> None:
+                 lang: str = "kk") -> None:
         self._conn = conn
         self._items = [DeckItem.from_json(d) for d in deck]
         self._labels = dict(labels)
         self._rng = rng
+        self._lang = lang   # D103: бөлменің тілі — сұрақ аудармасымен (болмаса қазақша) беріледі
 
     async def take(self, *, topic_ids: Sequence[str], difficulty: int, viewers: Sequence[str],
                    exclude: Sequence[str]) -> Any:
@@ -520,7 +611,8 @@ class DeckQuestions:
         from .engines.base import Question
 
         if item.src == "examiner":
-            row = await self._conn.fetchrow(EXAMINER_ITEMS, [item.id])
+            row = await (self._conn.fetchrow(EXAMINER_ITEMS, [item.id]) if self._lang == "kk"
+                         else self._conn.fetchrow(EXAMINER_ITEMS_LANG, [item.id], self._lang))
             key = {"correct_option_id": row["correct_option_id"]} if row else {}
         else:
             row = await self._conn.fetchrow(GAME_ITEMS, [item.id])

@@ -53,6 +53,7 @@ class FakeExaminer:
         self.db = db
         self.calls: list[dict] = []
         self.generated: list[int] = []
+        self.translated: list[tuple] = []
         self.used_today = 0
 
     async def assemble_mcqs(self, student_id, subject_id, query_text, count, *, bank_only=False, tiers=None,
@@ -76,6 +77,22 @@ class FakeExaminer:
 
     async def on_demand_used_today(self, student_id):
         return self.used_today
+
+    async def ensure_translations(self, question_ids, lang):
+        """D103: жетпейтін аудармаларды «жасайды» (db.translations); сан — жаңа аударма."""
+        self.translated.append((list(question_ids), lang))
+        new = 0
+        for qid in question_ids:
+            row = next((r for r in self.db.exam_pool if r["question_id"] == qid), None)
+            if row is None or (qid, lang) in self.db.translations:
+                continue
+            tag = lang.upper()
+            self.db.translations[(qid, lang)] = {
+                "era": f"{tag} {row['era']}" if row.get("era") else None,
+                "subtopic": f"{tag} {row['subtopic']}" if row.get("subtopic") else None,
+                "stem": f"{tag} сұрақ {qid[:4]}?"}
+            new += 1
+        return new
 
 
 def examiner_factory(fake: FakeExaminer):
@@ -110,6 +127,7 @@ class FakeDB:
         self.textbooks = {SUBJECT: "Қазақстан тарихы"}
         self.rooms_generated_today = 0
         self.options: list = []
+        self.translations: dict[tuple[str, str], dict] = {}
 
     def add_questions(self, n: int = 40, topics=("t1", "t2"), debate: int = 2) -> None:
         options = [{"id": x, "text": x.upper()} for x in "abcd"]
@@ -169,6 +187,25 @@ class FakeDB:
 
     def q_card_facts_examiner(self, ids):
         return [self._exam_item(r) for r in self.exam_pool if r["question_id"] in ids]
+
+    # D103: көпірдің тілді нұсқасы (games.examiner_mcq_items(ids, lang)) — аударма болса, соның мәтіні
+    def _translated(self, row, lang):
+        t = self.translations.get((row["question_id"], lang))
+        if t is None:
+            return self._exam_item(row)
+        item = self._exam_item(row)
+        return item | {"era": t["era"] or row["era"], "subtopic": t["subtopic"] or row["subtopic"],
+                       "content": {"stem": t["stem"], "options": OPTIONS}}
+
+    def q_examiner_meta_lang(self, ids, lang):
+        return [{k: v for k, v in self._translated(r, lang).items() if k not in ("content", "correct_option_id")}
+                for r in self.exam_pool if r["question_id"] in ids]
+
+    def q_examiner_items_lang(self, ids, lang):
+        return next((self._translated(r, lang) for r in self.exam_pool if r["question_id"] in ids), None)
+
+    def q_card_facts_lang(self, ids, lang):
+        return [self._translated(r, lang) for r in self.exam_pool if r["question_id"] in ids]
 
     def q_rooms_generated_today(self, uid):
         return self.rooms_generated_today
