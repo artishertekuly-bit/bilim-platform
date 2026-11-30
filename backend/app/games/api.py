@@ -17,6 +17,8 @@ from fastapi.responses import JSONResponse
 
 from .. import rag_db
 from ..dependencies.auth import get_current_user_with_role
+from ..i18n_messages import localize_body
+from ..lang import lang_of
 from .db import create_pool
 from .dto import ActionRequest, CreateRoomRequest, JoinRoomRequest, PreviewRequest
 from .errors import GamesError, forbidden, unavailable
@@ -167,6 +169,7 @@ def install(app: FastAPI) -> None:
     app.include_router(router)
 
     @app.exception_handler(GamesError)
-    async def _games_error(_: Request, exc: GamesError) -> JSONResponse:
+    async def _games_error(request: Request, exc: GamesError) -> JSONResponse:
         headers = {"Retry-After": str(exc.retry_after)} if exc.retry_after else None
-        return JSONResponse(exc.body(), status_code=exc.status, headers=headers)
+        # D103: хабарлама сұраныстың тілінде (X-Lang), code өзгермейді.
+        return JSONResponse(localize_body(exc.body(), lang_of(request)), status_code=exc.status, headers=headers)

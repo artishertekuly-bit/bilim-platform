@@ -1,6 +1,8 @@
 import { supabase } from '@/integrations/supabase/client';
 
-export type Locale = 'kk' | 'ru';
+// D103: kk | ru | en (src/lib/locale.ts). Бұл қабатта en әзірге kk мәтінін алады (5-фаза).
+export type { Locale } from '@/lib/locale';
+import type { Locale } from '@/lib/locale';
 
 type SupabaseErrorLike = {
   message: string;

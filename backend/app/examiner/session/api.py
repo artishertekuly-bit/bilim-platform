@@ -19,6 +19,8 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from ... import rag_db
 from ...dependencies.auth import get_current_user_id, get_current_user_with_role
+from ...i18n_messages import localize_body
+from ...lang import lang_of
 from ..bank.repository import create_pool
 from .dto import (
     AbandonRequest,
@@ -372,9 +374,10 @@ def install(app: FastAPI) -> None:
     app.include_router(router)
 
     @app.exception_handler(ExaminerError)
-    async def _examiner_error(_: Request, exc: ExaminerError) -> JSONResponse:
+    async def _examiner_error(request: Request, exc: ExaminerError) -> JSONResponse:
         headers = {"Retry-After": str(exc.retry_after)} if exc.retry_after else None
-        return JSONResponse(exc.body(), status_code=exc.status, headers=headers)
+        # D103: хабарлама сұраныстың тілінде (X-Lang), code өзгермейді.
+        return JSONResponse(localize_body(exc.body(), lang_of(request)), status_code=exc.status, headers=headers)
 
     @app.exception_handler(RequestValidationError)
     async def _validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
@@ -382,10 +385,10 @@ def install(app: FastAPI) -> None:
             return await request_validation_exception_handler(request, exc)
         fields = [".".join(str(part) for part in error.get("loc", ())[1:]) for error in exc.errors()]
         error = ExaminerError(400, "VALIDATION_ERROR", "Сұраныстың өрістері қате.", {"fields": fields})
-        return JSONResponse(error.body(), status_code=400)
+        return JSONResponse(localize_body(error.body(), lang_of(request)), status_code=400)
 
     @app.exception_handler(asyncpg.PostgresError)
     async def _db_error(request: Request, exc: asyncpg.PostgresError) -> JSONResponse:
         logger.error("examiner database error on %s: %s", request.url.path, type(exc).__name__)
         error = ExaminerError(503, "SERVICE_UNAVAILABLE", "Емтихан сервисі уақытша қолжетімсіз.", retry_after=5)
-        return JSONResponse(error.body(), status_code=503, headers={"Retry-After": "5"})
+        return JSONResponse(localize_body(error.body(), lang_of(request)), status_code=503, headers={"Retry-After": "5"})

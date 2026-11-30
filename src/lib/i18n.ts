@@ -1,7 +1,7 @@
-export type Locale = 'kk' | 'ru';
+// D103: тіл күйі `src/lib/locale.ts`-те (kk, ru, en). Бұл сөздікте тек kk/ru бар: en жоқ кілт kk-ға түседі.
+import { DEFAULT_LOCALE, getLocale as currentLocaleOf, setLocale as setSharedLocale, type Locale } from './locale';
 
-const DEFAULT_LOCALE: Locale = 'kk';
-const LOCALE_STORAGE_KEY = 'bilim.locale';
+export type { Locale };
 
 export const translations = {
   // Navigation
@@ -2441,55 +2441,21 @@ export const translations = {
 
 export type TranslationKey = keyof typeof translations;
 
-function isLocale(value: string): value is Locale {
-  return value === 'kk' || value === 'ru';
-}
-
-function readStoredLocale(): Locale | null {
-  if (typeof window === 'undefined') {
-    return null;
-  }
-
-  try {
-    const savedLocale = window.localStorage.getItem(LOCALE_STORAGE_KEY);
-    return savedLocale && isLocale(savedLocale) ? savedLocale : null;
-  } catch {
-    return null;
-  }
-}
-
-function persistLocale(locale: Locale) {
-  if (typeof window === 'undefined') {
-    return;
-  }
-
-  try {
-    window.localStorage.setItem(LOCALE_STORAGE_KEY, locale);
-  } catch {
-    // ignore storage write errors
-  }
-}
-
-function getInitialLocale(): Locale {
-  return readStoredLocale() ?? DEFAULT_LOCALE;
-}
-
-let currentLocale: Locale = getInitialLocale();
+type Entry = Partial<Record<Locale, string>>;
 
 export function setLocale(locale: Locale) {
-  currentLocale = locale;
-  persistLocale(locale);
+  setSharedLocale(locale);
 }
 
 export function getLocale(): Locale {
-  return currentLocale;
+  return currentLocaleOf();
 }
 
 export function hasTranslation(
   key: TranslationKey,
-  locale: Locale = currentLocale
+  locale: Locale = currentLocaleOf()
 ): boolean {
-  return Boolean(translations[key]?.[locale]);
+  return Boolean((translations[key] as Entry | undefined)?.[locale]);
 }
 
 function interpolate(template: string, params?: Record<string, string | number>) {
@@ -2505,8 +2471,8 @@ export function t(
   key: TranslationKey,
   params?: Record<string, string | number>
 ): string {
-  const entry = translations[key];
-  const value = entry?.[currentLocale] ?? entry?.[DEFAULT_LOCALE] ?? key;
+  const entry = translations[key] as Entry | undefined;
+  const value = entry?.[currentLocaleOf()] ?? entry?.[DEFAULT_LOCALE] ?? key;
   return interpolate(value, params);
 }
 

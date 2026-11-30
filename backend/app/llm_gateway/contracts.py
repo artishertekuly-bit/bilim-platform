@@ -24,6 +24,7 @@ class Task(StrEnum):
     GENERATION_FAST = "generation_fast"  # Fast Lane: мұғалім сұраған § синхрон толтырылады (ai_examiner §5.4)
     CONCEPT_EXTRACTION = "concept_extraction"  # §-тің ұғымдары, әр чанк бір рет (D76)
     GAME_JUDGE = "game_judge"  # Дебат аренасының ЖИ-төрешісі (geimifikatsiya §4.4, D51)
+    TRANSLATION = "translation"  # D103: тьютордың іздеу сұрауы ru/en → kk, банк сұрағы kk → ru/en
 
 
 class Priority(IntEnum):
@@ -44,6 +45,7 @@ TASK_PRIORITY: dict[Task, Priority] = {
     Task.EXAMINER_DIALOG: Priority.INTERACTIVE,
     Task.EXPLANATION: Priority.INTERACTIVE,
     Task.GAME_JUDGE: Priority.INTERACTIVE,
+    Task.TRANSLATION: Priority.INTERACTIVE,  # оқушы күтіп отыр: тьютор жауабы, сессия не бөлме ашылуы
     # Фондық жұмыс.
     Task.SECOND_GRADING: Priority.BACKGROUND,
     Task.MCQ_SOLVER_CHECK: Priority.BACKGROUND,
@@ -54,7 +56,8 @@ TASK_PRIORITY: dict[Task, Priority] = {
 
 # Резерв провайдер тек Tutor мен генерация үшін (ortaq §2.4).
 FALLBACK_ALLOWED: frozenset[Task] = frozenset(
-    {Task.TUTOR_TAGS, Task.TUTOR_REPLY, Task.GENERATION, Task.GENERATION_FAST, Task.MCQ_SOLVER_CHECK}
+    {Task.TUTOR_TAGS, Task.TUTOR_REPLY, Task.GENERATION, Task.GENERATION_FAST, Task.MCQ_SOLVER_CHECK,
+     Task.TRANSLATION}
 )
 
 # ortaq §2.1 кестесіндегі режимдер. Көрсетілмеген тапсырма — sync.

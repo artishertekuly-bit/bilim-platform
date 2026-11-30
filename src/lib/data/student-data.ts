@@ -110,7 +110,7 @@ function analyticsDerivedTopicLabel(locale: Locale) {
 
 export function subjectLabel(
   subject: Pick<SubjectRow, 'name_kk' | 'name_ru'> | null | undefined,
-  locale: 'kk' | 'ru' = 'kk'
+  locale: Locale = 'kk'
 ) {
   if (!subject) return '—';
   return locale === 'ru' ? (subject.name_ru || subject.name_kk) : subject.name_kk;
@@ -1173,7 +1173,7 @@ export async function getCourseProgressTimeline(
 export async function getLessonDetail(
   lessonId: string,
   studentId?: string,
-  locale: 'kk' | 'ru' = 'kk'
+  locale: Locale = 'kk'
 ): Promise<LessonDetailView> {
   const [subjects, lesson, modules, lessons, progress] = await Promise.all([
     getSubjects(),
@@ -1302,7 +1302,7 @@ export async function getLessonDetail(
 
 export async function getLessonsForStudent(
   studentId?: string,
-  locale: 'kk' | 'ru' = 'kk'
+  locale: Locale = 'kk'
 ): Promise<LessonView[]> {
   const [subjects, enrollments, modules, lessons, progress] = await Promise.all([
     getSubjects(),
@@ -1628,7 +1628,7 @@ export async function getAnalytics(userId: string, locale: Locale = 'kk') {
   };
 }
 
-export async function getAchievements(studentId: string, locale: 'kk' | 'ru' = 'kk') {
+export async function getAchievements(studentId: string, locale: Locale = 'kk') {
   const [allAchievements, earned, games, points] = await Promise.all([
     queryOrThrow(
       supabase.from('achievements').select('*').order('created_at', { ascending: true })

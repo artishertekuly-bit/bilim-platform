@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef } from 'react';
 
 import { supabase } from '@/integrations/supabase/client';
 import { getAiApiBaseUrl } from '@/lib/ai-api';
+import { langHeaders } from '@/lib/locale';
 import { useAuth } from '@/lib/auth-context';
 
 export type GameType =
@@ -182,6 +183,7 @@ async function request<T>(token: string | undefined, path: string, init: Request
         Accept: 'application/json',
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
+        ...langHeaders(),
         ...(init.headers ?? {}),
       },
     });

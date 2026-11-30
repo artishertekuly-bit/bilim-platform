@@ -48,6 +48,8 @@ from .games.api import close_service as close_games_service
 from .games.api import install as install_games_api
 from .games.api import start_background as start_games_background
 from .dependencies.auth import get_current_user_id, require_author_role
+from .i18n_messages import localize_body
+from .lang import lang_of
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 BACKEND_DIR = ROOT_DIR / "backend"
@@ -183,7 +185,7 @@ async def _service_validation_error(request: Request, exc: RequestValidationErro
         return await request_validation_exception_handler(request, exc)
     fields = [".".join(str(part) for part in error.get("loc", ())[1:]) for error in exc.errors()]
     body = {"error": {"code": "VALIDATION_ERROR", "message": "Сұраныстың өрістері қате.", "details": {"fields": fields}}}
-    return JSONResponse(body, status_code=400)
+    return JSONResponse(localize_body(body, lang_of(request)), status_code=400)  # D103: X-Lang
 
 
 def _utc_iso() -> str:

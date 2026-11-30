@@ -4,6 +4,7 @@
 import { useMemo } from 'react';
 
 import { getAiApiBaseUrl } from '@/lib/ai-api';
+import { langHeaders } from '@/lib/locale';
 import { useAuth } from '@/lib/auth-context';
 
 export type ScopeType = 'topic' | 'chapter' | 'subject';
@@ -343,6 +344,7 @@ async function request<T>(accessToken: string | undefined, path: string, init: R
         Accept: 'application/json',
         'Content-Type': 'application/json',
         Authorization: `Bearer ${accessToken}`,
+        ...langHeaders(),
         ...(init.headers ?? {}),
       },
     });
@@ -406,6 +408,7 @@ async function streamTurnRequest(
         Accept: 'text/event-stream',
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
+        ...langHeaders(),
       },
       body: JSON.stringify({ client_request_id: clientRequestId, text }),
     });

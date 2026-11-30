@@ -1,3 +1,4 @@
+import { LANG_HEADER, getLocale } from './locale';
 import { limitText, removeNullCharacters } from './utils';
 
 export class AiApiError extends Error {
@@ -486,6 +487,7 @@ function buildHeaders(auth?: AiAuthOptions, initHeaders?: HeadersInit): Headers 
 
   headers.set('Accept', 'application/json');
   headers.set('Content-Type', 'application/json');
+  headers.set(LANG_HEADER, getLocale()); // D103
 
   const accessToken = auth?.accessToken?.trim();
 

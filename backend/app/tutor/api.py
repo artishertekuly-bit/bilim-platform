@@ -18,6 +18,8 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from .. import rag_db
 from ..dependencies.auth import get_current_user_with_role
+from ..i18n_messages import localize_body
+from ..lang import lang_of
 from .db import create_pool
 from .dto import BlockState, Conversation, MessagesPage, SendMessageRequest, TeacherBlockRequest, TutorSubject
 from .errors import TutorError, not_found, unavailable
@@ -191,6 +193,7 @@ def install(app: FastAPI) -> None:
     app.include_router(router)
 
     @app.exception_handler(TutorError)
-    async def _tutor_error(_: Request, exc: TutorError) -> JSONResponse:
+    async def _tutor_error(request: Request, exc: TutorError) -> JSONResponse:
         headers = {"Retry-After": str(exc.retry_after)} if exc.retry_after else None
-        return JSONResponse(exc.body(), status_code=exc.status, headers=headers)
+        # D103: хабарлама сұраныстың тілінде (X-Lang), code өзгермейді.
+        return JSONResponse(localize_body(exc.body(), lang_of(request)), status_code=exc.status, headers=headers)

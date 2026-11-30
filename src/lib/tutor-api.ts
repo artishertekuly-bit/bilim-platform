@@ -5,6 +5,7 @@
 import { useMemo } from 'react';
 
 import { getAiApiBaseUrl } from '@/lib/ai-api';
+import { langHeaders } from '@/lib/locale';
 import { useAuth } from '@/lib/auth-context';
 
 export const MAX_TUTOR_MESSAGE_CHARS = 2000;
@@ -68,6 +69,7 @@ async function request<T>(token: string | undefined, path: string, init: Request
         Accept: 'application/json',
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
+        ...langHeaders(),
         ...(init.headers ?? {}),
       },
     });
@@ -109,6 +111,7 @@ async function streamMessage(
         Accept: 'text/event-stream',
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
+        ...langHeaders(),
       },
       body: JSON.stringify({ client_request_id: clientRequestId, text }),
     });

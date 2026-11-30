@@ -157,7 +157,7 @@ class PgTranslationRepo:
             on conflict (question_id, lang) do update set
               question_content = excluded.question_content, era = excluded.era, subtopic = excluded.subtopic,
               period_label = excluded.period_label, explanation = excluded.explanation,
-              verified_source = excluded.verified_source, updated_at = now()
+              verified_source = excluded.verified_source, source = 'import', updated_at = now()
             where (t.question_content, t.era, t.subtopic, t.period_label, t.explanation, t.verified_source)
                   is distinct from (excluded.question_content, excluded.era, excluded.subtopic,
                                     excluded.period_label, excluded.explanation, excluded.verified_source)

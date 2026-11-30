@@ -1,7 +1,7 @@
 import { supabase } from '@/integrations/supabase/client';
 import type { Tables } from '@/integrations/supabase/types';
 
-import { queryOrThrow } from './common';
+import { queryOrThrow, type Locale } from './common';
 import {
   getCourseCatalog,
   getProfilesMap,
@@ -318,7 +318,7 @@ async function getLessonAttachmentCountsForLessons(lessonIds: string[]) {
 
 export async function getTeacherDashboard(
   teacherId: string,
-  locale: 'kk' | 'ru' = 'kk',
+  locale: Locale = 'kk',
 ): Promise<TeacherDashboardData> {
   const courses = await getCourseCatalog(undefined, undefined, locale);
   const courseIds = courses.map((course) => course.id);
@@ -477,7 +477,7 @@ export async function getTeacherDashboard(
 
 export async function getTeacherCourseWorkspace(
   teacherId: string,
-  locale: 'kk' | 'ru' = 'kk',
+  locale: Locale = 'kk',
 ): Promise<TeacherCourseWorkspace> {
   const [subjects, courses] = await Promise.all([
     getSubjects(),
@@ -598,7 +598,7 @@ export async function getTeacherCourseWorkspace(
 
 export async function getTeacherTestsWorkspace(
   teacherId: string,
-  locale: 'kk' | 'ru' = 'kk',
+  locale: Locale = 'kk',
 ): Promise<TeacherTestWorkspace> {
   const [subjects, teacherCourses] = await Promise.all([
     getSubjects(),
