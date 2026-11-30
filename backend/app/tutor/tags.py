@@ -106,7 +106,10 @@ class Candidate:
     paragraph_no: str | None
 
 
-def build_tags_messages(candidates: Sequence[Candidate], tutor_last: str, student_text: str) -> list[Message]:
+def build_tags_messages(candidates: Sequence[Candidate], tutor_last: str, student_text: str,
+                        kk_text: str | None = None) -> list[Message]:
+    """D103: ru/en хабарламада `student_message` — түпнұсқа (дөрекілік, инъекция, ниет соған қарап танылады),
+    `kk_text` — оның іздеуге арналған қазақша аудармасы (кілт сөздер соған сүйенеді). kk-да хабарлама бұрынғыдай."""
     lines = [
         f"{c.alias}: {c.name} ({c.entity_type}"
         + (f", {c.grade}-сынып §{c.paragraph_no}" if c.grade and c.paragraph_no else "")
@@ -120,6 +123,9 @@ def build_tags_messages(candidates: Sequence[Candidate], tutor_last: str, studen
         + "\n\n"
         + wrap_untrusted(student_text, "student_message")
     )
+    if kk_text and kk_text.strip() != student_text.strip():
+        payload += ("\n\nThe student wrote in another language. Its Kazakh translation for the keywords:\n"
+                    + wrap_untrusted(kk_text, "student_message_kk"))
     return [Message("system", SYSTEM), Message("user", payload)]
 
 

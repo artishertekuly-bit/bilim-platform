@@ -344,6 +344,26 @@ TURN_QUERIES = ["intake", "vector_hits", "candidates", "graph", "node_chunks", "
 RAG_QUERIES = {"vector_hits", "node_chunks"}   # RAG_DATABASE_URL базасында жүретін сұраулар
 
 
+class TranslatingGateway(FakeGateway):
+    """D103: `translation` маршрутына оқушы сұрауының қазақша аудармасын қайтарады."""
+
+    def __init__(self, tag: TagSchema, kk: str = "Қазақ хандығы туралы айтшы", pieces: list[str] | None = None) -> None:
+        super().__init__(tag, pieces)
+        self.kk = kk
+        self.translation_messages: list[Any] = []
+
+    async def complete(self, task, prompt, messages, *, schema=None, variant=None):
+        if task.value != "translation":
+            return await super().complete(task, prompt, messages, schema=schema, variant=variant)
+        self.calls.append("complete:translation")
+        self.translation_messages = list(messages)
+        return LLMResult(
+            text=self.kk, parsed=None, model="small", provider="fake", prompt_version=prompt.version,
+            input_tokens=60, cached_tokens=0, output_tokens=12, latency_ms=1, cost_usd=None, outcome="ok",
+            attempts=1, fallback_used=False,
+        )
+
+
 class RoutedDB:
     """Бір FakeDB-ге екі «база»: RAG сұраулары тек `rag` арқылы, қалғаны тек `core` арқылы өтуі керек."""
 
@@ -390,9 +410,9 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
     def service(self, gw: FakeGateway) -> TutorService:
         return TutorService(self.db, gateway=gw, clock=lambda: NOW)  # type: ignore[arg-type]
 
-    async def send(self, svc: TutorService, text: str = "Қазақ хандығы туралы айтшы", request_id=None):
+    async def send(self, svc: TutorService, text: str = "Қазақ хандығы туралы айтшы", request_id=None, lang=None):
         req = SendMessageRequest(client_request_id=request_id or uuid.uuid4(), text=text)
-        stream = await svc.send(STUDENT, self.conv, req)
+        stream = await (svc.send(STUDENT, self.conv, req) if lang is None else svc.send(STUDENT, self.conv, req, lang))
         events = await collect(stream)
         await svc.close()
         return events
@@ -737,6 +757,73 @@ class ApiRoleTests(unittest.TestCase):
     def test_bad_ids_are_404(self) -> None:
         response = self.client("student").get("/api/tutor/v1/conversations/not-a-uuid/messages")
         self.assertEqual(response.status_code, 404)
+
+
+class MultilingualTests(unittest.IsolatedAsyncioTestCase):
+    """D103, 2-фаза: ru/en-да тек іздеу сұрауы қазақшаға аударылады; корпус, вектор, тег — қазақша;
+    жауап оқушының тілінде; тұрақты SYSTEM префиксі (провайдер кэші) үш тілде бірдей; kk-да аударма шақыруы жоқ."""
+
+    setUp_base = ServiceTests.setUp
+    service = ServiceTests.service
+    send = ServiceTests.send
+    reply_meta = ServiceTests.reply_meta
+
+    def setUp(self) -> None:
+        self.setUp_base()
+        from app.translate import reset_query_cache
+
+        reset_query_cache()
+
+    async def test_kk_makes_no_translation_call_and_prompt_has_no_language_note(self) -> None:
+        gw = TranslatingGateway(tags())
+        await self.send(self.service(gw), lang="kk")
+        self.assertEqual(gw.calls, ["embed:corpus", "complete:tutor_tags", "stream:tutor_reply"])
+        self.assertNotIn("<reply_language>", "\n".join(m.content for m in gw.reply_messages))
+        self.assertNotIn("lang", self.reply_meta())
+
+    async def test_ru_searches_in_kazakh_and_replies_in_russian(self) -> None:
+        gw = TranslatingGateway(tags(), pieces=["Казахское ханство ", "образовано в 1465 году."])
+        events = await self.send(self.service(gw), "Расскажи о Казахском ханстве", lang="ru")
+        self.assertEqual(gw.calls, ["complete:translation", "embed:corpus", "complete:tutor_tags",
+                                    "stream:tutor_reply"])
+        self.assertEqual(gw.embed_inputs[0], ["Қазақ хандығы туралы айтшы"])           # вектор — қазақша сұрау
+        tag_payload = gw.tag_messages[-1].content
+        self.assertIn("Расскажи о Казахском ханстве", tag_payload)                     # дөрекілік — түпнұсқадан
+        self.assertIn("<student_message_kk>", tag_payload)                             # кілт сөз — аудармадан
+        self.assertEqual(gw.reply_messages[0].content, SYSTEM)                         # кэш префиксі өзгермейді
+        self.assertIn("<reply_language>ru</reply_language>", gw.reply_messages[1].content)
+        self.assertIn("Керей мен Жәнібек", gw.reply_messages[1].content)               # қазақша контекст
+        self.assertIn("Расскажи о Казахском ханстве", gw.reply_messages[2].content)    # түпнұсқа сұрақ
+        done = next(p for e, p in events if e == "done")
+        self.assertIn("Приведи пример", done["suggestions"])
+        meta = self.reply_meta()
+        self.assertEqual((meta["lang"], meta["search_kk"]), ("ru", "Қазақ хандығы туралы айтшы"))
+
+    async def test_kazakh_text_in_an_english_ui_is_not_translated(self) -> None:
+        gw = TranslatingGateway(tags())
+        await self.send(self.service(gw), "Қазақ хандығы туралы айтшы", lang="en")
+        self.assertNotIn("complete:translation", gw.calls)
+        self.assertIn("<reply_language>en</reply_language>", gw.reply_messages[1].content)
+
+    async def test_failed_turn_error_is_localized(self) -> None:
+        from app.llm_gateway import LLMUnavailableError
+
+        class Down(TranslatingGateway):
+            async def stream(self, task, prompt, messages, *, variant=None):
+                raise LLMUnavailableError("down")
+                yield ""  # pragma: no cover
+
+        events = await self.send(self.service(Down(tags())), "Расскажи о Казахском ханстве", lang="ru")
+        self.assertEqual(events[-1], ("error", {"code": "SERVICE_UNAVAILABLE",
+                                               "message": "Тьютор временно не смог ответить. Попробуй ещё раз."}))
+
+    def test_meta_chips_are_recognised_in_every_language(self) -> None:
+        from app.tutor.prompts import SUGGESTIONS, SUGGESTIONS_I18N
+        from app.tutor.service import _META_RE
+
+        for table in (SUGGESTIONS, *SUGGESTIONS_I18N.values()):
+            self.assertTrue(_META_RE.search(table["DEFAULT"][-1]), table["DEFAULT"][-1])
+            self.assertEqual(set(table), set(SUGGESTIONS))
 
 
 class ArchitectureTests(unittest.TestCase):

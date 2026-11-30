@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from .. import rag_db
 from ..dependencies.auth import get_current_user_with_role
 from ..i18n_messages import localize_body
-from ..lang import lang_of
+from ..lang import Lang, lang_of, request_lang
 from .db import create_pool
 from .dto import BlockState, Conversation, MessagesPage, SendMessageRequest, TeacherBlockRequest, TutorSubject
 from .errors import TutorError, not_found, unavailable
@@ -148,9 +148,11 @@ async def send_message(
     body: SendMessageRequest,
     student_id: str = Depends(require_student_id),
     service: TutorService = Depends(get_service),
+    lang: Lang = Depends(request_lang),
 ) -> StreamingResponse:
     cid = _uuid(conversation_id)
-    stream: AsyncIterator[str] = await _db(lambda: service.send(student_id, cid, body))
+    # D103: жауап X-Lang тілінде; іздеу қазақша корпус бойынша (сұрау аударылады).
+    stream: AsyncIterator[str] = await _db(lambda: service.send(student_id, cid, body, lang))
     return StreamingResponse(
         stream, media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
     )

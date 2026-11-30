@@ -48,14 +48,20 @@ from . import retrieval as R
 from .aliases import AliasCache, is_short_reply, mentions
 from .dto import BlockState, Conversation, MessagesPage, SendMessageRequest, TutorMessage, TutorSubject
 from .errors import TutorError, not_found
+from ..i18n_messages import localize
+from ..lang import normalize_lang
+from ..translate import translate_query_to_kk
 from .prompts import (
     BLOCKED_TEXT,
     NO_TEXTBOOK_SCENARIOS,
     REPLY_PROMPT_REF,
-    SAFETY_TEXT,
+    SSE_INTERNAL,
+    SSE_PENDING,
+    SSE_UNAVAILABLE,
     NodeLine,
     build_reply_messages,
     reply_variant,
+    safety_texts,
     suggestions_for,
 )
 from .tags import TAGS_PROMPT_REF, Candidate, TagSchema, apply_help_guard, build_tags_messages, tags_meta, to_tags
@@ -76,7 +82,13 @@ TUTOR_TAIL_CHARS = 500
 STUDENT_VECTOR_NODES = 3
 JOINT_VECTOR_NODES = 3
 # «Не үйрендім / үйрендік?» — бірінші жақтағы қорытынды сұрауы. «Абылай не үйренді?» сияқты тақырып сұрағы кірмейді.
-_META_RE = re.compile(r"не\s+(?:үйрендім|үйрендік|білдім|білдік|өттік)|қорытындыла", re.IGNORECASE)
+# D103: ru/en чиптері мен сұраулары да («Что мы изучили?», «What have we learned?»).
+_META_RE = re.compile(
+    r"не\s+(?:үйрендім|үйрендік|білдім|білдік|өттік)|қорытындыла"
+    r"|что\s+мы\s+(?:изучили|выучили|прошли|узнали)|подведи\s+итог"
+    r"|what\s+(?:have\s+)?we\s+(?:learned|learnt|covered)|summari[sz]e\s+(?:what|my|our)",
+    re.IGNORECASE,
+)
 
 
 def _sse(event: str, payload: dict[str, Any]) -> str:
@@ -154,6 +166,7 @@ class _Turn:
     student_message_id: str
     tutor_message_id: str
     subject_id: str | None = None   # диалогтың пәні: корпус оқулары осы пәнмен сүзіледі
+    lang: str = "kk"                # D103: оқушының тілі (X-Lang); корпус пен іздеу қазақша қалады
 
 
 class TutorService:
@@ -342,6 +355,7 @@ class TutorService:
         оқушының қауіпсіздігі бірінші (ortaq §5)."""
         now = self._clock()
         alert_id: str | None = str(uuid.uuid4())
+        safety = safety_texts(turn.lang)  # D103: тұрақты жауап оқушының тілінде сақталады
         async with self._pool.acquire() as conn:
             try:
                 await conn.execute(
@@ -354,7 +368,7 @@ class TutorService:
                 alert_id = None
             row = await conn.fetchrow(
                 Q.BLOCK, turn.student_id, now - SECOND_ALERT_WINDOW, now + COOLDOWN, category, alert_id,
-                turn.student_message_id, turn.tutor_message_id, SAFETY_TEXT["cooldown"], SAFETY_TEXT["teacher"],
+                turn.student_message_id, turn.tutor_message_id, safety["cooldown"], safety["teacher"],
                 json.dumps({"gate": gate.value, "tags": tags_meta(parsed)}, ensure_ascii=False), now.date(),
                 usage.tokens,
             )
@@ -421,7 +435,9 @@ class TutorService:
 
     # ============================================================== хабарлама (SSE)
 
-    async def send(self, student_id: str, conversation_id: str, request: SendMessageRequest) -> AsyncIterator[str]:
+    async def send(self, student_id: str, conversation_id: str, request: SendMessageRequest,
+                   lang: str = "kk") -> AsyncIterator[str]:
+        lang = normalize_lang(lang)
         text = request.text.strip()
         if not text:
             raise TutorError(400, "VALIDATION_ERROR", "Хабарлама бос.", {"fields": ["text"]})
@@ -437,18 +453,19 @@ class TutorService:
             if not intake["conv_ok"]:
                 raise not_found()
             if intake["has_prior"]:
-                return await self._resume(conn, intake, student_id, conversation_id, text, request_hash)
+                return await self._resume(conn, intake, student_id, conversation_id, text, request_hash, lang)
         self._raise_blocked(intake)
         self._raise_limits(intake, now)
         return self._start(_Turn(
             student_id=student_id, conversation_id=conversation_id, state=_loads(intake["state"]), text=text,
             history=_rows(intake["history"]), lengths=[int(n) for n in _rows(intake["lengths"])],
             student_message_id=intake["student_message_id"], tutor_message_id=intake["tutor_message_id"],
-            subject_id=intake["subject_id"],
+            subject_id=intake["subject_id"], lang=lang,
         ))
 
     async def _resume(
-        self, conn: Any, intake: Any, student_id: str, conversation_id: str, text: str, request_hash: str
+        self, conn: Any, intake: Any, student_id: str, conversation_id: str, text: str, request_hash: str,
+        lang: str = "kk",
     ) -> AsyncIterator[str]:
         """Сол client_request_id қайта келді (сирек жол): дайын жауапты қайталау, генерацияны күту не қайта жасау."""
         if intake["prior_hash"] != request_hash:
@@ -462,7 +479,7 @@ class TutorService:
         if reply is not None and reply["status"] == "complete":
             return self._replay(reply)
         if reply is not None and reply["status"] == "pending":
-            return self._await_pending(reply["message_id"])
+            return self._await_pending(reply["message_id"], lang)
         self._raise_blocked(intake)
         if reply is not None:
             await conn.execute(
@@ -498,7 +515,7 @@ class TutorService:
             history=[{"role": r["role"], "text": r["text"]} for r in reversed(history)],
             lengths=[int(r["n"]) for r in lengths],
             student_message_id=student_message_id, tutor_message_id=tutor_message_id,
-            subject_id=intake["subject_id"],
+            subject_id=intake["subject_id"], lang=lang,
         ))
 
     def _start(self, turn: _Turn) -> AsyncIterator[str]:
@@ -528,7 +545,7 @@ class TutorService:
 
         return _gen()
 
-    def _await_pending(self, tutor_message_id: str) -> AsyncIterator[str]:
+    def _await_pending(self, tutor_message_id: str, lang: str = "kk") -> AsyncIterator[str]:
         """Сол сұраныс әлі генерацияланып жатыр (басқа вкладка не үзілген байланыс): бітуін күтеміз."""
 
         async def _gen() -> AsyncIterator[str]:
@@ -547,7 +564,7 @@ class TutorService:
                         yield chunk
                     return
                 await asyncio.sleep(0.5)
-            yield _sse("error", {"code": "SERVICE_UNAVAILABLE", "message": "Жауап дайын болмады. Қайталап көр."})
+            yield _sse("error", {"code": "SERVICE_UNAVAILABLE", "message": localize(SSE_PENDING, lang)})
 
         return _gen()
 
@@ -559,12 +576,11 @@ class TutorService:
         except (LLMUnavailableError, LLMRequestError, LLMStreamInterrupted) as exc:
             logger.warning("tutor turn failed: %s", type(exc).__name__)
             await self._mark_failed(turn.tutor_message_id)
-            await queue.put(("error", {"code": "SERVICE_UNAVAILABLE",
-                                       "message": "Тьютор уақытша жауап бере алмады. Қайталап көр."}))
+            await queue.put(("error", {"code": "SERVICE_UNAVAILABLE", "message": localize(SSE_UNAVAILABLE, turn.lang)}))
         except Exception as exc:  # noqa: BLE001
             logger.exception("tutor turn unexpected failure: %s", type(exc).__name__)
             await self._mark_failed(turn.tutor_message_id)
-            await queue.put(("error", {"code": "INTERNAL_ERROR", "message": "Тьютор жауабында қате шықты."}))
+            await queue.put(("error", {"code": "INTERNAL_ERROR", "message": localize(SSE_INTERNAL, turn.lang)}))
         finally:
             if not usage.recorded:
                 await self._add_tokens(turn.student_id, usage.tokens, day)
@@ -593,12 +609,15 @@ class TutorService:
         prev_candidates = [i for i in (state.get("candidates") or []) if _int(i) is not None]
         tutor_last = next((h["text"] for h in reversed(turn.history) if h["role"] == "tutor"), "")
         episodic = [(h["role"], h["text"]) for h in turn.history[-EPISODIC_K:]]
+        # D103: ru/en-да іздеу (атау, вектор, тегтің кілт сөздері, қазақша эвристикалар) — сұраудың қазақша
+        # аудармасымен; жауап моделіне — түпнұсқа мәтін. kk-да аударма мүлде жоқ: search == text.
+        search = await translate_query_to_kk(text, turn.lang, gateway=gw) if turn.lang != "kk" else text
 
         # 0-қадам: үміткерлер. Реті: мәтінде аты аталған түйіндер → оқушы мәтінінің векторы → алдыңғы фокус пен
         # көпір → (қысқа жауапта) алдыңғы үміткерлер → біріккен вектор (§7.1) → алдыңғы фокустың алғышарттары.
         index = await self._aliases.get()
-        lexical = [m.node_id for m in index.match(text)] if index is not None else []
-        meta_like = bool(_META_RE.search(text))
+        lexical = [m.node_id for m in index.match(search)] if index is not None else []
+        meta_like = bool(_META_RE.search(text) or _META_RE.search(search))
         short = is_short_reply(text) and not lexical
         if meta_like or (short and prev_focus is not None):
             mode = "none"      # эмбеддинг те, векторлық іздеу де жоқ (D88)
@@ -608,7 +627,7 @@ class TutorService:
             mode = "student"   # атау табылды: екінші векторлық іздеу артық (D88)
         else:
             mode = "both"
-        vectors, chunk_vector = await self._vectors(gw, text, tutor_last, mode)
+        vectors, chunk_vector = await self._vectors(gw, search, tutor_last, mode)
         kept = prev_candidates if short else []
         cdata = R.CandidateData()
         subject_id = await self._corpus_subject(turn)
@@ -643,14 +662,16 @@ class TutorService:
         graph_task = asyncio.create_task(self._graph(turn.student_id, ordered))
         try:
             result = await gw.complete(
-                Task.TUTOR_TAGS, TAGS_PROMPT_REF, build_tags_messages(candidates, tutor_last, text), schema=TagSchema
+                Task.TUTOR_TAGS, TAGS_PROMPT_REF,
+                build_tags_messages(candidates, tutor_last, text, kk_text=search if search != text else None),
+                schema=TagSchema,
             )
         except BaseException:
             await asyncio.gather(graph_task, return_exceptions=True)  # сұрауды үзбейміз: қосылым таза қалады
             raise
         usage.tokens += max(0, result.input_tokens - result.cached_tokens) + result.output_tokens
         parsed = result.parsed if isinstance(result.parsed, TagSchema) else TagSchema.model_validate_json(result.text)
-        tags = apply_help_guard(to_tags(parsed, alias_to_node), text, tutor_asked="?" in tutor_last[-300:])
+        tags = apply_help_guard(to_tags(parsed, alias_to_node), search, tutor_asked="?" in tutor_last[-300:])
         graph = await graph_task
 
         # 2-қадам: кіріс қақпасы.
@@ -686,7 +707,7 @@ class TutorService:
         variant = reply_variant(plan.scenario)
         messages = build_reply_messages(
             scenario=plan.scenario, style=plan.style, nodes=plan.nodes, chunks=chunks, episodic=episodic,
-            student_text=text, digest=plan.digest, notes=plan.notes,
+            student_text=text, digest=plan.digest, notes=plan.notes, lang=turn.lang,
         )
         parts: list[str] = []
         started = False
@@ -707,7 +728,7 @@ class TutorService:
 
         next_state = self._settle_focus(plan, info, reply_text)
         next_state["candidates"] = ordered
-        suggestions = suggestions_for(plan.scenario)
+        suggestions = suggestions_for(plan.scenario, turn.lang)
         rows, report = self._compute_updates(tags, plan, graph.states, now)
         meta = {
             "gate": plan.gate, "scenario": plan.scenario, "style": plan.style, "status": plan.status,
@@ -717,6 +738,9 @@ class TutorService:
             "variant": variant or "default",
             "prompt_versions": {"tags": TAGS_PROMPT_REF.version, "reply": REPLY_PROMPT_REF.version},
         }
+        if turn.lang != "kk":  # D103: kk жазбасы бұрынғыдай; ru/en-да тіл мен іздеудің қазақша сұрауы
+            meta["lang"] = turn.lang
+            meta["search_kk"] = search[:500]
         async with self._pool.acquire() as conn:
             ok = await self._finalize(conn, turn, rows, next_state, reply_text, meta, now.date(), usage.tokens)
         usage.recorded = True

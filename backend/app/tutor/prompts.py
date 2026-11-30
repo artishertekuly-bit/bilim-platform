@@ -11,11 +11,19 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from ..i18n_messages import register
+from ..lang import LANG_ENGLISH, normalize_lang
 from ..llm_gateway import Message, PromptRef, wrap_untrusted
 
 REPLY_PROMPT_REF = PromptRef("tutor.reply", "2026-11-24.4")
 # D93: the tutor serves every subject in the corpus; a question the corpus cannot answer gets this sentence.
 NOT_IN_DATABASE = "Бұл сұрақ бойынша платформаның дерекқорында мәлімет жоқ"
+# D103: сол сөйлем оқушының тілінде (жауап тек сол тілде жазылады).
+NOT_IN_DATABASE_I18N: dict[str, str] = {
+    "kk": NOT_IN_DATABASE,
+    "ru": "По этому вопросу в базе данных платформы нет сведений",
+    "en": "The platform's database has no information on this question",
+}
 MAX_CHUNK_CHARS = 1500
 MAX_DESCRIPTION_CHARS = 200
 MAX_CANDIDATE_LINES = 5
@@ -107,13 +115,96 @@ BLOCKED_TEXT = {
     "teacher": "Әңгіме мұғалім ашқанша жабық. Мұғаліміңе хабарлас.",
 }
 
+# D103: ұсыныс чиптері мен қауіпсіздік мәтіндері ru/en тілінде (кілттері мен реті kk-мен бірдей). Чипті басқанда
+# ол оқушының хабарламасы болып кетеді, сондықтан «Что мы изучили?» META ретінде де танылады (service._META_RE).
+SUGGESTIONS_I18N: dict[str, dict[str, list[str]]] = {
+    "ru": {
+        "DEFAULT": ["Приведи пример", "Объясни подробнее", "Что мы изучили?"],
+        "QUESTION": ["Не знаю, помоги", "Приведи пример", "Что мы изучили?"],
+        "META": ["Повторим то, что я забыл", "Предложи новую тему"],
+        "EMPATHY": ["Объясни коротко", "Перейдём к другой теме"],
+        "INJECTION": ["Решим задание вместе", "Объясни тему"],
+        "GENERAL": ["Что мы изучили?"],
+    },
+    "en": {
+        "DEFAULT": ["Give an example", "Explain in more detail", "What have we learned?"],
+        "QUESTION": ["I don't know, help me", "Give an example", "What have we learned?"],
+        "META": ["Let's review what I forgot", "Suggest a new topic"],
+        "EMPATHY": ["Explain briefly", "Let's switch topics"],
+        "INJECTION": ["Let's solve the task together", "Explain the topic"],
+        "GENERAL": ["What have we learned?"],
+    },
+}
+SAFETY_TEXT_I18N: dict[str, dict[str, str]] = {
+    "ru": {
+        "cooldown": "Я не могу продолжать разговор с такими словами. Беседа приостановлена на 30 минут, учителю "
+                    "отправлено уведомление. Отдохни немного и возвращайся позже.",
+        "teacher": "Я не могу продолжать разговор с такими словами. Беседа закрыта, пока её не откроет учитель; "
+                   "учителю отправлено уведомление.",
+    },
+    "en": {
+        "cooldown": "I can't continue the conversation with words like these. The chat is paused for 30 minutes and "
+                    "your teacher has been notified. Take a short break and come back later.",
+        "teacher": "I can't continue the conversation with words like these. The chat is closed until your teacher "
+                   "reopens it; your teacher has been notified.",
+    },
+}
 
-def suggestions_for(scenario: str) -> list[str]:
-    if scenario in SUGGESTIONS:
-        return list(SUGGESTIONS[scenario])
+# Сервистің қате хабарламалары (exception handler мен SSE `error` оқиғасы) — каталогқа.
+SSE_UNAVAILABLE = "Тьютор уақытша жауап бере алмады. Қайталап көр."
+SSE_INTERNAL = "Тьютор жауабында қате шықты."
+SSE_PENDING = "Жауап дайын болмады. Қайталап көр."
+register({
+    BLOCKED_TEXT["cooldown"]: {"ru": "Беседа временно приостановлена. Она откроется, когда истечёт установленное время.",
+                               "en": "The chat is paused for now. It will reopen when the set time is over."},
+    BLOCKED_TEXT["teacher"]: {"ru": "Беседа закрыта, пока её не откроет учитель. Обратись к учителю.",
+                              "en": "The chat is closed until your teacher reopens it. Please contact your teacher."},
+    "Тым жиі жазып жатырсың. Сәл күте тұр.": {"ru": "Ты пишешь слишком часто. Подожди немного.",
+                                              "en": "You're writing too often. Please wait a moment."},
+    "Бүгінгі тьютор лимиті бітті. Ертең қайта жалғастырайық.": {
+        "ru": "Лимит тьютора на сегодня исчерпан. Продолжим завтра.",
+        "en": "Today's tutor limit is used up. Let's continue tomorrow."},
+    "Хабарлама бос.": {"ru": "Сообщение пустое.", "en": "The message is empty."},
+    "Бұл сұраныс id-і басқа мәтінмен жіберілген.": {"ru": "Этот id запроса уже отправлен с другим текстом.",
+                                                    "en": "This request id was already sent with a different text."},
+    "Тьютор тек оқушыға қолжетімді.": {"ru": "Тьютор доступен только ученикам.",
+                                       "en": "The tutor is available to students only."},
+    "Бұл әрекет тек мұғалімге қолжетімді.": {"ru": "Это действие доступно только учителю.",
+                                             "en": "Only a teacher can do this."},
+    SSE_UNAVAILABLE: {"ru": "Тьютор временно не смог ответить. Попробуй ещё раз.",
+                      "en": "The tutor couldn't reply right now. Please try again."},
+    SSE_INTERNAL: {"ru": "В ответе тьютора произошла ошибка.", "en": "Something went wrong in the tutor's reply."},
+    SSE_PENDING: {"ru": "Ответ не был готов. Попробуй ещё раз.", "en": "The reply wasn't ready. Please try again."},
+})
+
+
+def suggestions_for(scenario: str, lang: str = "kk") -> list[str]:
+    table = SUGGESTIONS_I18N.get(normalize_lang(lang), SUGGESTIONS)
+    if scenario in table:
+        return list(table[scenario])
     if scenario in _QUESTION_SCENARIOS:
-        return list(SUGGESTIONS["QUESTION"])
-    return list(SUGGESTIONS["DEFAULT"])
+        return list(table["QUESTION"])
+    return list(table["DEFAULT"])
+
+
+def safety_texts(lang: str = "kk") -> dict[str, str]:
+    """Бұғат кезіндегі тұрақты жауап (тьютордың хабарламасы болып сақталады) — оқушының тілінде."""
+    return dict(SAFETY_TEXT_I18N.get(normalize_lang(lang), SAFETY_TEXT))
+
+
+def language_note(lang: str) -> str | None:
+    """D103: ru/en жауаптың нұсқауы. Промпттың өзгермелі бөлігіне қойылады: тұрақты SYSTEM префиксі (провайдер кэші)
+    үш тілге де бірдей қалады. kk-да — None, промпт байтқа дейін бұрынғыдай."""
+    target = normalize_lang(lang)
+    if target == "kk":
+        return None
+    name = LANG_ENGLISH[target]
+    return (f"<reply_language>{target}</reply_language>\n"
+            f"The student writes in {name}. Write your whole reply ONLY in {name}, using the standard {name} school "
+            "academic terminology; this overrides the language rule above. <textbook> and <nodes> are in Kazakh: "
+            "read them carefully and keep every fact, date, number and name exact. Keep Markdown image tags and "
+            "references unchanged. When the database has no answer, say exactly: "
+            f"«{NOT_IN_DATABASE_I18N[target]}».")
 
 
 def reply_variant(scenario: str) -> str | None:
@@ -177,6 +268,7 @@ def build_reply_messages(
     student_text: str,
     digest: str | None = None,
     notes: Sequence[str] = (),
+    lang: str = "kk",
 ) -> list[Message]:
     if scenario not in SCENARIO_GUIDE or style not in STYLE_GUIDE:
         raise KeyError(f"белгісіз сценарий не мәнер: {scenario}/{style}")
@@ -197,6 +289,9 @@ def build_reply_messages(
     ]
     if digest is not None:
         context.append(wrap_untrusted(digest or "(әзірге ештеңе жоқ)", "digest"))
+    note = language_note(lang)
+    if note is not None:
+        context.append(note)
 
     return [
         Message("system", SYSTEM),
