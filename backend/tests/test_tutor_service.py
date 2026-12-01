@@ -251,6 +251,10 @@ class FakeDB:
         if "select message_id, role, text, created_at from tutor.messages" in sql:
             rows = [m for m in self.messages if m["conversation_id"] == args[0] and m["status"] == "complete"]
             return list(reversed(rows))[: args[-1]]
+        if "/* subjects:names */" in sql:  # D103: пән атауы сұраныстың тілінде (app/subject_names.py)
+            names = dict(id=SUBJECT, name_kk="Қазақстан тарихы", name_ru="История Казахстана",
+                         name_en="History of Kazakhstan")
+            return [names] if SUBJECT in args[0] else []
         raise AssertionError(f"unexpected fetch: {sql[:120]}")
 
     async def fetchrow(self, sql: str, *args: Any) -> dict[str, Any] | None:
@@ -773,6 +777,12 @@ class MultilingualTests(unittest.IsolatedAsyncioTestCase):
         from app.translate import reset_query_cache
 
         reset_query_cache()
+
+    async def test_subject_names_follow_the_request_language(self) -> None:
+        svc = self.service(TranslatingGateway(tags()))
+        titles = [[s.title for s in await svc.subjects(lang)] for lang in ("kk", "ru", "en")]
+        await svc.close()
+        self.assertEqual(titles, [["Қазақстан тарихы"], ["История Казахстана"], ["History of Kazakhstan"]])
 
     async def test_kk_makes_no_translation_call_and_prompt_has_no_language_note(self) -> None:
         gw = TranslatingGateway(tags())

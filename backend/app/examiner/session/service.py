@@ -21,6 +21,7 @@ import asyncpg
 from ...i18n_messages import localize
 from ...lang import normalize_lang
 from ...llm_gateway import LLMGateway, LLMRequestError, LLMStreamInterrupted, LLMUnavailableError, Task, get_gateway
+from ...subject_names import subject_titles
 from ...translate import QUESTIONS_PROMPT_REF, SourceQuestion, translate_questions
 from ..bank.formats import AI_FORMATS, CACHEABLE_TEXT_FORMATS, CODE_FORMATS, DIALOG_FORMATS, HYBRID_FORMATS
 from .ai_grader import (
@@ -377,7 +378,7 @@ class ExaminerService:
 
     # ============================================================== каталог
 
-    async def catalog(self) -> list[SubjectCatalogItem]:
+    async def catalog(self, lang: str = "kk") -> list[SubjectCatalogItem]:
         # Корпус (оқулықтар, §) тек RAG базасында, барлық пәнімен (PHASE4.md).
         rows = await self._rag.fetch(
             """
@@ -395,15 +396,19 @@ class ExaminerService:
                 subject_id=row["subject_id"], title=row["name_kk"], books=[]))
             item.books.append(Book(book=row["book"], title=row["title"], grade=row["grade"],
                                    has_chapters=row["has_chapters"]))
-        return list(subjects.values())
+        # D103: the name in the request language, from Supabase (the RAG copy of the subjects may be stale).
+        titles = await subject_titles(self._pool, subjects, lang)
+        return [item.model_copy(update={"title": titles.get(subject_id, item.title)})
+                for subject_id, item in subjects.items()]
 
-    async def scopes(self, book: str) -> ScopeCatalog:
+    async def scopes(self, book: str, lang: str = "kk") -> ScopeCatalog:
         rows = await self._paragraphs(self._rag, book)
         if not rows:
             raise not_found("Оқулық табылмады.")
         first = rows[0]
         subject = await self._pool.fetchval("select name_kk from corpus.subjects where id = $1::uuid",
                                             first["subject_id"])
+        subject = (await subject_titles(self._pool, [first["subject_id"]], lang)).get(first["subject_id"], subject)
         chapters: dict[str, Chapter] = {}
         topics = []
         for row in rows:
@@ -477,7 +482,7 @@ class ExaminerService:
                 logger.warning("topic search vector lookup unavailable: %s", type(exc).__name__)
         return topic_search.rank_topics(text, paragraphs, distances, limit=limit)
 
-    async def subject_levels(self, student_id: str, subject_id: str) -> LevelsResponse:
+    async def subject_levels(self, student_id: str, subject_id: str, lang: str = "kk") -> LevelsResponse:
         """D93: the exam is general testing by subject, at any level. The cards show each level's make-up and the
         learner's latest result at that level in this subject, whatever topic it was on. Every level is open, so
         stock is not counted here (it depends on the topic, which is written at start)."""
@@ -508,6 +513,7 @@ class ExaminerService:
                 tasks=composition.n, minutes=composition.minutes, available=True, availability="ready", note=None,
                 last=last.get(level, LevelResult(level=level, p=None, mastered=False, is_final=False, taken_at=None)),
             ))
+        title = (await subject_titles(self._pool, [subject_id], lang)).get(subject_id, title)
         return LevelsResponse(scope=Scope(type="subject", id=subject_id, title=title), levels=cards)
 
     @staticmethod
@@ -548,7 +554,7 @@ class ExaminerService:
             raise not_found("Оқулық табылмады.")
         return self._scope(rows, "subject", scope_id, rows[0]["subject_id"], rows[0]["book_title"])
 
-    async def resolve_subject(self, subject_id: str) -> ResolvedScope:
+    async def resolve_subject(self, subject_id: str, lang: str = "kk") -> ResolvedScope:
         """D102: the whole subject when no topic is written: every textbook § of it, all grades. MCQ slots also take
         a stratified sample of the whole subject bank (an empty query is broad, D96), so unlinked imported tests
         count too. A subject without textbooks on the RAG database has nothing to generate from: 404."""
@@ -565,6 +571,8 @@ class ExaminerService:
             raise ExaminerError(404, "SUBJECT_WITHOUT_TEXTBOOK", "Бұл пәннің оқулығы дерекқорда әлі жоқ. "
                                 "«Пән бойынша тест» тапсыра аласыз.")
         title = await self._pool.fetchval("select name_kk from corpus.subjects where id = $1::uuid", subject_id)
+        if lang != "kk":  # D103: the session's scope title is shown in the session's language
+            title = (await subject_titles(self._pool, [subject_id], lang)).get(subject_id, title)
         first = rows[0]
         return ResolvedScope(
             type="subject", api_id=subject_id, db_id=subject_id, title=title or first["book_title"],
@@ -796,7 +804,8 @@ class ExaminerService:
             topic_text = topic_search.clean_query(request.topic)
             topic_id = await self.resolve_topic(str(request.subject_id), topic_text)
         elif request.subject_id is not None:
-            subject_scope = await self.resolve_subject(str(request.subject_id))  # D102: no topic, the whole subject
+            # D102: no topic, the whole subject (D103: its title in the request language)
+            subject_scope = await self.resolve_subject(str(request.subject_id), normalize_lang(request.lang))
         async with self._pool.acquire() as conn:
             try:
                 async with conn.transaction():
@@ -872,7 +881,7 @@ class ExaminerService:
 
     # ============================================================== пән бойынша аралас тест (D97)
 
-    async def mixed_subjects(self) -> list[MixedSubject]:
+    async def mixed_subjects(self, lang: str = "kk") -> list[MixedSubject]:
         """Subjects with active bank MCQs, textbook or not. `levels` says whether the
         4-level exam is open too (it needs textbooks, which are on the RAG database)."""
         rows = await self._pool.fetch(
@@ -891,7 +900,10 @@ class ExaminerService:
         )
         with_books = {row["subject_id"] for row in await self._rag.fetch(
             "select distinct subject_id::text as subject_id from corpus.textbooks")} if rows else set()
-        return [MixedSubject(**dict(row), levels=row["subject_id"] in with_books) for row in rows if row["mcq"] > 0]
+        titles = await subject_titles(self._pool, [row["subject_id"] for row in rows], lang) if lang != "kk" else {}
+        return [MixedSubject(**{**dict(row), "title": titles.get(row["subject_id"], row["title"])},
+                             levels=row["subject_id"] in with_books)
+                for row in rows if row["mcq"] > 0]
 
     async def _mixed_non_mcq(self, conn: Any, student_id: str, subject_id: str, formats: Sequence[str],
                              topic_ids: Sequence[str] | None) -> list[mixed.BankItem]:
@@ -1007,6 +1019,8 @@ class ExaminerService:
                                 "Тақырыпты басқаша жазып көріңіз немесе бос қалдырыңыз.")
         mix = Mix(requested=count, mcq=len(mcqs.question_ids), other=len(others), topic=topic)
         name = (subject.get("name_ru") if lang == "ru" else None) or subject["name_kk"]
+        if lang == "en":  # D103: name_en is read through the tolerant lookup (the column may not be migrated yet)
+            name = (await subject_titles(self._pool, [subject_id], lang)).get(subject_id, name)
         scope = Scope(type="subject", id=subject_id, title=f"{name} · {topic}" if topic else name)
         counts: dict[str, int] = defaultdict(int)
         for _, _, name in items:
@@ -2666,7 +2680,7 @@ class ExaminerService:
 
     # ============================================================== нәтиже мен профиль
 
-    async def result(self, student_id: str, session_id: str) -> SessionResult:
+    async def result(self, student_id: str, session_id: str, lang: str = "kk") -> SessionResult:
         async with self._pool.acquire() as conn:
             session = await self._session_row(conn, student_id, session_id)
             if session["status"] != "completed":
@@ -2692,6 +2706,7 @@ class ExaminerService:
             stored = {"p": score.p, "part_d": None, "part_a": None, "mastered": score.mastered,
                       "is_final": score.is_final, "x3_status": "not_eligible", "x3_rating_valid": True}
         profile = profiles[0] if profiles else await self._empty_profile(session["book"], session["subject_id"])
+        profile = (await self._localize_profiles([profile], lang))[0]
         item_summaries = [
             ResultItemSummary(
                 item_id=item["item_id"],
@@ -2727,11 +2742,22 @@ class ExaminerService:
             mix=Mix.model_validate(composition["mix"]) if composition.get("mix") else None,
         )
 
-    async def profile(self, student_id: str) -> StudentProfile:
+    async def profile(self, student_id: str, lang: str = "kk") -> StudentProfile:
         async with self._pool.acquire() as conn:
-            return StudentProfile(subjects=await self._profiles(conn, student_id))
+            profiles = await self._profiles(conn, student_id)
+        return StudentProfile(subjects=await self._localize_profiles(profiles, lang))
 
-    async def parent_child_profile(self, parent_id: str, student_id: str) -> StudentProfile:
+    async def _localize_profiles(self, profiles: list[SubjectProfile], lang: str) -> list[SubjectProfile]:
+        """D103: subject names in the request language, read from Supabase (also fixes a title that came from the
+        RAG copy of the subjects table)."""
+        titles = await subject_titles(self._pool, [p.subject.id for p in profiles], lang)
+        return [
+            p.model_copy(update={"subject": p.subject.model_copy(update={"title": titles[p.subject.id]})})
+            if p.subject.id in titles else p
+            for p in profiles
+        ]
+
+    async def parent_child_profile(self, parent_id: str, student_id: str, lang: str = "kk") -> StudentProfile:
         """api §3.10, D27: тек расталған байланыс бойынша, тек профиль (жауап, диалог, рейтинг жоқ)."""
         async with self._pool.acquire() as conn:
             linked = await conn.fetchval("select to_regclass('public.parent_student_links') is not null")
@@ -2743,7 +2769,8 @@ class ExaminerService:
                 )
             if not linked:
                 raise not_found("Бала табылмады.")
-            return StudentProfile(subjects=await self._profiles(conn, student_id))
+            profiles = await self._profiles(conn, student_id)
+        return StudentProfile(subjects=await self._localize_profiles(profiles, lang))
 
     async def _profiles(self, conn: Any, student_id: str, *, subject_id: str | None = None) -> list[SubjectProfile]:
         """One profile per subject (D93): the latest completed session of each level, whatever topic or textbook

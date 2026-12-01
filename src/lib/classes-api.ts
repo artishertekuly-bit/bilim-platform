@@ -43,6 +43,8 @@ export interface StudentClass {
 export interface SubjectOption {
   id: string;
   name_kk: string;
+  name_ru?: string | null;
+  name_en?: string | null;
 }
 
 const MESSAGES: Record<string, string> = localizedRecord({
@@ -114,9 +116,10 @@ export function normalizeJoinCode(value: string): string {
 export const JOIN_CODE_PATTERN = /^[2-9A-HJKMNP-Z]{6}$/;
 
 export async function listSubjects(): Promise<SubjectOption[]> {
-  const { data, error } = await supabase.from('subjects').select('id, name_kk').order('sort_order');
+  // D103: '*' — name_en бағаны көші-қон қолданылғанға дейін жоқ, сондықтан аты аталмайды.
+  const { data, error } = await supabase.from('subjects').select('*').order('sort_order');
   if (error) fail(error);
-  return data ?? [];
+  return (data ?? []) as SubjectOption[];
 }
 
 export async function teacherClasses(): Promise<TeacherClass[]> {

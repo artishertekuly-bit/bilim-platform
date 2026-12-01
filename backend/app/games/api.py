@@ -93,15 +93,23 @@ async def _db(operation: Callable[[], Awaitable[_T]]) -> _T:
 
 
 @router.get("/subjects")
-async def subjects(_: tuple[str, str] = Depends(current_user), service: GamesService = Depends(get_service)):
+async def subjects(
+    _: tuple[str, str] = Depends(current_user),
+    service: GamesService = Depends(get_service),
+    lang: Lang = Depends(request_lang),
+):
     """D102: «Пәндер» — банкте тесті бар не оқулығы бар пәндер; `can_generate` — тапшылықты оқулықтан құра ала ма."""
-    return await _db(service.subjects)
+    return await _db(lambda: service.subjects(lang))
 
 
 @router.get("/bank-subjects", deprecated=True)
-async def bank_subjects(_: tuple[str, str] = Depends(current_user), service: GamesService = Depends(get_service)):
+async def bank_subjects(
+    _: tuple[str, str] = Depends(current_user),
+    service: GamesService = Depends(get_service),
+    lang: Lang = Depends(request_lang),
+):
     """D98 клиенті үшін, бір релиз бойы: `/subjects`-пен бірдей."""
-    return await _db(service.subjects)
+    return await _db(lambda: service.subjects(lang))
 
 
 @router.get("/scopes", deprecated=True)

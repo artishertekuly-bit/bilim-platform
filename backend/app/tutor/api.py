@@ -114,8 +114,12 @@ async def _db(operation: Callable[[], Awaitable[_T]]) -> _T:
 
 
 @router.get("/subjects", response_model=list[TutorSubject])
-async def subjects(_: str = Depends(require_student_id), service: TutorService = Depends(get_service)):
-    return await _db(service.subjects)
+async def subjects(
+    _: str = Depends(require_student_id),
+    service: TutorService = Depends(get_service),
+    lang: Lang = Depends(request_lang),
+):
+    return await _db(lambda: service.subjects(lang))
 
 
 @router.get("/conversations/current", response_model=Conversation)

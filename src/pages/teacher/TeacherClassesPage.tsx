@@ -10,6 +10,7 @@ import { Banner, BareScreen, Button, ConfirmSheet, EmptyNote, ErrorNote, Field, 
 import JoinCodeQr from '@/components/teacher/JoinCodeQr';
 import { classKeys, classRoster, createClass, listSubjects, removeClassMember, rotateJoinCode, teacherClasses } from '@/lib/classes-api';
 import { useT } from '@/i18n';
+import { subjectName } from '@/lib/subject-name';
 import { formatDateTime } from '@/lib/teacher-ui';
 
 type Confirm = { kind: 'regen' } | { kind: 'remove'; id: string; name: string } | null;
@@ -119,7 +120,7 @@ function ClassView({ classId, onBack }: { classId: string; onBack: () => void })
 }
 
 function NewClassView({ onBack, onCreated }: { onBack: () => void; onCreated: (classId: string) => void }) {
-  const { t } = useT();
+  const { t, locale } = useT();
   const queryClient = useQueryClient();
   const subjects = useQuery({ queryKey: classKeys.subjects, queryFn: listSubjects });
   const [title, setTitle] = useState('');
@@ -152,7 +153,7 @@ function NewClassView({ onBack, onCreated }: { onBack: () => void; onCreated: (c
             <option value="">{t('games.create.pickSubject')}</option>
             {subjects.data?.map((s) => (
               <option key={s.id} value={s.id}>
-                {s.name_kk}
+                {subjectName(s, locale)}
               </option>
             ))}
           </Select>

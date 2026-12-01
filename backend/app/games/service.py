@@ -275,9 +275,10 @@ class GamesService:
 
     # ------------------------------------------------------------------ «Пәндер» (D102)
 
-    async def subjects(self) -> list[dict[str, Any]]:
-        """Банкте тесті бар не оқулығы RAG базасында бар пәндер; `can_generate` — тапшылықты оқулықтан құра ала ма."""
-        return [s.to_json() for s in await self._bank.subjects()]
+    async def subjects(self, lang: str = "kk") -> list[dict[str, Any]]:
+        """Банкте тесті бар не оқулығы RAG базасында бар пәндер; `can_generate` — тапшылықты оқулықтан құра ала ма.
+        D103: атауы сұраныстың тілінде."""
+        return [s.to_json() for s in await self._bank.subjects(lang)]
 
     async def preview(self, user_id: str, req: PreviewRequest, lang: str = "kk") -> dict[str, Any]:
         """Бөлме ашпай: банкте қанша сұрақ (не карта элементі) бар, ойынға қанша керек, генерация керек пе.

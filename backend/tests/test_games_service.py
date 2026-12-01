@@ -125,6 +125,7 @@ class FakeDB:
         self.exam_pool: list[dict] = []
         self.bank = [{"subject_id": SUBJECT, "title": "Қазақстан тарихы"}]
         self.textbooks = {SUBJECT: "Қазақстан тарихы"}
+        self.subject_names: dict[str, dict[str, str]] = {}   # D103: corpus.subjects атаулары (id → name_*)
         self.rooms_generated_today = 0
         self.options: list = []
         self.translations: dict[tuple[str, str], dict] = {}
@@ -152,6 +153,9 @@ class FakeDB:
         return room | {"state": state["state"] if state else None, "version": state["version"] if state else None}
 
     def handle(self, sql: str, args: tuple):
+        if "/* subjects:names */" in sql:  # D103: пән атауы сұраныстың тілінде (app/subject_names.py)
+            self.calls.append("subject_names")
+            return [{"id": s} | names for s, names in self.subject_names.items() if s in args[0]]
         name = sql.split("/* games:", 1)[1].split(" */", 1)[0]
         self.calls.append(name)
         return getattr(self, "q_" + name)(*args)
@@ -520,6 +524,13 @@ class RoomTest(ServiceCase):
         host_room = self.create()["room"]["room_id"]
         run(self.service.leave(HOST, host_room))
         self.assertEqual(self.db.rooms[host_room]["status"], "abandoned")
+
+    def test_subject_titles_follow_the_request_language(self):
+        self.db.subject_names[SUBJECT] = {"name_kk": "Қазақстан тарихы", "name_ru": "История Казахстана",
+                                          "name_en": "History of Kazakhstan"}
+        titles = {lang: {s["subject_id"]: s["title"] for s in run(self.service.subjects(lang))}[SUBJECT]
+                  for lang in ("kk", "ru", "en")}
+        self.assertEqual(titles, {"kk": "Қазақстан тарихы", "ru": "История Казахстана", "en": "History of Kazakhstan"})
 
     def test_subjects_merge_bank_and_textbooks(self):
         world, info = str(uuid.uuid4()), str(uuid.uuid4())

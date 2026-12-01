@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from ..subject_names import subject_titles
 from .exam_bank import GAME_TIERS, on_demand_daily_limit, on_demand_enabled
 
 SOURCE = "subject"
@@ -425,8 +426,9 @@ class QuestionBank:
     async def _textbook_subjects(self) -> list[dict[str, Any]]:
         return [dict(r) for r in await self._rag.fetch(RAG_SUBJECTS)]
 
-    async def subjects(self) -> list[SubjectInfo]:
-        """«Пәндер»: банкте тесті бар не RAG базасында оқулығы бар пәндер. Генерация — тек оқулығы барына."""
+    async def subjects(self, lang: str = "kk") -> list[SubjectInfo]:
+        """«Пәндер»: банкте тесті бар не RAG базасында оқулығы бар пәндер. Генерация — тек оқулығы барына.
+        D103: атауы сұраныстың тілінде, Supabase-тен (RAG базасындағы пәндер көшірмесі ескі болуы мүмкін)."""
         async with self._pool.acquire() as conn:
             bank = [dict(r) for r in await conn.fetch(BANK_SUBJECTS)]
         textbooks = await self._textbook_subjects()
@@ -436,6 +438,9 @@ class QuestionBank:
                                               generate and r["subject_id"] in with_textbook) for r in bank}
         for row in textbooks:
             found.setdefault(row["subject_id"], SubjectInfo(row["subject_id"], row["title"], 0, generate))
+        titles = await subject_titles(self._pool, found, lang)
+        for subject_id, info in found.items():
+            info.title = titles.get(subject_id, info.title)
         return list(found.values())
 
     async def _can_generate(self, subject_id: str) -> bool:
@@ -549,6 +554,8 @@ class QuestionBank:
         async with self._pool.acquire() as conn:
             rows = [dict(r) for r in await conn.fetch(EXAMINER_POOL, subject_id, None, like_patterns(query), POOL_LIMIT)]
             title = next((r["title"] for r in await conn.fetch(BANK_SUBJECTS) if r["subject_id"] == subject_id), "")
+        if lang != "kk":  # D103: «Бункер» сценарийіндегі пән атауы бөлменің тілінде
+            title = (await subject_titles(self._pool, [subject_id], lang)).get(subject_id, title)
         if lang != "kk" and rows:
             rows = await self._translated_terms(rows, lang)   # LLM мүмкін: байланыс ұсталмайды
         async with self._pool.acquire() as conn:

@@ -34,6 +34,7 @@ from typing import Any
 import asyncpg
 
 from .. import rag_db
+from ..subject_names import subject_titles
 from ..llm_gateway import (
     LLMGateway,
     LLMRequestError,
@@ -217,13 +218,15 @@ class TutorService:
 
     # ============================================================== каталог және диалог
 
-    async def subjects(self) -> list[TutorSubject]:
-        """Оқуға жарайтын түйіні бар пәндер: кітаптар Supabase-тен (tutor_nodes), пәні мен сыныбы RAG базасынан."""
+    async def subjects(self, lang: str = "kk") -> list[TutorSubject]:
+        """Оқуға жарайтын түйіні бар пәндер: кітаптар Supabase-тен (tutor_nodes), пәні мен сыныбы RAG базасынан.
+        D103: пән атауы сұраныстың тілінде, Supabase-тен (RAG базасындағы көшірме ескі болуы мүмкін)."""
         books = [r["book"] for r in await self._pool.fetch(Q.LEARNABLE_BOOKS)]
         if not books:
             return []
         rows = await self._rag.fetch(Q.SUBJECTS, books)
-        return [TutorSubject(id=r["id"], title=r["title"], grade=r["grade"]) for r in rows]
+        titles = await subject_titles(self._pool, [r["id"] for r in rows], lang)
+        return [TutorSubject(id=r["id"], title=titles.get(r["id"], r["title"]), grade=r["grade"]) for r in rows]
 
     async def _corpus_subject(self, turn: _Turn) -> str | None:
         """Диалогтың пәні; ол белгісіз болса — Қазақстан тарихы (бұрынғы жалғыз корпус)."""

@@ -16,6 +16,7 @@ import { departmentKeys, moderationLessons, ownerUsers } from '@/lib/departments
 import { LESSON_STATUS_TITLES, adminSetLessonStatus } from '@/lib/platform-api';
 import { formatDateTime } from '@/lib/teacher-ui';
 import { localizedRecord, useT } from '@/i18n';
+import { subjectName } from '@/lib/subject-name';
 import { cn } from '@/lib/utils';
 
 type AssignableRole = 'student' | 'teacher' | 'parent';
@@ -186,7 +187,7 @@ export function AdminUsersPage() {
   );
 }
 export function AdminSubjectsPage() {
-  const { t } = useT();
+  const { t, locale } = useT();
   const queryClient = useQueryClient();
   const api = useExaminerApi();
   const subjects = useQuery({ queryKey: legacyKeys.subjects, queryFn: getSubjects });
@@ -211,7 +212,7 @@ export function AdminSubjectsPage() {
   });
 
   const booksBySubject = useMemo(() => new Map((catalog.data ?? []).map((s) => [s.subject_id, s.books])), [catalog.data]);
-  const list = (subjects.data ?? []) as { id: string; name_kk: string; slug: string }[];
+  const list = (subjects.data ?? []) as { id: string; name_kk: string; name_ru?: string | null; name_en?: string | null; slug: string }[];
 
   return (
     <AppShell>
@@ -226,7 +227,7 @@ export function AdminSubjectsPage() {
               return (
                 <div key={s.id} className="flex min-h-[60px] flex-wrap items-center gap-3 px-5 py-2.5">
                   <span className="flex min-w-[220px] flex-1 flex-col gap-0.5">
-                    <span className="text-base font-semibold">{s.name_kk}</span>
+                    <span className="text-base font-semibold">{subjectName(s, locale)}</span>
                     <span className="text-[13px] text-bl-ink2">
                       {books.length ? books.map((b) => `${b.title} · ${t('teacher.gradeN', { n: b.grade })}`).join(', ') : t('admin.noBook')}
                     </span>

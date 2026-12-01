@@ -119,9 +119,11 @@ def require_parent_id(
 
 @router.get("/subjects", response_model=list[SubjectCatalogItem])
 async def subjects(
-    _: str = Depends(get_current_user_id), service: ExaminerService = Depends(get_service)
+    _: str = Depends(get_current_user_id),
+    service: ExaminerService = Depends(get_service),
+    lang: Lang = Depends(request_lang),
 ) -> list[SubjectCatalogItem]:
-    return await service.catalog()
+    return await service.catalog(lang)
 
 
 @router.get("/scopes", response_model=ScopeCatalog)
@@ -129,8 +131,9 @@ async def scopes(
     book: str = Query(min_length=1, max_length=200),
     _: str = Depends(get_current_user_id),
     service: ExaminerService = Depends(get_service),
+    lang: Lang = Depends(request_lang),
 ) -> ScopeCatalog:
-    return await service.scopes(book)
+    return await service.scopes(book, lang)
 
 
 @router.get("/subject-levels", response_model=LevelsResponse)
@@ -138,13 +141,14 @@ async def subject_levels(
     subject_id: str = Query(min_length=1, max_length=64),
     user_id: str = Depends(get_current_user_id),
     service: ExaminerService = Depends(get_service),
+    lang: Lang = Depends(request_lang),
 ) -> LevelsResponse:
     """D93: the four level cards of a subject with the learner's latest result per level (any topic)."""
     try:
         sid = str(uuid.UUID(subject_id))
     except ValueError:
         raise ExaminerError(404, "NOT_FOUND", "Пән табылмады.") from None
-    return await service.subject_levels(user_id, sid)
+    return await service.subject_levels(user_id, sid, lang)
 
 
 @router.get("/levels", response_model=LevelsResponse)
@@ -179,10 +183,12 @@ async def start_session(
 
 @router.get("/mixed-subjects", response_model=list[MixedSubject])
 async def mixed_subjects(
-    _: str = Depends(get_current_user_id), service: ExaminerService = Depends(get_service)
+    _: str = Depends(get_current_user_id),
+    service: ExaminerService = Depends(get_service),
+    lang: Lang = Depends(request_lang),
 ) -> list[MixedSubject]:
     """D97: subjects with active bank questions (with or without textbooks) for «Пән бойынша тест»."""
-    return await service.mixed_subjects()
+    return await service.mixed_subjects(lang)
 
 
 @router.post("/mixed-sessions", response_model=ExamSession)
@@ -272,16 +278,21 @@ async def abandon(
 
 @router.get("/sessions/{session_id}/result", response_model=SessionResult)
 async def result(
-    session_id: str, user_id: str = Depends(get_current_user_id), service: ExaminerService = Depends(get_service)
+    session_id: str,
+    user_id: str = Depends(get_current_user_id),
+    service: ExaminerService = Depends(get_service),
+    lang: Lang = Depends(request_lang),
 ) -> SessionResult:
-    return await service.result(user_id, _uuid(session_id))
+    return await service.result(user_id, _uuid(session_id), lang)
 
 
 @router.get("/me/profile", response_model=StudentProfile)
 async def profile(
-    user_id: str = Depends(get_current_user_id), service: ExaminerService = Depends(get_service)
+    user_id: str = Depends(get_current_user_id),
+    service: ExaminerService = Depends(get_service),
+    lang: Lang = Depends(request_lang),
 ) -> StudentProfile:
-    return await service.profile(user_id)
+    return await service.profile(user_id, lang)
 
 
 # ------------------------------------------------------------------ ата-ана (api §3.10)
@@ -292,8 +303,9 @@ async def child_profile(
     student_id: str,
     parent_id: str = Depends(require_parent_id),
     service: ExaminerService = Depends(get_service),
+    lang: Lang = Depends(request_lang),
 ) -> StudentProfile:
-    return await service.parent_child_profile(parent_id, _uuid(student_id))
+    return await service.parent_child_profile(parent_id, _uuid(student_id), lang)
 
 
 # ------------------------------------------------------------------ мұғалім (api §3.9)
