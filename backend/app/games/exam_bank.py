@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import Any
 
 from ..examiner.session.errors import ExaminerError
+from ..examiner.session.practice import PracticeEntry
 from ..examiner.session.service import on_demand_daily_limit, on_demand_enabled
 
 GAME_TIERS: tuple[str, ...] = ("X1", "X2")   # көпір (games.examiner_mcq_pool) де тек осы санаттарды береді
@@ -23,4 +24,5 @@ async def examiner_service() -> Any:
     return await get_service()
 
 
-__all__ = ["GAME_TIERS", "ExaminerError", "examiner_service", "on_demand_daily_limit", "on_demand_enabled"]
+__all__ = ["GAME_TIERS", "ExaminerError", "PracticeEntry", "examiner_service", "on_demand_daily_limit",
+           "on_demand_enabled"]

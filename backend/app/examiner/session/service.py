@@ -91,7 +91,7 @@ from .dto import (
     X3Result,
 )
 from . import messages as _messages  # noqa: F401 — D103: емтихан хабарламаларын каталогқа тіркейді
-from . import mixed, retrieval
+from . import mixed, practice, retrieval
 from . import topics as topic_search
 from .errors import ExaminerError, not_found, validation
 from .grading import AnswerInvalid, check_answer, check_hybrid_answer, extract_text_answer
@@ -1408,6 +1408,11 @@ class ExaminerService:
             "and created_at >= date_trunc('day', now()) and composition ? 'on_demand'",
             student_id,
         ) or 0)
+
+    async def record_practice(self, entries: Sequence[practice.PracticeEntry]) -> tuple[int, int]:
+        """D104: ойындағы банк тапсырмасы — көрсетілгені exposure-ге, жауабы practice_answers-ке. Емтихан бағасына
+        кірмейді. Қайтарады: (жауап саны, көрсетілген саны)."""
+        return await practice.record_practice(self._pool, entries)
 
     async def ensure_translations(self, question_ids: Sequence[str], lang: str) -> int:
         """D103: жетпейтін аудармалар (question_id, lang) бір пакетпен жасалып, `question_translations`-ке

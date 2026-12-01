@@ -74,6 +74,14 @@ class AnswerLog:
     correct: bool | None
     # D102: оқушы дұрыс деп таңдаған нұсқа (типтік қателер мен эталон бағалау үшін). Тек көрсетілсе — None.
     option: str | None = None
+    # D104: жауаптың толық пішіні (емтихан форматы бойынша: option_id, pairs, order, step_id, verdict, ranking).
+    answer: dict[str, Any] | None = None
+
+    def answer_payload(self) -> dict[str, Any] | None:
+        """Емтихан жағына жазылатын жауап: толық пішін, болмаса тесттің нұсқасы."""
+        if self.answer is not None:
+            return self.answer
+        return {"option_id": self.option} if self.option is not None else None
 
 
 @dataclass

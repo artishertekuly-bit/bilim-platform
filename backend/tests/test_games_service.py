@@ -56,6 +56,11 @@ class FakeExaminer:
         self.generated: list[int] = []
         self.translated: list[tuple] = []
         self.used_today = 0
+        self.practice: list = []   # D104: емтихан жағына жазылған жаттығу жазбалары
+
+    async def record_practice(self, entries):
+        self.practice.extend(entries)
+        return sum(e.answered for e in entries), sum(not e.answered for e in entries)
 
     async def assemble_mcqs(self, student_id, subject_id, query_text, count, *, bank_only=False, tiers=None,
                             taken=(), lang="kk", fill_to=None):

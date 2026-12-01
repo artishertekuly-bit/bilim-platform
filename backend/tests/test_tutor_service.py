@@ -858,7 +858,9 @@ class ArchitectureTests(unittest.TestCase):
 
         app_dir = Path(__file__).resolve().parents[1] / "app"
         allowed_online = {"examiner.session.input_filter"}
-        allowed_bridge = {"examiner.session.api", "examiner.session.errors", "examiner.session.service"}
+        # D104: жаттығу жазбасының түрі (PracticeEntry) де көпір арқылы — емтихан жағына жазуды емтихан сервисі жасайды.
+        allowed_bridge = {"examiner.session.api", "examiner.session.errors", "examiner.session.service",
+                          "examiner.session.practice"}
         for path in (app_dir / "games").rglob("*.py"):
             source = path.read_text(encoding="utf-8")
             self.assertNotIn("tutor", source.replace("tutor_svc", ""), path.name)

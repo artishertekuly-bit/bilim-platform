@@ -26,7 +26,7 @@ from .dto import ActionRequest, CreateRoomRequest, PreviewRequest
 from .engines import CARD_GAMES, CARD_MIN, ENGINES, MIN_BANK, MODES, debate, deck_format
 from ..lang import normalize_lang
 from . import messages as _messages  # noqa: F401 — D103: ойын хабарламаларын каталогқа тіркейді
-from .exam_bank import ExaminerError, examiner_service
+from .exam_bank import ExaminerError, PracticeEntry, examiner_service
 from .provider import (
     INSERT_ANSWERS_SOURCED,
     SOURCE,
@@ -134,7 +134,9 @@ class GamesService:
         self._rng = rng or random.Random(secrets.randbits(64))
         self._sweeper: asyncio.Task | None = None
         # D102: тест сұрағы емтихан сервисінің гибридті іздеуімен (сол процесте); тестте — жалған.
-        self._bank = QuestionBank(pool, rag=self._rag, rng=self._rng, examiner=examiner or examiner_service)
+        self._examiner = examiner or examiner_service
+        self._bank = QuestionBank(pool, rag=self._rag, rng=self._rng, examiner=self._examiner)
+        self._background: set[asyncio.Task] = set()   # D104: емтихан жағына жазу (транзакциядан тыс, міндетті емес)
 
     # ------------------------------------------------------------------ көмекшілер
 
@@ -235,21 +237,49 @@ class GamesService:
         await self._broadcast(conn, room, players, state, version, status)
         return version
 
-    @staticmethod
-    async def _write_log(conn: Any, room: Any, log: Sequence[AnswerLog]) -> None:
+    async def _write_log(self, conn: Any, room: Any, log: Sequence[AnswerLog]) -> None:
         rows = [entry for entry in log if _is_uuid(entry.user_id)]
         if not rows:
             return
-        deck = (_json(room["scope"]) or {}).get("deck")
+        scope = _json(room["scope"]) or {}
+        deck = scope.get("deck")
         if deck:
             # D98: журналда сұрақтың көзі де жазылады; D102: және таңдалған нұсқа (типтік қателер, эталон).
             sources = sources_of(deck)
             await conn.execute(INSERT_ANSWERS_SOURCED, room["room_id"], [r.user_id for r in rows],
                                [r.question_id for r in rows], [r.correct for r in rows],
                                [sources.get(r.question_id, "game") for r in rows], [r.option for r in rows])
+            bank = [r for r in rows if sources.get(r.question_id) == "examiner"]
+            if bank:
+                self._spawn(self._record_practice(str(room["room_id"]), room["game_type"],
+                                                  scope.get("lang", "kk"), bank))
             return
         await conn.execute(Q.INSERT_ANSWERS, room["room_id"], [r.user_id for r in rows],
                            [r.question_id for r in rows], [r.correct for r in rows])
+
+    def _spawn(self, coro: Any) -> None:
+        task = asyncio.get_running_loop().create_task(coro)
+        self._background.add(task)
+        task.add_done_callback(self._background.discard)
+
+    async def drain(self) -> None:
+        """Фондық жазуларды күту (тест пен сервис жабылғанда)."""
+        while self._background:
+            await asyncio.gather(*list(self._background), return_exceptions=True)
+
+    async def _record_practice(self, room_id: str, game: str, lang: str, rows: Sequence[AnswerLog]) -> None:
+        """D104: банк тапсырмасы емтихан жағына: көрсетілгені — exposure, жауабы — practice_answers (бағаға кірмейді).
+        Ойын транзакциясынан тыс және міндетті емес: қате журналға ғана түседі."""
+        entries = [PracticeEntry(r.user_id, r.question_id, None if r.correct is None else int(r.correct),
+                                 r.answer_payload() if r.correct is not None else None, lang, room_id, game)
+                   for r in rows]
+        try:
+            examiner = await self._examiner()
+            await examiner.record_practice(entries)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 — статистика ойынды тоқтатпайды
+            logger.warning("practice answers were not recorded: %s", type(exc).__name__)
 
     async def _locked(self, conn: Any, room_id: str) -> tuple[Any, list[Any]]:
         room = await conn.fetchrow(Q.ROOM_FOR_UPDATE, room_id)
@@ -660,6 +690,7 @@ class GamesService:
             self._sweeper = asyncio.create_task(self.run_sweeper())
 
     async def close(self) -> None:
+        await self.drain()
         if self._sweeper is not None:
             self._sweeper.cancel()
             try:

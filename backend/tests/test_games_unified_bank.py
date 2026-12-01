@@ -137,6 +137,32 @@ class SubjectDeckTests(SubjectCase):
         self.assertIn((HOST, qid, "c"), self.db.options)            # жауап — қате нұсқаның өзі сақталды
         self.assertIn((HOST, qid, False), self.db.answers)
 
+    def test_bank_answers_also_go_to_the_exam_side_as_practice(self) -> None:
+        """D104: көрсетілгені — exposure, жауабы — practice_answers (емтихан сервисі арқылы, бағаға кірмейді)."""
+        self.db.exam_pool = exam_rows(SUBJECT, 40)
+        view = self.create()
+        room_id, qid = view["room"]["room_id"], view["public"]["question"]["qid"]
+        run(self.service.act(HOST, room_id, ActionRequest(client_request_id=uuid.uuid4(), type="answer", option="c")))
+        run(self.service.drain())
+        mine = [e for e in self.examiner.practice if e.question_id == qid]
+        shown, answered = [e for e in mine if not e.answered], [e for e in mine if e.answered]
+        self.assertEqual(len(shown), 1)
+        self.assertEqual(len(answered), 1)
+        self.assertEqual((answered[0].c, answered[0].answer), (0, {"option_id": "c"}))
+        self.assertEqual((answered[0].student_id, answered[0].context_id, answered[0].context_kind, answered[0].lang),
+                         (HOST, room_id, "baige", "kk"))
+
+    def test_practice_failure_never_breaks_the_game(self) -> None:
+        self.db.exam_pool = exam_rows(SUBJECT, 40)
+
+        async def broken(entries):
+            raise RuntimeError("examiner down")
+
+        self.examiner.record_practice = broken
+        view = self.create()
+        run(self.service.drain())
+        self.assertEqual(view["room"]["status"], "playing")
+
 
 class PreviewTests(SubjectCase):
     def test_preview_reports_the_gap_without_llm_or_vector(self) -> None:
