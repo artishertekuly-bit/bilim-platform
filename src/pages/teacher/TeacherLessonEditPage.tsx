@@ -7,6 +7,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Badge, Banner, BareScreen, Button, ConfirmSheet, ErrorNote, Field, LoadingBlock, Segmented, StateCard, ButtonLink, TextArea, TextInput, TopBar } from '@/components/bl/ui';
 import SafeMarkdown from '@/components/common/SafeMarkdown';
 import { useAuth } from '@/lib/auth-context';
+import { useT } from '@/i18n';
 import { LESSON_STATUS_TITLES, createLesson, deleteLesson, getLesson, platformKeys, updateLesson, type LessonDraft } from '@/lib/platform-api';
 
 const MIN_TITLE = 5;
@@ -14,6 +15,7 @@ const MIN_BODY = 20;
 const MAX_TITLE = 200;
 
 export default function TeacherLessonEditPage() {
+  const { t } = useT();
   const { lessonId } = useParams();
   const isNew = !lessonId;
   const { user } = useAuth();
@@ -62,7 +64,7 @@ export default function TeacherLessonEditPage() {
     onSuccess: (id, nextStatus) => {
       refresh();
       setNotice(
-        nextStatus === 'published' ? 'Жарияланды. Оқушылар оны каталогтан көреді.' : nextStatus === 'draft' ? 'Сабақ жобаға қайтарылды.' : 'Сақталды.',
+        nextStatus === 'published' ? t('teacher.le.published') : nextStatus === 'draft' ? t('teacher.le.drafted') : t('teacher.le.saved'),
       );
       if (isNew) navigate(`/teacher/lessons/${id}/edit`, { replace: true });
     },
@@ -81,34 +83,34 @@ export default function TeacherLessonEditPage() {
       status === 'published' ? (
         <>
           <Button onClick={() => save.mutate(null)} disabled={!canPublish || !mediaValid} loading={save.isPending}>
-            Өзгерісті сақтау
+            {t('teacher.le.saveChanges')}
           </Button>
           <Button variant="ghost" size="sm" onClick={() => save.mutate('draft')} disabled={busy}>
-            Жариялаудан алу
+            {t('teacher.le.unpublish')}
           </Button>
         </>
       ) : (
         <>
           {!hidden ? (
             <Button onClick={() => save.mutate('published')} disabled={!canPublish || !mediaValid} loading={save.isPending && save.variables === 'published'}>
-              Жариялау
+              {t('teacher.le.publish')}
             </Button>
           ) : null}
           <Button variant={hidden ? 'primary' : 'ghost'} size={hidden ? 'lg' : 'sm'} onClick={() => save.mutate(null)} disabled={busy || !title.trim() || !mediaValid}>
-            {save.isPending && save.variables === null ? 'Сақталуда…' : hidden ? 'Сақтау' : 'Жоба ретінде сақтау'}
+            {save.isPending && save.variables === null ? t('settings.saving') : hidden ? t('settings.save') : t('teacher.le.saveDraft')}
           </Button>
         </>
       )
     ) : null;
 
   return (
-    <BareScreen header={<TopBar back="/teacher/lessons" backLabel="Сабақтарға оралу" title={isNew ? 'Жаңа сабақ' : 'Сабақты өңдеу'} />} footer={footer}>
+    <BareScreen header={<TopBar back="/teacher/lessons" backLabel={t('lessons.back')} title={isNew ? t('teacher.le.new') : t('teacher.le.edit')} />} footer={footer}>
       <div className="flex flex-col gap-4 px-4 pb-5 pt-2">
         {lesson.isLoading ? <LoadingBlock rows={3} /> : null}
         {lesson.isError ? <ErrorNote error={lesson.error} onRetry={() => lesson.refetch()} /> : null}
         {!isNew && lesson.data === null ? (
-          <StateCard mark="404" title="Сабақ табылмады">
-            <ButtonLink to="/teacher/lessons">Сабақтарға оралу</ButtonLink>
+          <StateCard mark="404" title={t('lessons.notFound')}>
+            <ButtonLink to="/teacher/lessons">{t('lessons.back')}</ButtonLink>
           </StateCard>
         ) : null}
 
@@ -119,22 +121,22 @@ export default function TeacherLessonEditPage() {
                 <Badge tone={status === 'published' ? 'good' : status === 'hidden' ? 'warn' : 'muted'}>{LESSON_STATUS_TITLES[status]}</Badge>
                 {status === 'published' ? (
                   <Link to={`/lessons/${lessonId}`} className="text-sm font-semibold text-bl-ink">
-                    Оқушы көзімен қарау
+                    {t('teacher.le.preview')}
                   </Link>
                 ) : null}
               </span>
             ) : null}
-            {hidden ? <Banner tone="warn">Бұл сабақты әкімші жасырған. Мәтінді түзетуге болады, бірақ қайта ашуды тек әкімші шешеді.</Banner> : null}
+            {hidden ? <Banner tone="warn">{t('teacher.le.hidden')}</Banner> : null}
 
             <div className="flex flex-col gap-2">
               <label htmlFor="lesson-title" className="text-sm font-semibold">
-                Тақырыбы
+                {t('teacher.le.title')}
               </label>
               <TextInput
                 id="lesson-title"
                 value={title}
                 maxLength={MAX_TITLE}
-                placeholder="Мысалы: Апталық бюджетті жоспарлау"
+                placeholder={t('teacher.le.titlePh')}
                 onChange={(e) => setTitle(e.target.value)}
               />
               <span className="self-end text-[13px] text-bl-ink2">
@@ -145,24 +147,24 @@ export default function TeacherLessonEditPage() {
             <div className="flex flex-col gap-2">
               <div className="flex items-center justify-between gap-2">
                 <label htmlFor="lesson-body" className="text-sm font-semibold">
-                  Мазмұны
+                  {t('teacher.le.body')}
                 </label>
                 <div className="w-[200px]">
                   <Segmented<'text' | 'preview'>
-                    label="Көрініс"
+                    label={t('teacher.le.view')}
                     size="sm"
                     value={view}
                     onChange={setView}
                     options={[
-                      { id: 'text', label: 'Мәтін' },
-                      { id: 'preview', label: 'Көру' },
+                      { id: 'text', label: t('teacher.le.text') },
+                      { id: 'preview', label: t('teacher.le.previewTab') },
                     ]}
                   />
                 </div>
               </div>
               {view === 'preview' ? (
                 <div className="min-h-[260px] rounded-[14px] border border-bl-line bg-white px-4 py-3.5 text-base leading-[1.6]">
-                  <SafeMarkdown source={body || '_Мәтін әлі жоқ._'} />
+                  <SafeMarkdown source={body || t('teacher.le.noText')} />
                 </div>
               ) : (
                 <TextArea
@@ -170,16 +172,16 @@ export default function TeacherLessonEditPage() {
                   value={body}
                   maxLength={50000}
                   onChange={(e) => setBody(e.target.value)}
-                  placeholder="Сабақтың мәтіні: түсінікті, қысқа бөлімдерге бөлінген. ## — бөлім атауы, - — тізім."
+                  placeholder={t('teacher.le.bodyPh')}
                   className="min-h-[260px] resize-y leading-normal"
                 />
               )}
               <span className="text-[13px] text-bl-ink2">
-                Жариялау үшін атауы кемінде {MIN_TITLE}, мәтіні кемінде {MIN_BODY} таңба. Қазір: {title.trim().length} / {body.trim().length}.
+                {t('teacher.le.minLen', { minTitle: MIN_TITLE, minBody: MIN_BODY, title: title.trim().length, body: body.trim().length })}
               </span>
             </div>
 
-            <Field label="Бейне сілтемесі" htmlFor="lesson-media" hint="Міндетті емес. Тек https:// сілтемесі." error={!mediaValid ? 'Сілтеме https:// деп басталсын' : undefined}>
+            <Field label={t('teacher.le.video')} htmlFor="lesson-media" hint={t('teacher.le.videoHint')} error={!mediaValid ? t('teacher.le.videoErr') : undefined}>
               <TextInput
                 id="lesson-media"
                 type="url"
@@ -198,7 +200,7 @@ export default function TeacherLessonEditPage() {
                 <path d="M12 11v5" />
                 <path d="M12 7.5v.01" />
               </svg>
-              <p className="m-0 text-sm leading-[1.45] text-bl-ink3">Сабақта тест, балл және прогресс жоқ. Ол емтихан нәтижесіне әсер етпейді.</p>
+              <p className="m-0 text-sm leading-[1.45] text-bl-ink3">{t('teacher.le.note')}</p>
             </div>
 
             {save.isError || remove.isError ? <ErrorNote error={save.error ?? remove.error} /> : null}
@@ -211,7 +213,7 @@ export default function TeacherLessonEditPage() {
                 disabled={busy}
                 className="h-11 self-start border-0 bg-transparent p-0 text-[15px] font-semibold text-bl-danger disabled:opacity-60"
               >
-                Сабақты өшіру
+                {t('teacher.le.delete')}
               </button>
             ) : null}
           </>
@@ -221,9 +223,9 @@ export default function TeacherLessonEditPage() {
       <ConfirmSheet
         open={confirmDelete}
         onClose={() => setConfirmDelete(false)}
-        title="Сабақты өшіресіз бе?"
-        description="Сабақ біржола өшіріледі: оқушылардың сақтауы мен жеке жазбалары да өшеді. Мұны қайтару мүмкін емес."
-        confirmLabel="Иә, өшіру"
+        title={t('teacher.le.deleteQ')}
+        description={t('teacher.le.deleteText')}
+        confirmLabel={t('teacher.le.deleteYes')}
         busy={remove.isPending}
         onConfirm={() => remove.mutate()}
       />

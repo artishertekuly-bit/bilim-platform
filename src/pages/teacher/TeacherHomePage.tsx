@@ -12,6 +12,7 @@ import { useAuth } from '@/lib/auth-context';
 import { classKeys, classRoster, teacherClasses } from '@/lib/classes-api';
 import { LEVEL_TITLES, useExaminerApi } from '@/lib/examiner-api';
 import { ALERT_CATEGORY_TITLES, attentionList, platformKeys } from '@/lib/platform-api';
+import { useT } from '@/i18n';
 import { formatDateTime } from '@/lib/teacher-ui';
 
 const CLASS_KEY = 'bilim.teacher.class';
@@ -38,6 +39,7 @@ function useWideScreen(): boolean {
 }
 
 export default function TeacherHomePage() {
+  const { t } = useT();
   const wideScreen = useWideScreen();
   const { user } = useAuth();
   const api = useExaminerApi();
@@ -101,7 +103,7 @@ export default function TeacherHomePage() {
       <div className="lg:w-[360px]">
         {classes.data.length <= 3 ? (
           <Segmented
-            label="Сынып"
+            label={t('teacher.class')}
             value={classId ?? ''}
             onChange={pick}
             options={classes.data.map((c) => ({ id: c.class_id, label: c.title }))}
@@ -109,7 +111,7 @@ export default function TeacherHomePage() {
         ) : (
           <>
             <label htmlFor="teacher-class" className="sr-only">
-              Сынып
+              {t('teacher.class')}
             </label>
             <Select id="teacher-class" value={classId ?? ''} onChange={(e) => pick(e.target.value)}>
               {classes.data.map((c) => (
@@ -124,13 +126,13 @@ export default function TeacherHomePage() {
     ) : null;
 
   return (
-    <TeacherScreen title="Мұғалім панелі" subtitle={[user?.fullName, subjects].filter(Boolean).join(' · ')} wide right={wideScreen ? switcher : undefined}>
+    <TeacherScreen title={t('teacher.panel')} subtitle={[user?.fullName, subjects].filter(Boolean).join(' · ')} wide right={wideScreen ? switcher : undefined}>
       {classes.isLoading ? <LoadingBlock rows={3} /> : null}
       {classes.isError ? <ErrorNote error={classes.error} onRetry={() => classes.refetch()} /> : null}
 
       {classes.data && classes.data.length === 0 ? (
-        <StateCard title="Әзірге сынып жоқ" text="Сынып ашып, қосылу кодын оқушыларға беріңіз. Сонда олардың нәтижесі осында көрінеді.">
-          <ButtonLink to="/teacher/classes?new=1">Сынып ашу</ButtonLink>
+        <StateCard title={t('teacher.noClassTitle')} text={t('teacher.noClassText')}>
+          <ButtonLink to="/teacher/classes?new=1">{t('teacher.openClass')}</ButtonLink>
         </StateCard>
       ) : null}
 
@@ -144,7 +146,7 @@ export default function TeacherHomePage() {
         <>
           <section className="flex flex-col gap-2.5 rounded-2xl border border-bl-line bg-white p-4">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="m-0 text-base font-semibold">Назар аударуды қажет ететін оқушылар</h2>
+              <h2 className="m-0 text-base font-semibold">{t('teacher.attention')}</h2>
               {attentionRows.length ? <CountBadge count={attentionRows.length} /> : null}
             </div>
             {attention.isError ? <ErrorNote error={attention.error} /> : null}
@@ -157,31 +159,31 @@ export default function TeacherHomePage() {
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <span className="text-[15px] font-semibold">{names.get(row.student_id)}</span>
                   <span className="text-[13px] leading-[1.35] text-bl-ink2">
-                    {(row.last_category && ALERT_CATEGORY_TITLES[row.last_category]) || 'Дабыл'} · {row.open_count} ашық
+                    {(row.last_category && ALERT_CATEGORY_TITLES[row.last_category]) || t('teacher.alert')} · {t('teacher.nOpen', { n: row.open_count })}
                     {row.last_alert_at ? ` · ${formatDateTime(row.last_alert_at)}` : ''}
                   </span>
                 </span>
                 <ChevronIcon />
               </Link>
             ))}
-            {attention.data && !attentionRows.length ? <p className="m-0 text-sm text-bl-ink2">Қазір назар аударатын оқушы жоқ</p> : null}
+            {attention.data && !attentionRows.length ? <p className="m-0 text-sm text-bl-ink2">{t('teacher.noAttention')}</p> : null}
           </section>
 
           <section className="flex items-center gap-3 rounded-2xl border border-bl-line bg-white p-4">
             <span className="flex flex-1 flex-col gap-1">
-              <span className="text-base font-semibold">Растау кезегі · {queue.isLoading ? '…' : queue.data?.total ?? 0}</span>
-              <span className="text-[13px] leading-[1.4] text-bl-ink2">ЖИ қойған бағалар және дәйексөзі табылмаған жауаптар</span>
+              <span className="text-base font-semibold">{t('teacher.queue')} · {queue.isLoading ? '…' : queue.data?.total ?? 0}</span>
+              <span className="text-[13px] leading-[1.4] text-bl-ink2">{t('teacher.queueHint')}</span>
             </span>
             <ButtonLink to="/teacher/review" size="sm" full={false}>
-              Қарау
+              {t('teacher.view')}
             </ButtonLink>
           </section>
 
           {!wideScreen ? (
           <section className="flex flex-col gap-3 rounded-2xl border border-bl-line bg-white p-4">
             <div className="flex items-baseline justify-between">
-              <h2 className="m-0 text-base font-semibold">Сынып нәтижесі</h2>
-              <span className="text-[13px] text-bl-ink2">{studentCount} оқушы</span>
+              <h2 className="m-0 text-base font-semibold">{t('teacher.classResults')}</h2>
+              <span className="text-[13px] text-bl-ink2">{t('teacher.nStudents', { n: studentCount })}</span>
             </div>
             {profiles.isLoading ? <LoadingBlock rows={2} /> : null}
             {profiles.isError ? <ErrorNote error={profiles.error} onRetry={() => profiles.refetch()} /> : null}
@@ -192,7 +194,7 @@ export default function TeacherHomePage() {
                     {lv.level} · {LEVEL_TITLES[lv.level]}
                   </span>
                   <span className="text-bl-ink3">
-                    тапсырды {lv.taken} · меңгерді {lv.mastered}
+                    {t('teacher.takenMastered', { taken: lv.taken, mastered: lv.mastered })}
                   </span>
                 </div>
                 <div aria-hidden="true" className="relative h-2 overflow-hidden rounded-full bg-[#F1EFEA]">
@@ -202,7 +204,7 @@ export default function TeacherHomePage() {
               </div>
             ))}
             <ButtonLink to={`/teacher/classes/${current.class_id}`} variant="secondary" size="sm">
-              Толық кесте мен рейтинг
+              {t('teacher.fullTable')}
             </ButtonLink>
           </section>
           ) : null}
@@ -210,8 +212,8 @@ export default function TeacherHomePage() {
       ) : null}
 
       <ListGroup>
-        <ListRow to="/teacher/classes">Сыныптар мен кодтар</ListRow>
-        <ListRow to="/teacher/games">Ойын бөлмесін ашу · проектор</ListRow>
+        <ListRow to="/teacher/classes">{t('teacher.classesTitle')}</ListRow>
+        <ListRow to="/teacher/games">{t('teacher.openGameRoom')}</ListRow>
       </ListGroup>
 
       <Link
@@ -219,15 +221,15 @@ export default function TeacherHomePage() {
         className="flex h-[52px] items-center justify-center gap-2 rounded-[14px] border border-dashed border-[#8C877E] bg-transparent text-[15px] font-semibold text-bl-ink no-underline"
       >
         <PlusIcon size={18} />
-        Жаңа сабақ жазу
+        {t('teacher.writeLesson')}
       </Link>
       </div>
 
       {wideScreen && current ? (
         <section className="flex min-w-0 flex-col gap-3 rounded-[18px] border border-bl-line bg-white p-5 lg:flex-[2_1_520px]">
           <div className="flex items-baseline justify-between gap-2">
-            <h2 className="m-0 text-lg font-bold">Сынып профильдері · {current.subject}</h2>
-            <span className="text-[13px] text-bl-ink2">{studentCount} оқушы</span>
+            <h2 className="m-0 text-lg font-bold">{t('teacher.classProfiles', { subject: current.subject })}</h2>
+            <span className="text-[13px] text-bl-ink2">{t('teacher.nStudents', { n: studentCount })}</span>
           </div>
           <ClassAnalytics classId={current.class_id} names={names} studentLink={(id) => `/teacher/students/${id}`} />
         </section>

@@ -2,23 +2,25 @@
 import { useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
 
+import { intlLocale, localizedRecord, tr } from '@/i18n';
 import { classKeys, classRoster } from '@/lib/classes-api';
+import { getLocale } from '@/lib/locale';
 
-export const REVIEW_REASON_TITLES: Record<string, string> = {
-  t9_missing_quote: 'Дәйексөз табылмады',
-  borderline: 'Шекаралық балл',
-  appeal: 'Оқушы шағымы',
-  gold_sample: 'Бақылау үлгісі',
-};
+export const REVIEW_REASON_TITLES: Record<string, string> = localizedRecord({
+  t9_missing_quote: 'teacher.reason.t9_missing_quote',
+  borderline: 'teacher.reason.borderline',
+  appeal: 'teacher.reason.appeal',
+  gold_sample: 'teacher.reason.gold_sample',
+});
 
 export function reviewReasonTitle(reason: string | null): string {
-  return (reason && REVIEW_REASON_TITLES[reason]) || 'ЖИ бағасы';
+  return (reason && REVIEW_REASON_TITLES[reason]) || tr('teacher.aiGrade');
 }
 
 export function formatDateTime(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleString('kk-KZ', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  return date.toLocaleString(intlLocale(getLocale()), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 }
 
 export const inputClass =

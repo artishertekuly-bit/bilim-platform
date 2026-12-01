@@ -7,9 +7,10 @@ import { CheckIcon } from '@/components/bl/icons';
 import { BareScreen, Button, ErrorNote, Field, LoadingBlock, TextArea, TopBar } from '@/components/bl/ui';
 import { FORMAT_TITLES, useExaminerApi, type TeacherGradeActionResponse, type TeacherGradeDetail } from '@/lib/examiner-api';
 import { reviewReasonTitle } from '@/lib/teacher-ui';
+import { tr, useT } from '@/i18n';
 import { cn } from '@/lib/utils';
 
-const SCORE_LABEL = ['Жоқ', 'Әлсіз', 'Жартылай', 'Жеткілікті', 'Толық'];
+const scoreLabel = (score: number): string => (score >= 0 && score <= 4 ? tr(`teacher.score.${score}` as 'teacher.score.0') : '');
 
 function asText(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value : null;
@@ -45,12 +46,13 @@ function Highlighted({ text, quotes }: { text: string; quotes: { start: number; 
 }
 
 function Question({ detail }: { detail: TeacherGradeDetail }) {
+  const { t } = useT();
   const c = detail.question_content;
   const extra = ['situation', 'scenario', 'statement', 'concept', 'case_text', 'opening_question', 'task_prompt']
     .map((k) => asText(c[k]))
     .filter(Boolean) as string[];
   return (
-    <Panel title="Сұрақ">
+    <Panel title={t('games.question')}>
       {asText(c.stem) ? <p className="m-0 text-[15px] leading-[1.45]">{asText(c.stem)}</p> : null}
       {extra.map((t, i) => (
         <p key={i} className="m-0 text-sm leading-[1.45] text-bl-ink3">
@@ -62,18 +64,19 @@ function Question({ detail }: { detail: TeacherGradeDetail }) {
 }
 
 function Answer({ detail }: { detail: TeacherGradeDetail }) {
+  const { t } = useT();
   if (detail.dialog_turns.length) {
     return (
-      <Panel title="Диалог">
+      <Panel title={t('teacher.gr.dialog')}>
         {detail.dialog_turns.map((turn) => (
           <div key={turn.turn_no} className="flex flex-col gap-1 border-b border-bl-soft pb-2 last:border-0 last:pb-0">
             <p className="m-0 text-[15px] leading-[1.5]">
-              <span className="text-[13px] font-semibold text-bl-ink2">Оқушы: </span>
+              <span className="text-[13px] font-semibold text-bl-ink2">{t('role.student')}: </span>
               {turn.student_text}
             </p>
             {turn.examiner_text ? (
               <p className="m-0 text-sm leading-[1.5] text-bl-ink3">
-                <span className="text-[13px] font-semibold text-bl-ink2">ЖИ: </span>
+                <span className="text-[13px] font-semibold text-bl-ink2">{t('teacher.ai')}: </span>
                 {turn.examiner_text}
               </p>
             ) : null}
@@ -83,11 +86,11 @@ function Answer({ detail }: { detail: TeacherGradeDetail }) {
     );
   }
   return (
-    <Panel title="Оқушы жауабы">
+    <Panel title={t('teacher.gr.answer')}>
       {detail.answer_text ? (
         <Highlighted text={detail.answer_text} quotes={detail.evidence_quotes} />
       ) : (
-        <p className="m-0 text-sm text-bl-ink2">Жауап бос.</p>
+        <p className="m-0 text-sm text-bl-ink2">{t('teacher.gr.empty')}</p>
       )}
     </Panel>
   );
@@ -99,7 +102,7 @@ export default function GradeReview({
   back,
   meta,
   onNext,
-  nextLabel = 'Келесі жауап',
+  nextLabel,
 }: {
   gradeId: string;
   title: string;
@@ -108,6 +111,7 @@ export default function GradeReview({
   onNext?: () => void;
   nextLabel?: string;
 }) {
+  const { t } = useT();
   const api = useExaminerApi();
   const queryClient = useQueryClient();
   const detail = useQuery({ queryKey: ['examiner', 'teacher', 'grade', gradeId], queryFn: () => api.teacherGradeDetail(gradeId) });
@@ -132,22 +136,22 @@ export default function GradeReview({
     .sort((a, b) => b.score - a.score);
 
   const footer = done ? (
-    onNext ? <Button onClick={onNext}>{nextLabel}</Button> : null
+    onNext ? <Button onClick={onNext}>{nextLabel ?? t('teacher.nextAnswer')}</Button> : null
   ) : alreadyFinal ? (
-    onNext ? <Button onClick={onNext}>{nextLabel}</Button> : null
+    onNext ? <Button onClick={onNext}>{nextLabel ?? t('teacher.nextAnswer')}</Button> : null
   ) : mode === 'edit' ? (
     <>
       <Button onClick={() => override.mutate()} disabled={score === null || reason.trim().length < 3} loading={override.isPending}>
-        Түзетуді сақтау
+        {t('teacher.gr.saveFix')}
       </Button>
       <Button variant="ghost" size="sm" onClick={() => setMode('view')} disabled={busy}>
-        Болдырмау
+        {t('common.cancel')}
       </Button>
     </>
   ) : data ? (
     <>
       <Button onClick={() => confirm.mutate()} loading={confirm.isPending} disabled={busy}>
-        Растау
+        {t('auth.confirm')}
       </Button>
       <Button
         variant="secondary"
@@ -158,29 +162,29 @@ export default function GradeReview({
           setMode('edit');
         }}
       >
-        Бағаны өзгерту
+        {t('teacher.gr.change')}
       </Button>
     </>
   ) : null;
 
   return (
-    <BareScreen header={<TopBar back={back} backLabel="Артқа" title={title} />} footer={footer}>
+    <BareScreen header={<TopBar back={back} backLabel={t('common.back')} title={title} />} footer={footer}>
       <div className="flex flex-col gap-3 px-4 pb-5 pt-1.5">
         {detail.isLoading ? <LoadingBlock rows={3} /> : null}
         {detail.isError ? <ErrorNote error={detail.error} onRetry={() => detail.refetch()} /> : null}
         {data ? (
           <>
             <span className="text-[13px] text-bl-ink3">
-              {[meta, `${data.level}-деңгей`, FORMAT_TITLES[data.format] ?? data.format, reviewReasonTitle(data.review_reason)].filter(Boolean).join(' · ')}
+              {[meta, t('exam.levelN', { n: data.level }), FORMAT_TITLES[data.format] ?? data.format, reviewReasonTitle(data.review_reason)].filter(Boolean).join(' · ')}
             </span>
             <Question detail={data} />
             <Answer detail={data} />
 
             <section className="flex flex-col gap-2.5 rounded-2xl border border-bl-line bg-white px-4 py-3.5">
               <div className="flex items-center justify-between gap-2">
-                <h2 className="m-0 text-[15px] font-semibold">ЖИ бағасы</h2>
+                <h2 className="m-0 text-[15px] font-semibold">{t('teacher.aiGrade')}</h2>
                 <span className="text-[15px] font-bold">
-                  {data.original_score ?? '—'} / 4{data.original_score !== null ? ` · ${SCORE_LABEL[data.original_score] ?? ''}` : ''}
+                  {data.original_score ?? '—'} / 4{data.original_score !== null ? ` · ${scoreLabel(data.original_score)}` : ''}
                 </span>
               </div>
               {data.grade_reason ? <p className="m-0 text-sm leading-normal text-[#333333]">{data.grade_reason}</p> : null}
@@ -188,36 +192,36 @@ export default function GradeReview({
                 {data.evidence_quotes.length ? (
                   <span className="flex items-center gap-1.5 text-[13px] font-semibold text-bl-oktext">
                     <CheckIcon size={16} />
-                    {data.evidence_quotes.length} дәйексөз жауаптан табылды
+                    {t('teacher.gr.quotes', { n: data.evidence_quotes.length })}
                   </span>
                 ) : (
-                  <span className="text-[13px] font-semibold text-bl-warntext">Дәйексөз табылмады — мұқият тексеріңіз</span>
+                  <span className="text-[13px] font-semibold text-bl-warntext">{t('teacher.gr.noQuotes')}</span>
                 )}
                 {anchors.length ? (
                   <span className="text-[13px] leading-[1.45] text-bl-ink3">
-                    Рубрика: {anchors.map((a) => `${a.score} — ${a.text}`).join('; ')}
+                    {t('teacher.gr.rubric', { list: anchors.map((a) => `${a.score} — ${a.text}`).join('; ') })}
                   </span>
                 ) : null}
               </div>
             </section>
 
             {data.appeal_text ? (
-              <Panel title="Оқушы шағымы">
+              <Panel title={t('teacher.reason.appeal')}>
                 <p className="m-0 whitespace-pre-wrap text-[15px] leading-normal">{data.appeal_text}</p>
               </Panel>
             ) : null}
 
             {data.reference_text ? (
               <details className="rounded-2xl border border-bl-line bg-white px-4 py-3">
-                <summary className="min-h-6 cursor-pointer text-sm font-semibold">Оқулық үзіндісі</summary>
+                <summary className="min-h-6 cursor-pointer text-sm font-semibold">{t('teacher.gr.excerpt')}</summary>
                 <p className="mb-0 mt-2 whitespace-pre-wrap text-sm leading-relaxed text-bl-ink3">{data.reference_text}</p>
               </details>
             ) : null}
 
             {mode === 'edit' ? (
               <section className="flex flex-col gap-2.5 rounded-2xl border-2 border-bl-ink bg-white px-4 py-3.5">
-                <h2 className="m-0 text-[15px] font-semibold">Жаңа балл</h2>
-                <div role="group" aria-label="Жаңа балл" className="grid grid-cols-5 gap-1.5">
+                <h2 className="m-0 text-[15px] font-semibold">{t('teacher.gr.newScore')}</h2>
+                <div role="group" aria-label={t('teacher.gr.newScore')} className="grid grid-cols-5 gap-1.5">
                   {[0, 1, 2, 3, 4].map((n) => (
                     <button
                       key={n}
@@ -233,13 +237,13 @@ export default function GradeReview({
                     </button>
                   ))}
                 </div>
-                <Field label="Себебі (міндетті)" htmlFor={`reason-${gradeId}`}>
+                <Field label={t('teacher.gr.reasonReq')} htmlFor={`reason-${gradeId}`}>
                   <TextArea
                     id={`reason-${gradeId}`}
                     value={reason}
                     maxLength={1000}
                     onChange={(e) => setReason(e.target.value)}
-                    placeholder="Неге бағаны өзгерттіңіз?"
+                    placeholder={t('teacher.gr.reasonPh')}
                     className="min-h-[84px] resize-none bg-bl-bg"
                   />
                 </Field>
@@ -252,10 +256,10 @@ export default function GradeReview({
                 <CheckIcon size={20} className="flex-none" />
                 {done
                   ? done.edited
-                    ? `Баға ${done.result.effective_score}/4 болып түзетілді. Оқушыға хабарлама жіберіледі.`
-                    : `ЖИ бағасы расталды: ${done.result.effective_score}/4.`
-                  : 'Бұл баға бұрын расталған.'}
-                {done?.result.session_p != null ? ` Сессия нәтижесі: ${Math.round(done.result.session_p)}%.` : ''}
+                    ? t('teacher.gr.fixed', { s: done.result.effective_score })
+                    : t('teacher.gr.confirmed', { s: done.result.effective_score })
+                  : t('teacher.gr.already')}
+                {done?.result.session_p != null ? t('teacher.gr.sessionP', { p: Math.round(done.result.session_p) }) : ''}
               </div>
             ) : null}
           </>

@@ -6,11 +6,13 @@ import { ButtonLink, ErrorNote, LoadingBlock, StateCard } from '@/components/bl/
 import GradeReview from '@/components/teacher/GradeReview';
 import TeacherScreen from '@/components/teacher/TeacherScreen';
 import { useExaminerApi } from '@/lib/examiner-api';
+import { useT } from '@/i18n';
 import { useStudentNames } from '@/lib/teacher-ui';
 
 const PAGE = 50;
 
 export default function TeacherReviewPage() {
+  const { t } = useT();
   const api = useExaminerApi();
   const names = useStudentNames();
   const [index, setIndex] = useState(0);
@@ -27,15 +29,15 @@ export default function TeacherReviewPage() {
 
   if (queue.isLoading || queue.isError || !items.length || !item) {
     return (
-      <TeacherScreen title="Растау">
+      <TeacherScreen title={t('nav.review')}>
         {queue.isLoading ? <LoadingBlock rows={3} /> : null}
         {queue.isError ? <ErrorNote error={queue.error} onRetry={() => queue.refetch()} /> : null}
         {queue.data && (!items.length || !item) ? (
           <StateCard
             markTone="ok"
             mark="✓"
-            title={items.length ? 'Кезек аяқталды' : 'Кезек бос'}
-            text="Сыныптарыңыздағы оқушылардың сынып пәні бойынша барлық ЖИ бағасы расталған."
+            title={items.length ? t('teacher.rv.done') : t('teacher.rv.empty')}
+            text={t('teacher.rv.emptyText')}
           >
             {items.length ? (
               <ButtonLink
@@ -47,10 +49,10 @@ export default function TeacherReviewPage() {
                 variant="secondary"
                 size="md"
               >
-                Кезекті жаңарту
+                {t('teacher.rv.refresh')}
               </ButtonLink>
             ) : null}
-            <ButtonLink to="/teacher">Панельге оралу</ButtonLink>
+            <ButtonLink to="/teacher">{t('games.host.backPanel')}</ButtonLink>
           </StateCard>
         ) : null}
       </TeacherScreen>
@@ -62,10 +64,10 @@ export default function TeacherReviewPage() {
       key={item.grade_id}
       gradeId={item.grade_id}
       back="/teacher"
-      title={`Растау · ${index + 1} / ${Math.max(total, items.length)}`}
-      meta={names.get(item.student_id) ?? 'Оқушы'}
+      title={t('teacher.rv.title', { i: index + 1, n: Math.max(total, items.length) })}
+      meta={names.get(item.student_id) ?? t('role.student')}
       onNext={() => setIndex((i) => i + 1)}
-      nextLabel={index + 1 < items.length ? 'Келесі жауап' : 'Аяқтау'}
+      nextLabel={index + 1 < items.length ? t('teacher.nextAnswer') : t('exam.finish')}
     />
   );
 }

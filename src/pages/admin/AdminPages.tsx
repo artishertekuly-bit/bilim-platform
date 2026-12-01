@@ -15,29 +15,31 @@ import { useExaminerApi } from '@/lib/examiner-api';
 import { departmentKeys, moderationLessons, ownerUsers } from '@/lib/departments-api';
 import { LESSON_STATUS_TITLES, adminSetLessonStatus } from '@/lib/platform-api';
 import { formatDateTime } from '@/lib/teacher-ui';
+import { localizedRecord, useT } from '@/i18n';
 import { cn } from '@/lib/utils';
 
 type AssignableRole = 'student' | 'teacher' | 'parent';
-const ROLE_NAMES: Record<string, string> = {
-  student: 'Оқушы',
-  teacher: 'Мұғалім',
-  parent: 'Ата-ана',
-  head: 'Әкімші (басқарма)',
-  admin: 'Платформа иесі',
-};
+const ROLE_NAMES: Record<string, string> = localizedRecord({
+  student: 'role.student',
+  teacher: 'role.teacher',
+  parent: 'role.parent',
+  head: 'admin.headRole',
+  admin: 'role.admin',
+});
 
 function RoleSwitch({ userId, name, role, onDone }: { userId: string; name: string; role: string; onDone: (text: string) => void }) {
+  const { t } = useT();
   const queryClient = useQueryClient();
   const change = useMutation({
     mutationFn: (next: AssignableRole) => setUserRole(userId, next),
     onSuccess: async (_, next) => {
       await queryClient.invalidateQueries({ queryKey: ['departments', 'owner-users'] });
-      onDone(`${name}: рөлі «${ROLE_NAMES[next]}» болып өзгерді`);
+      onDone(t('admin.roleChanged', { name, role: ROLE_NAMES[next] }));
     },
   });
   return (
     <span className="inline-flex flex-col gap-1">
-      <div role="group" aria-label={`${name} рөлі`} className="inline-flex gap-0.5 rounded-[10px] bg-bl-soft p-[3px]">
+      <div role="group" aria-label={t('admin.roleOf', { name })} className="inline-flex gap-0.5 rounded-[10px] bg-bl-soft p-[3px]">
         {(['student', 'teacher', 'parent'] as AssignableRole[]).map((r) => (
           <button
             key={r}
@@ -56,7 +58,7 @@ function RoleSwitch({ userId, name, role, onDone }: { userId: string; name: stri
       </div>
       {change.isError ? (
         <span role="alert" className="text-xs font-semibold text-bl-danger">
-          {change.error instanceof Error ? change.error.message : 'Рөл өзгермеді.'}
+          {change.error instanceof Error ? change.error.message : t('admin.roleFailed')}
         </span>
       ) : null}
     </span>
@@ -64,6 +66,7 @@ function RoleSwitch({ userId, name, role, onDone }: { userId: string; name: stri
 }
 
 export function AdminUsersPage() {
+  const { t } = useT();
   const { user } = useAuth();
   const users = useQuery({ queryKey: departmentKeys.ownerUsers('', 'all'), queryFn: () => ownerUsers() });
   const [q, setQ] = useState('');
@@ -89,21 +92,21 @@ export function AdminUsersPage() {
     <AppShell>
       <Page wide>
         <div className="flex flex-wrap items-end justify-between gap-4">
-          <h1 className="m-0 text-[28px] font-bold tracking-[-0.02em] lg:text-[32px]">Пайдаланушылар мен рөлдер</h1>
+          <h1 className="m-0 text-[28px] font-bold tracking-[-0.02em] lg:text-[32px]">{t('admin.usersTitle')}</h1>
           <div className="flex flex-wrap gap-2">
             <label htmlFor="admin-q" className="sr-only">
-              Аты немесе email
+              {t('admin.searchLabel')}
             </label>
             <input
               id="admin-q"
               type="search"
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="Аты немесе email"
+              placeholder={t('admin.searchLabel')}
               className="box-border h-11 w-[260px] max-w-full rounded-xl border border-bl-field bg-white px-3.5 text-[15px] focus:outline focus:outline-2 focus:outline-offset-2 focus:outline-bl-ink"
             />
             <label htmlFor="admin-role" className="sr-only">
-              Рөл бойынша сүзу
+              {t('admin.filterRole')}
             </label>
             <select
               id="admin-role"
@@ -111,7 +114,7 @@ export function AdminUsersPage() {
               onChange={(e) => setFilter(e.target.value)}
               className="h-11 rounded-xl border border-bl-field bg-white px-3 text-[15px]"
             >
-              <option value="all">Барлық рөл</option>
+              <option value="all">{t('admin.allRoles')}</option>
               {Object.entries(ROLE_NAMES).map(([id, label]) => (
                 <option key={id} value={id}>
                   {label}
@@ -133,16 +136,16 @@ export function AdminUsersPage() {
               <thead>
                 <tr>
                   <th scope="col" className="border-b border-bl-line px-5 py-3.5 text-left text-[13px] font-semibold text-bl-ink2">
-                    Аты-жөні
+                    {t('settings.name')}
                   </th>
                   <th scope="col" className="border-b border-bl-line px-3 py-3.5 text-left text-[13px] font-semibold text-bl-ink2">
                     Email
                   </th>
                   <th scope="col" className="border-b border-bl-line px-3 py-3.5 text-left text-[13px] font-semibold text-bl-ink2">
-                    Тіркелді
+                    {t('admin.registered')}
                   </th>
                   <th scope="col" className="border-b border-bl-line px-5 py-3.5 text-left text-[13px] font-semibold text-bl-ink2">
-                    Рөл
+                    {t('admin.role')}
                   </th>
                 </tr>
               </thead>
@@ -151,15 +154,15 @@ export function AdminUsersPage() {
                   <tr key={u.user_id}>
                     <th scope="row" className="border-b border-bl-soft px-5 py-3 text-left font-semibold">
                       {u.full_name}
-                      {u.user_id === user?.id ? <span className="ml-2 text-xs font-medium text-bl-ink2">сіз</span> : null}
+                      {u.user_id === user?.id ? <span className="ml-2 text-xs font-medium text-bl-ink2">{t('games.youLc')}</span> : null}
                     </th>
                     <td className="break-all border-b border-bl-soft px-3 py-3 text-bl-ink3">{u.email}</td>
                     <td className="border-b border-bl-soft px-3 py-3 text-bl-ink3">{formatDateTime(u.created_at)}</td>
                     <td className="border-b border-bl-soft px-5 py-2">
                       {u.role === 'head' || u.role === 'admin' ? (
                         <span className="inline-flex flex-col gap-0.5">
-                          <Badge tone="dark">{u.role === 'head' ? 'Әкімші' : 'Платформа иесі'}</Badge>
-                          <span className="text-xs text-bl-ink2">{u.role === 'head' ? u.department ?? 'басқарма' : 'тек SQL арқылы'}</span>
+                          <Badge tone="dark">{u.role === 'head' ? t('role.head') : t('role.admin')}</Badge>
+                          <span className="text-xs text-bl-ink2">{u.role === 'head' ? u.department ?? t('admin.deptLc') : t('admin.sqlOnly')}</span>
                         </span>
                       ) : (
                         <span className="inline-flex flex-col gap-0.5">
@@ -172,18 +175,18 @@ export function AdminUsersPage() {
                 ))}
               </tbody>
             </table>
-            {!rows.length ? <p className="m-0 p-6 text-center text-sm text-bl-ink2">Ешкім табылмады</p> : null}
+            {!rows.length ? <p className="m-0 p-6 text-center text-sm text-bl-ink2">{t('admin.nobody')}</p> : null}
           </section>
         ) : null}
         <p className="m-0 text-[13px] leading-[1.45] text-bl-ink2">
-          Тіркелген адам оқушы не ата-ана болып ашылады. Мұғалімді әдетте басқарма әкімшісі растайды; мұнда рөлді қолмен де
-          беруге болады. Басқарма әкімшісі «Басқармалар» бетінде тағайындалады.
+          {t('admin.usersNote')}
         </p>
       </Page>
     </AppShell>
   );
 }
 export function AdminSubjectsPage() {
+  const { t } = useT();
   const queryClient = useQueryClient();
   const api = useExaminerApi();
   const subjects = useQuery({ queryKey: legacyKeys.subjects, queryFn: getSubjects });
@@ -213,7 +216,7 @@ export function AdminSubjectsPage() {
   return (
     <AppShell>
       <Page wide>
-        <PageTitle title="Пәндер мен оқулықтар" subtitle="Тьютор, Емтихан және Ойындар тек корпусы жүктелген оқулықпен жұмыс істейді." />
+        <PageTitle title={t('admin.subjectsTitle')} subtitle={t('admin.subjectsSub')} />
         {subjects.isLoading ? <LoadingBlock rows={4} /> : null}
         {subjects.isError ? <ErrorNote error={subjects.error} onRetry={() => subjects.refetch()} /> : null}
         {list.length ? (
@@ -225,16 +228,16 @@ export function AdminSubjectsPage() {
                   <span className="flex min-w-[220px] flex-1 flex-col gap-0.5">
                     <span className="text-base font-semibold">{s.name_kk}</span>
                     <span className="text-[13px] text-bl-ink2">
-                      {books.length ? books.map((b) => `${b.title} · ${b.grade}-сынып`).join(', ') : 'Оқулық жоқ'}
+                      {books.length ? books.map((b) => `${b.title} · ${t('teacher.gradeN', { n: b.grade })}`).join(', ') : t('admin.noBook')}
                     </span>
                   </span>
-                  <Badge tone={books.length ? 'good' : 'warn'}>{books.length ? 'Корпус жүктелген' : 'Корпус жоқ'}</Badge>
+                  <Badge tone={books.length ? 'good' : 'warn'}>{books.length ? t('admin.corpusLoaded') : t('admin.noCorpus')}</Badge>
                 </div>
               );
             })}
           </section>
         ) : subjects.data ? (
-          <EmptyNote>Әзірге пән жоқ.</EmptyNote>
+          <EmptyNote>{t('admin.noSubjects')}</EmptyNote>
         ) : null}
         <form
           onSubmit={(e) => {
@@ -245,7 +248,7 @@ export function AdminSubjectsPage() {
         >
           <div className="flex flex-col gap-1.5">
             <label htmlFor="new-subject" className="text-sm font-semibold">
-              Жаңа пән
+              {t('admin.newSubject')}
             </label>
             <input
               id="new-subject"
@@ -253,22 +256,23 @@ export function AdminSubjectsPage() {
               value={name}
               maxLength={80}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Биология"
+              placeholder={t('admin.subjectPh')}
               className="box-border h-11 w-[260px] max-w-full rounded-xl border border-bl-field bg-white px-3.5 text-[15px] focus:outline focus:outline-2 focus:outline-offset-2 focus:outline-bl-ink"
             />
           </div>
           <Button type="submit" size="sm" full={false} disabled={name.trim().length < 2} loading={add.isPending}>
-            Қосу
+            {t('admin.add')}
           </Button>
         </form>
         {add.isError ? <ErrorNote error={add.error} /> : null}
-        <p className="m-0 text-[13px] leading-[1.45] text-bl-ink2">Оқулық корпусын жүктеу — сервер жағындағы ingest құралы арқылы.</p>
+        <p className="m-0 text-[13px] leading-[1.45] text-bl-ink2">{t('admin.ingestNote')}</p>
       </Page>
     </AppShell>
   );
 }
 
 export function AdminLessonsPage() {
+  const { t } = useT();
   const { user } = useAuth();
   const isHead = user?.role === 'head';
   const queryClient = useQueryClient();
@@ -289,17 +293,17 @@ export function AdminLessonsPage() {
     <AppShell>
       <Page wide>
         <PageTitle
-          title="Сабақ модерациясы"
+          title={t('admin.modTitle')}
           subtitle={
             isHead
-              ? 'Тек басқармаңыздағы мұғалімдердің сабақтары. Жасырылған сабақ каталогтан кетеді, мұғалім себебін өз «Сабақтар» бетінде көреді.'
-              : 'Жасырылған сабақ каталогтан кетеді. Мұғалім себебін өз «Сабақтар» бетінде көреді.'
+              ? t('admin.modSubHead')
+              : t('admin.modSub')
           }
         />
         {lessons.isLoading ? <LoadingBlock rows={3} /> : null}
         {lessons.isError ? <ErrorNote error={lessons.error} onRetry={() => lessons.refetch()} /> : null}
         {set.isError ? <ErrorNote error={set.error} /> : null}
-        {lessons.data && !lessons.data.length ? <EmptyNote>Жарияланған не жасырылған сабақ жоқ.</EmptyNote> : null}
+        {lessons.data && !lessons.data.length ? <EmptyNote>{t('admin.modEmpty')}</EmptyNote> : null}
         <div className="flex flex-col gap-3">
           {lessons.data?.map((l) => (
             <section key={l.id} className="flex flex-col gap-2.5 rounded-[18px] border border-bl-line bg-white px-5 py-[18px]">
@@ -310,7 +314,7 @@ export function AdminLessonsPage() {
                   </Link>
                   <span className="text-[13px] text-bl-ink2">
                     {l.author_name} · {formatDateTime(l.updated_at)}
-                    {l.status === 'hidden' && l.feedback ? ` · себебі: ${l.feedback}` : ''}
+                    {l.status === 'hidden' && l.feedback ? t('admin.reasonSuffix', { text: l.feedback }) : ''}
                   </span>
                 </span>
                 <Badge tone={l.status === 'published' ? 'good' : 'warn'}>{LESSON_STATUS_TITLES[l.status]}</Badge>
@@ -318,7 +322,7 @@ export function AdminLessonsPage() {
               {editing === l.id ? (
                 <>
                   <label htmlFor={`reason-${l.id}`} className="text-sm font-semibold">
-                    Себебі (мұғалімге көрінеді)
+                    {t('admin.reasonLabel')}
                   </label>
                   <TextArea id={`reason-${l.id}`} value={reason} maxLength={1000} onChange={(e) => setReason(e.target.value)} className="min-h-20" />
                   <div className="flex gap-2">
@@ -329,10 +333,10 @@ export function AdminLessonsPage() {
                       loading={set.isPending}
                       onClick={() => set.mutate({ id: l.id, status: 'hidden', feedback: reason.trim() })}
                     >
-                      Жасыру
+                      {t('admin.hide')}
                     </Button>
                     <Button variant="secondary" size="sm" full={false} onClick={() => setEditing(null)} disabled={set.isPending}>
-                      Болдырмау
+                      {t('common.cancel')}
                     </Button>
                   </div>
                 </>
@@ -350,15 +354,14 @@ export function AdminLessonsPage() {
                     } else set.mutate({ id: l.id, status: 'published' });
                   }}
                 >
-                  {l.status === 'published' ? 'Жасыру' : 'Қайта ашу'}
+                  {l.status === 'published' ? t('admin.hide') : t('admin.reopen')}
                 </Button>
               )}
             </section>
           ))}
         </div>
         <Banner tone="info">
-          Мұғалім өз сабағын жобаға қайтарып, түзете алады, бірақ жасырылған сабақты тек модератор (басқарма әкімшісі не
-          платформа иесі) қайта ашады.
+          {t('admin.modNote')}
         </Banner>
       </Page>
     </AppShell>

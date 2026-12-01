@@ -4,9 +4,11 @@ import { useNavigate, useParams } from 'react-router-dom';
 
 import GradeReview from '@/components/teacher/GradeReview';
 import { useExaminerApi } from '@/lib/examiner-api';
+import { useT } from '@/i18n';
 import { useStudentNames } from '@/lib/teacher-ui';
 
 export default function TeacherGradePage() {
+  const { t } = useT();
   const { gradeId = '' } = useParams();
   const navigate = useNavigate();
   const api = useExaminerApi();
@@ -17,10 +19,10 @@ export default function TeacherGradePage() {
     <GradeReview
       gradeId={gradeId}
       back="/teacher/review"
-      title="Бағаны растау"
-      meta={detail.data ? names.get(detail.data.student_id) ?? 'Оқушы' : undefined}
+      title={t('teacher.confirmGrade')}
+      meta={detail.data ? names.get(detail.data.student_id) ?? t('role.student') : undefined}
       onNext={() => navigate('/teacher/review')}
-      nextLabel="Кезекке оралу"
+      nextLabel={t('teacher.backToQueue')}
     />
   );
 }

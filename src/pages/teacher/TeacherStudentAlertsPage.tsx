@@ -14,14 +14,16 @@ import { useExaminerApi } from '@/lib/examiner-api';
 import { ALERT_CATEGORY_TITLES, ALERT_SOURCE_TITLES, platformKeys, resolveAlert, studentAlerts, type AlertRow } from '@/lib/platform-api';
 import { formatDateTime } from '@/lib/teacher-ui';
 import { formatBlockedUntil, tutorKeys, useTutorApi } from '@/lib/tutor-api';
+import { localizedRecord, useT } from '@/i18n';
 
-const PRIVACY: Record<string, string> = {
-  examiner: 'Сізге тек ереже бұзылды деп белгіленген жауап көрсетіледі.',
-  tutor: 'Диалогтың қалған бөлігі оқушының өзінде ғана қалады.',
-  games: 'Ойындағы басқа мәтіндер көрсетілмейді.',
-};
+const PRIVACY: Record<string, string> = localizedRecord({
+  examiner: 'teacher.al.privacy.examiner',
+  tutor: 'teacher.al.privacy.tutor',
+  games: 'teacher.al.privacy.games',
+});
 
 function AlertCard({ alert, studentId }: { alert: AlertRow; studentId: string }) {
+  const { t } = useT();
   const examiner = useExaminerApi();
   const tutor = useTutorApi();
   const queryClient = useQueryClient();
@@ -41,7 +43,7 @@ function AlertCard({ alert, studentId }: { alert: AlertRow; studentId: string })
       await resolveAlert(alert.alert_id, 'resolved');
     },
     onSuccess: () => {
-      setDone(alert.source_system === 'tutor' ? 'Тьютор ашылды.' : 'Дабыл жабылды.');
+      setDone(alert.source_system === 'tutor' ? t('teacher.al.tutorOpened') : t('teacher.al.closed'));
       refresh();
     },
   });
@@ -59,10 +61,10 @@ function AlertCard({ alert, studentId }: { alert: AlertRow; studentId: string })
       setFpOpen(false);
       setDone(
         alert.source_system === 'tutor'
-          ? 'Диалог жабылды. Оны осы беттен кез келген уақытта аша аласыз.'
+          ? t('teacher.al.dialogBlocked')
           : alert.source_system === 'examiner'
-            ? 'Страйк жойылды, балл қайта есептелді.'
-            : 'Қате дабыл деп белгіленді.',
+            ? t('teacher.al.strikeRemoved')
+            : t('teacher.al.markedFalse'),
       );
       refresh();
     },
@@ -74,10 +76,10 @@ function AlertCard({ alert, studentId }: { alert: AlertRow; studentId: string })
   const category = ALERT_CATEGORY_TITLES[alert.category] ?? alert.category;
   const labels =
     alert.source_system === 'tutor'
-      ? ['Бұғатты қазір ашу', 'Мен ашқанша жабық тұрсын']
+      ? [t('teacher.al.unblockNow'), t('teacher.al.keepBlocked')]
       : alert.source_system === 'examiner'
-        ? ['Дабыл дұрыс, жабу', 'Қате дабыл: балды қалпына келтіру']
-        : ['Дабыл дұрыс, жабу', 'Қате дабыл'];
+        ? [t('teacher.al.validClose'), t('teacher.al.falseRestore')]
+        : [t('teacher.al.validClose'), t('teacher.al.false')];
 
   return (
     <section className="flex flex-col gap-3 rounded-2xl border-2 border-bl-ink bg-white p-4">
@@ -87,9 +89,9 @@ function AlertCard({ alert, studentId }: { alert: AlertRow; studentId: string })
         </h2>
         <span className="whitespace-nowrap text-[13px] text-bl-ink2">{formatDateTime(alert.created_at)}</span>
       </div>
-      {alert.severity === 'hard' ? <Badge tone="warn">Қатаң дабыл</Badge> : null}
+      {alert.severity === 'hard' ? <Badge tone="warn">{t('teacher.al.hard')}</Badge> : null}
       <div className="flex flex-col gap-1 rounded-xl bg-[#F1EFEA] px-3.5 py-3">
-        <span className="text-xs font-semibold text-bl-ink2">Белгіленген хабарлама</span>
+        <span className="text-xs font-semibold text-bl-ink2">{t('teacher.al.flagged')}</span>
         <span className="whitespace-pre-wrap text-[15px] leading-[1.45]">{alert.evidence_text}</span>
       </div>
       <span className="text-[13px] leading-[1.4] text-bl-ink2">{PRIVACY[alert.source_system] ?? PRIVACY.games}</span>
@@ -118,14 +120,14 @@ function AlertCard({ alert, studentId }: { alert: AlertRow; studentId: string })
       <Sheet
         open={fpOpen}
         onClose={() => setFpOpen(false)}
-        title="Қате дабыл"
+        title={t('teacher.al.false')}
         description={
           alert.source_system === 'examiner'
-            ? 'Страйк жойылады, тапсырманың балы қалпына келеді. Бастапқы жазба журналда сақталады.'
-            : 'Дабыл қате деп белгіленеді.'
+            ? t('teacher.al.falseExamText')
+            : t('teacher.al.falseText')
         }
       >
-        <Field label="Себебі" htmlFor={`fp-${alert.alert_id}`} hint={alert.source_system === 'examiner' ? 'Міндетті, кемінде 3 таңба' : undefined}>
+        <Field label={t('teacher.reason')} htmlFor={`fp-${alert.alert_id}`} hint={alert.source_system === 'examiner' ? t('teacher.al.reasonHint') : undefined}>
           <TextArea
             id={`fp-${alert.alert_id}`}
             value={reason}
@@ -139,10 +141,10 @@ function AlertCard({ alert, studentId }: { alert: AlertRow; studentId: string })
           loading={secondary.isPending}
           disabled={alert.source_system === 'examiner' && reason.trim().length < 3}
         >
-          {alert.source_system === 'examiner' ? 'Балды қалпына келтіру' : 'Қате деп белгілеу'}
+          {alert.source_system === 'examiner' ? t('teacher.al.restore') : t('teacher.al.markFalse')}
         </Button>
         <Button variant="secondary" size="md" onClick={() => setFpOpen(false)} disabled={secondary.isPending}>
-          Болдырмау
+          {t('common.cancel')}
         </Button>
       </Sheet>
     </section>
@@ -150,6 +152,7 @@ function AlertCard({ alert, studentId }: { alert: AlertRow; studentId: string })
 }
 
 function TutorState({ studentId }: { studentId: string }) {
+  const { t } = useT();
   const api = useTutorApi();
   const queryClient = useQueryClient();
   const state = useQuery({ queryKey: tutorKeys.block(studentId), queryFn: () => api.teacherBlockState(studentId) });
@@ -161,22 +164,22 @@ function TutorState({ studentId }: { studentId: string }) {
   return (
     <div className="flex items-center gap-3 rounded-2xl border border-bl-line bg-white px-4 py-3.5">
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="text-[15px] font-semibold">Тьютор</span>
+        <span className="text-[15px] font-semibold">{t('nav.tutor')}</span>
         <span className="text-[13px] text-bl-ink2">
           {reason === 'teacher'
-            ? 'Сіз ашқанша жабық'
+            ? t('teacher.al.blockedManual')
             : reason === 'cooldown'
-              ? `Уақытша жабық, ${formatBlockedUntil(state.data.blocked_until)}-де өзі ашылады`
-              : 'Ашық'}
+              ? t('teacher.al.blockedUntil', { time: formatBlockedUntil(state.data.blocked_until) })
+              : t('teacher.al.open')}
         </span>
       </span>
       {reason ? (
         <Button size="sm" full={false} onClick={() => unblock.mutate()} loading={unblock.isPending}>
-          Ашу
+          {t('exam.open')}
         </Button>
       ) : (
         <Button variant="secondary" size="sm" full={false} onClick={() => lock.mutate()} loading={lock.isPending}>
-          Жабу
+          {t('common.close')}
         </Button>
       )}
     </div>
@@ -184,6 +187,7 @@ function TutorState({ studentId }: { studentId: string }) {
 }
 
 export default function TeacherStudentAlertsPage() {
+  const { t } = useT();
   const { studentId = '' } = useParams();
   const navigate = useNavigate();
   const api = useExaminerApi();
@@ -214,11 +218,11 @@ export default function TeacherStudentAlertsPage() {
   const closed = alerts.data?.filter((a) => a.status !== 'open') ?? [];
 
   return (
-    <TeacherScreen title="Оқушы" back="/teacher" backLabel="Панельге оралу">
+    <TeacherScreen title={t('role.student')} back="/teacher" backLabel={t('games.host.backPanel')}>
       <div className="flex items-center gap-3.5">
         <Avatar name={entry?.full_name} url={entry?.avatar_url} size="md" />
         <span className="flex min-w-0 flex-col gap-0.5">
-          <span className="truncate text-xl font-bold">{entry?.full_name ?? 'Оқушы'}</span>
+          <span className="truncate text-xl font-bold">{entry?.full_name ?? t('role.student')}</span>
           {cls ? (
             <span className="text-sm text-bl-ink2">
               {cls.title} · {cls.subject}
@@ -232,31 +236,31 @@ export default function TeacherStudentAlertsPage() {
       {open.map((a) => (
         <AlertCard key={a.alert_id} alert={a} studentId={studentId} />
       ))}
-      {alerts.data && !open.length ? <Banner tone="info">Ашық дабыл жоқ.</Banner> : null}
+      {alerts.data && !open.length ? <Banner tone="info">{t('teacher.al.none')}</Banner> : null}
 
       <TutorState studentId={studentId} />
 
       {profile ? (
         <section className="flex flex-col gap-2.5 rounded-2xl border border-bl-line bg-white p-3.5">
-          <span className="text-base font-semibold">Емтихан · {profile.subject.title}</span>
+          <span className="text-base font-semibold">{t('nav.exam')} · {profile.subject.title}</span>
           <LevelGrid levels={profile.levels} />
-          <span className="text-[13px] text-bl-ink2">Тек сыныптың пәні бойынша. Тьютор диалогтары көрінбейді.</span>
+          <span className="text-[13px] text-bl-ink2">{t('teacher.al.examNote')}</span>
         </section>
       ) : null}
 
       <ListGroup>
-        <ListRow onClick={() => navigate('/chat', { state: { with: studentId } })}>Оқушыға жазу</ListRow>
-        <ListRow onClick={() => navigate('/chat', { state: { filter: 'parent' } })}>Ата-анасына жазу</ListRow>
+        <ListRow onClick={() => navigate('/chat', { state: { with: studentId } })}>{t('teacher.al.writeStudent')}</ListRow>
+        <ListRow onClick={() => navigate('/chat', { state: { filter: 'parent' } })}>{t('teacher.al.writeParent')}</ListRow>
         {cls ? (
           <ListRow danger onClick={() => setConfirmRemove(true)}>
-            Сыныптан шығару
+            {t('teacher.removeFromClass')}
           </ListRow>
         ) : null}
       </ListGroup>
       {remove.isError ? <ErrorNote error={remove.error} /> : null}
 
       {closed.length ? (
-        <Section label="Жабылған дабылдар">
+        <Section label={t('teacher.al.closedList')}>
           <ListGroup>
             {closed.map((a) => (
               <div key={a.alert_id} className="flex flex-col gap-0.5 px-4 py-3">
@@ -264,7 +268,7 @@ export default function TeacherStudentAlertsPage() {
                   {ALERT_SOURCE_TITLES[a.source_system] ?? a.source_system} · {ALERT_CATEGORY_TITLES[a.category] ?? a.category}
                 </span>
                 <span className="text-[13px] text-bl-ink2">
-                  {a.status === 'false_positive' ? 'Қате дабыл' : 'Шешілді'} · {formatDateTime(a.resolved_at ?? a.created_at)}
+                  {a.status === 'false_positive' ? t('teacher.al.false') : t('teacher.al.resolved')} · {formatDateTime(a.resolved_at ?? a.created_at)}
                 </span>
               </div>
             ))}
@@ -274,7 +278,7 @@ export default function TeacherStudentAlertsPage() {
 
       {!entry && roster.data ? (
         <ButtonLink to="/teacher" variant="secondary" size="md">
-          Панельге оралу
+          {t('games.host.backPanel')}
         </ButtonLink>
       ) : null}
 
@@ -282,9 +286,9 @@ export default function TeacherStudentAlertsPage() {
         open={confirmRemove}
         onClose={() => setConfirmRemove(false)}
         primary="confirm"
-        title="Оқушыны шығарасыз ба?"
-        description={`${entry?.full_name ?? 'Оқушы'} сыныптан шығады. Сіз оның нәтижесін көрмейсіз, чат жабылады. Оқушы кодпен қайта қосыла алады.`}
-        confirmLabel="Шығару"
+        title={t('teacher.removeQ')}
+        description={t('teacher.removeText', { name: entry?.full_name ?? t('role.student') })}
+        confirmLabel={t('teacher.remove')}
         busy={remove.isPending}
         onConfirm={() => remove.mutate()}
       />

@@ -25,6 +25,7 @@ import {
   percent,
 } from '@/lib/departments-api';
 import { formatDateTime } from '@/lib/teacher-ui';
+import { tr, useT } from '@/i18n';
 import { cn } from '@/lib/utils';
 
 const inputCls =
@@ -52,13 +53,14 @@ function Toast({ text }: { text: string | null }) {
 }
 
 function CodeBox({ code, onRotate, rotating, big }: { code: string; onRotate: () => void; rotating: boolean; big?: boolean }) {
+  const { t } = useT();
   const [copied, setCopied] = useState(false);
   return (
     <div className={cn('flex flex-wrap items-center justify-between gap-3', !big && 'rounded-[14px] bg-bl-bg px-3.5 py-3')}>
       <span className="flex flex-col gap-0.5">
-        {!big ? <span className="text-[13px] font-semibold text-bl-ink2">Мұғалімдерге арналған код</span> : null}
+        {!big ? <span className="text-[13px] font-semibold text-bl-ink2">{t('org.codeForTeachers')}</span> : null}
         <span
-          aria-label={`Басқарма коды: ${code.split('').join(' ')}`}
+          aria-label={t('org.codeAria', { code: code.split('').join(' ') })}
           className={cn('font-bold tabular-nums', big ? 'text-[34px] tracking-[0.18em]' : 'text-[22px] tracking-[0.16em]')}
         >
           {code}
@@ -76,11 +78,11 @@ function CodeBox({ code, onRotate, rotating, big }: { code: string; onRotate: ()
               });
             }}
           >
-            {copied ? 'Көшірілді' : 'Көшіру'}
+            {copied ? t('org.copied') : t('org.copy')}
           </Button>
         ) : null}
         <Button variant="secondary" size="sm" full={false} loading={rotating} onClick={onRotate}>
-          Жаңа код
+          {t('org.newCode')}
         </Button>
       </span>
     </div>
@@ -90,6 +92,7 @@ function CodeBox({ code, onRotate, rotating, big }: { code: string; onRotate: ()
 /* ═════════════════════════ Платформа иесі: басқармалар ═════════════════════════ */
 
 export function OwnerDepartmentsPage() {
+  const { t } = useT();
   const queryClient = useQueryClient();
   const list = useQuery({ queryKey: departmentKeys.owner, queryFn: ownerDepartments });
   const [selected, setSelected] = useState<string | null>(null);
@@ -115,7 +118,7 @@ export function OwnerDepartmentsPage() {
   const create = useMutation({
     mutationFn: () => ownerCreateDepartment(name, region),
     onSuccess: async (d) => {
-      setToast(`${name.trim()} ашылды. Коды: ${d.join_code}`);
+      setToast(t('org.created', { name: name.trim(), code: d.join_code }));
       setName('');
       setRegion('');
       setSelected(d.department_id);
@@ -125,14 +128,14 @@ export function OwnerDepartmentsPage() {
   const rotate = useMutation({
     mutationFn: (id: string) => ownerRotateDepartmentCode(id),
     onSuccess: async () => {
-      setToast('Жаңа код шықты. Ескі код енді жарамайды.');
+      setToast(tr('org.codeRotated'));
       await refresh();
     },
   });
   const appoint = useMutation({
     mutationFn: (id: string) => ownerAppointHead(id, email),
     onSuccess: async (h) => {
-      setToast(`${h.full_name} — ${sel?.name ?? 'басқарма'} әкімшісі`);
+      setToast(t('org.headAssigned', { name: h.full_name, dept: sel?.name ?? t('admin.deptLc') }));
       setEmail('');
       await refresh();
     },
@@ -140,7 +143,7 @@ export function OwnerDepartmentsPage() {
   const removeHead = useMutation({
     mutationFn: ({ id, userId }: { id: string; userId: string }) => ownerRemoveHead(id, userId),
     onSuccess: async () => {
-      setToast(`${removing?.name ?? 'Басшы'} басшылықтан алынды, рөлі — оқушы`);
+      setToast(t('org.headRemoved', { name: removing?.name ?? t('org.head') }));
       setRemoving(null);
       await refresh();
     },
@@ -153,17 +156,17 @@ export function OwnerDepartmentsPage() {
     <AppShell>
       <Page wide>
         <PageTitle
-          title="Білім басқармалары"
-          subtitle="Әр басқарманың әкімшісі (басшысы) тек өз мұғалімдері мен солардың оқушыларын көреді."
+          title={t('org.title')}
+          subtitle={t('org.subtitle')}
         />
         <Toast text={toast} />
         {list.isLoading ? <LoadingBlock rows={3} /> : null}
         {list.isError ? <ErrorNote error={list.error} onRetry={() => list.refetch()} /> : null}
-        {list.data && !departments.length ? <EmptyNote>Әзірге басқарма жоқ. Төменнен біріншісін ашыңыз.</EmptyNote> : null}
+        {list.data && !departments.length ? <EmptyNote>{t('org.empty')}</EmptyNote> : null}
 
         {sel ? (
           <div className="flex flex-wrap items-start gap-4">
-            <section aria-label="Басқармалар тізімі" className="min-w-0 flex-[1_1_360px] overflow-hidden rounded-[18px] border border-bl-line bg-white">
+            <section aria-label={t('org.list')} className="min-w-0 flex-[1_1_360px] overflow-hidden rounded-[18px] border border-bl-line bg-white">
               {departments.map((d) => {
                 const on = d.department_id === sel.department_id;
                 return (
@@ -180,11 +183,11 @@ export function OwnerDepartmentsPage() {
                     <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                       <span className="text-base font-semibold">{d.name}</span>
                       <span className="text-[13px] text-bl-ink2">
-                        {d.heads ? `Басшы: ${d.heads}` : 'Басшы жоқ'} · {d.teacher_count} мұғалім · {d.student_count} оқушы
+                        {d.heads ? t('org.headIs', { names: d.heads }) : t('org.noHead')} · {t('org.nTeachers', { n: d.teacher_count })} · {t('teacher.nStudents', { n: d.student_count })}
                       </span>
                     </span>
                     <Badge tone={d.pending_count ? 'warn' : d.heads ? 'good' : 'neutral'}>
-                      {d.pending_count ? `${d.pending_count} өтінім` : d.heads ? 'Белсенді' : 'Басшы керек'}
+                      {d.pending_count ? t('org.nRequests', { n: d.pending_count }) : d.heads ? t('org.active') : t('org.needHead')}
                     </Badge>
                   </button>
                 );
@@ -200,7 +203,7 @@ export function OwnerDepartmentsPage() {
               {rotate.isError ? <ErrorNote error={rotate.error} /> : null}
 
               <div className="flex flex-col gap-2">
-                <h3 className="m-0 text-[15px] font-bold">Әкімші (басшы)</h3>
+                <h3 className="m-0 text-[15px] font-bold">{t('org.adminHead')}</h3>
                 {members.isLoading ? <LoadingBlock rows={1} /> : null}
                 {heads.map((h) => (
                   <div key={h.user_id} className="flex items-center gap-3 py-1.5">
@@ -215,11 +218,11 @@ export function OwnerDepartmentsPage() {
                       className="h-9 text-[13px] text-bl-danger"
                       onClick={() => setRemoving({ id: h.user_id, name: h.full_name })}
                     >
-                      Алып тастау
+                      {t('org.removeHead')}
                     </Button>
                   </div>
                 ))}
-                {members.data && !heads.length ? <p className="m-0 text-sm text-bl-ink2">Басшы тағайындалмаған.</p> : null}
+                {members.data && !heads.length ? <p className="m-0 text-sm text-bl-ink2">{t('org.noHeadAssigned')}</p> : null}
                 <form
                   className="flex flex-col gap-2"
                   onSubmit={(e) => {
@@ -228,7 +231,7 @@ export function OwnerDepartmentsPage() {
                   }}
                 >
                   <label htmlFor="head-email" className="text-sm font-semibold">
-                    Басшыны email бойынша тағайындау
+                    {t('org.assignByEmail')}
                   </label>
                   <div className="flex flex-wrap gap-2">
                     <input
@@ -241,19 +244,19 @@ export function OwnerDepartmentsPage() {
                       className={cn(inputCls, 'min-w-0 flex-[1_1_200px]')}
                     />
                     <Button type="submit" size="sm" full={false} className="h-11" disabled={!emailOk} loading={appoint.isPending}>
-                      Тағайындау
+                      {t('org.assign')}
                     </Button>
                   </div>
                   <p className="m-0 text-[13px] leading-[1.45] text-bl-ink2">
-                    Адам алдымен тіркелуі керек. Сыныбы бар мұғалімді басшы етуге болмайды.
+                    {t('org.assignNote')}
                   </p>
                   {appoint.isError ? <ErrorNote error={appoint.error} /> : null}
                 </form>
               </div>
               <div className="flex gap-4 text-sm text-bl-ink3">
-                <span>{sel.teacher_count} мұғалім</span>
-                <span>{sel.student_count} оқушы</span>
-                {sel.pending_count ? <span>{sel.pending_count} өтінім күтіп тұр</span> : null}
+                <span>{t('org.nTeachers', { n: sel.teacher_count })}</span>
+                <span>{t('teacher.nStudents', { n: sel.student_count })}</span>
+                {sel.pending_count ? <span>{t('org.nPending', { n: sel.pending_count })}</span> : null}
               </div>
             </section>
           </div>
@@ -268,7 +271,7 @@ export function OwnerDepartmentsPage() {
         >
           <div className="flex flex-col gap-1.5">
             <label htmlFor="dept-name" className="text-sm font-semibold">
-              Жаңа басқарма
+              {t('org.new')}
             </label>
             <input
               id="dept-name"
@@ -276,13 +279,13 @@ export function OwnerDepartmentsPage() {
               maxLength={160}
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Талғар аудандық білім бөлімі"
+              placeholder={t('org.namePh')}
               className={cn(inputCls, 'w-[320px] max-w-full')}
             />
           </div>
           <div className="flex flex-col gap-1.5">
             <label htmlFor="dept-region" className="text-sm font-semibold">
-              Өңір
+              {t('org.region')}
             </label>
             <input
               id="dept-region"
@@ -290,12 +293,12 @@ export function OwnerDepartmentsPage() {
               maxLength={120}
               value={region}
               onChange={(e) => setRegion(e.target.value)}
-              placeholder="Алматы облысы"
+              placeholder={t('org.regionPh')}
               className={cn(inputCls, 'w-[220px] max-w-full')}
             />
           </div>
           <Button type="submit" size="sm" full={false} className="h-11" disabled={name.trim().length < 3} loading={create.isPending}>
-            Ашу
+            {t('exam.open')}
           </Button>
         </form>
         {create.isError ? <ErrorNote error={create.error} /> : null}
@@ -303,9 +306,9 @@ export function OwnerDepartmentsPage() {
         <ConfirmSheet
           open={!!removing}
           onClose={() => setRemoving(null)}
-          title="Басшыны алып тастайсыз ба?"
-          description={`${removing?.name ?? ''} басқарманы енді көрмейді, рөлі оқушыға ауысады. Мұғалімдер мен оқушылар басқармада қалады.`}
-          confirmLabel="Алып тастау"
+          title={t('org.removeHeadQ')}
+          description={t('org.removeHeadText', { name: removing?.name ?? '' })}
+          confirmLabel={t('org.removeHead')}
           busy={removeHead.isPending}
           onConfirm={() => sel && removing && removeHead.mutate({ id: sel.department_id, userId: removing.id })}
         />
@@ -334,43 +337,45 @@ function usePendingActions(setToast: (text: string) => void) {
       queryClient.invalidateQueries({ queryKey: departmentKeys.overview }),
     ]);
   const approve = useMutation({
-    mutationFn: (t: HeadTeacher) => headApproveTeacher(t.user_id),
-    onSuccess: async (_, t) => {
-      setToast(`${t.full_name} мұғалім ретінде басқармаға қосылды`);
+    mutationFn: (tc: HeadTeacher) => headApproveTeacher(tc.user_id),
+    onSuccess: async (_, tc) => {
+      setToast(tr('org.approved', { name: tc.full_name }));
       await refresh();
     },
   });
   const decline = useMutation({
-    mutationFn: (t: HeadTeacher) => headDeclineTeacher(t.user_id),
-    onSuccess: async (_, t) => {
-      setToast(`${t.full_name} өтінімі қабылданбады`);
+    mutationFn: (tc: HeadTeacher) => headDeclineTeacher(tc.user_id),
+    onSuccess: async (_, tc) => {
+      setToast(tr('org.declined', { name: tc.full_name }));
       await refresh();
     },
   });
   return { approve, decline };
 }
 
-function PendingRow({ t, actions }: { t: HeadTeacher; actions: ReturnType<typeof usePendingActions> }) {
+function PendingRow({ tc, actions }: { tc: HeadTeacher; actions: ReturnType<typeof usePendingActions> }) {
+  const { t } = useT();
   const busy = actions.approve.isPending || actions.decline.isPending;
   return (
     <div className="flex flex-wrap items-center gap-3 border-t border-bl-soft py-3">
       <span className="flex min-w-[200px] flex-1 flex-col gap-0.5">
-        <span className="text-base font-semibold">{t.full_name}</span>
+        <span className="text-base font-semibold">{tc.full_name}</span>
         <span className="break-all text-[13px] text-bl-ink2">
-          {t.email} · {formatDateTime(t.requested_at)}
+          {tc.email} · {formatDateTime(tc.requested_at)}
         </span>
       </span>
-      <Button variant="secondary" size="sm" full={false} className="h-10" disabled={busy} onClick={() => actions.decline.mutate(t)}>
-        Қабылдамау
+      <Button variant="secondary" size="sm" full={false} className="h-10" disabled={busy} onClick={() => actions.decline.mutate(tc)}>
+        {t('org.decline')}
       </Button>
-      <Button size="sm" full={false} className="h-10" disabled={busy} onClick={() => actions.approve.mutate(t)}>
-        Растау
+      <Button size="sm" full={false} className="h-10" disabled={busy} onClick={() => actions.approve.mutate(tc)}>
+        {t('auth.confirm')}
       </Button>
     </div>
   );
 }
 
 export function HeadHomePage() {
+  const { t } = useT();
   const queryClient = useQueryClient();
   const overview = useQuery({ queryKey: departmentKeys.overview, queryFn: headOverview });
   const teachers = useQuery({ queryKey: departmentKeys.teachers, queryFn: headTeachers });
@@ -379,11 +384,11 @@ export function HeadHomePage() {
   const rotate = useMutation({
     mutationFn: headRotateCode,
     onSuccess: async () => {
-      setToast('Жаңа код шықты. Ескі код енді жарамайды.');
+      setToast(tr('org.codeRotated'));
       await queryClient.invalidateQueries({ queryKey: departmentKeys.overview });
     },
   });
-  const pending = (teachers.data ?? []).filter((t) => t.status === 'pending');
+  const pending = (teachers.data ?? []).filter((tc) => tc.status === 'pending');
   const o = overview.data;
 
   return (
@@ -395,35 +400,34 @@ export function HeadHomePage() {
           <>
             <PageTitle
               title={o.name}
-              subtitle={`${o.region ? `${o.region} · ` : ''}сіз тек осы басқармадағы мұғалімдер мен олардың оқушыларын көресіз`}
+              subtitle={`${o.region ? `${o.region} · ` : ''}${t('org.headSub')}`}
             />
             <Toast text={toast} />
             <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3">
               <StatCard
-                label="Мұғалім"
+                label={t('org.statTeachers')}
                 value={String(o.teacher_count)}
-                hint={o.pending_count ? `${o.pending_count} өтінім күтіп тұр` : 'бәрі расталған'}
+                hint={o.pending_count ? t('org.nPending', { n: o.pending_count }) : t('org.allConfirmed')}
               />
-              <StatCard label="Оқушы" value={String(o.student_count)} hint={`${o.class_count} сыныпта`} />
-              <StatCard label="7 күндегі сессия" value={String(o.sessions_7d)} hint="аяқталған емтихан" />
-              <StatCard label="Орташа нәтиже" value={percent(o.avg_p_7d)} hint="соңғы 7 күн" />
+              <StatCard label={t('org.statStudents')} value={String(o.student_count)} hint={t('org.inClasses', { n: o.class_count })} />
+              <StatCard label={t('org.sessions7')} value={String(o.sessions_7d)} hint={t('org.finishedExams')} />
+              <StatCard label={t('org.avg')} value={percent(o.avg_p_7d)} hint={t('org.last7')} />
             </div>
             <div className="flex flex-wrap items-stretch gap-4">
               <section className="flex min-w-0 flex-[1_1_320px] flex-col gap-3 rounded-[18px] border border-bl-line bg-white p-5">
-                <h2 className="m-0 text-lg font-bold">Басқарма коды</h2>
+                <h2 className="m-0 text-lg font-bold">{t('dept.code')}</h2>
                 <CodeBox code={o.join_code} big rotating={rotate.isPending} onRotate={() => rotate.mutate()} />
                 <p className="m-0 text-sm leading-[1.45] text-bl-ink3">
-                  Мұғалім кодты «Баптаулар → Басқарма» бетінде енгізеді. Сіз растағанда ғана ол басқармаға кіреді және мұғалім
-                  рөлін алады.
+                  {t('org.codeNote')}
                 </p>
                 {rotate.isError ? <ErrorNote error={rotate.error} /> : null}
               </section>
               <section className="flex min-w-0 flex-[2_1_420px] flex-col gap-1 rounded-[18px] border border-bl-line bg-white p-5">
-                <h2 className="m-0 mb-2 text-lg font-bold">Растауды күтіп тұр</h2>
+                <h2 className="m-0 mb-2 text-lg font-bold">{t('org.pending')}</h2>
                 {teachers.isLoading ? <LoadingBlock rows={2} /> : null}
-                {teachers.data && !pending.length ? <p className="m-0 text-sm text-bl-ink2">Жаңа өтінім жоқ.</p> : null}
-                {pending.map((t) => (
-                  <PendingRow key={t.user_id} t={t} actions={actions} />
+                {teachers.data && !pending.length ? <p className="m-0 text-sm text-bl-ink2">{t('org.noRequests')}</p> : null}
+                {pending.map((tc) => (
+                  <PendingRow key={tc.user_id} tc={tc} actions={actions} />
                 ))}
                 {actions.approve.isError ? <ErrorNote error={actions.approve.error} /> : null}
                 {actions.decline.isError ? <ErrorNote error={actions.decline.error} /> : null}
@@ -437,15 +441,16 @@ export function HeadHomePage() {
 }
 
 export function HeadTeachersPage() {
+  const { t } = useT();
   const queryClient = useQueryClient();
   const teachers = useQuery({ queryKey: departmentKeys.teachers, queryFn: headTeachers });
   const [toast, setToast] = useToast();
   const actions = usePendingActions(setToast);
   const [removing, setRemoving] = useState<HeadTeacher | null>(null);
   const remove = useMutation({
-    mutationFn: (t: HeadTeacher) => headRemoveTeacher(t.user_id),
-    onSuccess: async (_, t) => {
-      setToast(`${t.full_name} басқармадан шығарылды`);
+    mutationFn: (tc: HeadTeacher) => headRemoveTeacher(tc.user_id),
+    onSuccess: async (_, tc) => {
+      setToast(t('org.removed', { name: tc.full_name }));
       setRemoving(null);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: departmentKeys.teachers }),
@@ -453,21 +458,21 @@ export function HeadTeachersPage() {
       ]);
     },
   });
-  const active = (teachers.data ?? []).filter((t) => t.status === 'active');
-  const pending = (teachers.data ?? []).filter((t) => t.status === 'pending');
+  const active = (teachers.data ?? []).filter((tc) => tc.status === 'active');
+  const pending = (teachers.data ?? []).filter((tc) => tc.status === 'pending');
 
   return (
     <AppShell>
       <Page wide>
-        <PageTitle title="Мұғалімдер" right={<CountBadge count={pending.length} />} />
+        <PageTitle title={t('nav.teachers')} right={<CountBadge count={pending.length} />} />
         <Toast text={toast} />
         {teachers.isLoading ? <LoadingBlock rows={4} /> : null}
         {teachers.isError ? <ErrorNote error={teachers.error} onRetry={() => teachers.refetch()} /> : null}
         {pending.length ? (
           <section className="flex flex-col gap-1 rounded-[18px] border border-bl-line bg-white p-5">
-            <h2 className="m-0 mb-2 text-lg font-bold">Растауды күтіп тұр</h2>
-            {pending.map((t) => (
-              <PendingRow key={t.user_id} t={t} actions={actions} />
+            <h2 className="m-0 mb-2 text-lg font-bold">{t('org.pending')}</h2>
+            {pending.map((tc) => (
+              <PendingRow key={tc.user_id} tc={tc} actions={actions} />
             ))}
           </section>
         ) : null}
@@ -478,40 +483,40 @@ export function HeadTeachersPage() {
                 <thead>
                   <tr>
                     <th scope="col" className={cn(thCls, 'px-5')}>
-                      Аты-жөні
+                      {t('settings.name')}
                     </th>
                     <th scope="col" className={thCls}>
                       Email
                     </th>
                     <th scope="col" className={cn(thCls, 'text-right')}>
-                      Сынып
+                      {t('teacher.class')}
                     </th>
                     <th scope="col" className={cn(thCls, 'text-right')}>
-                      Оқушы
+                      {t('org.statStudents')}
                     </th>
                     <th scope="col" className={cn(thCls, 'px-5')}>
-                      <span className="sr-only">Әрекет</span>
+                      <span className="sr-only">{t('org.action')}</span>
                     </th>
                   </tr>
                 </thead>
                 <tbody>
-                  {active.map((t) => (
-                    <tr key={t.user_id}>
+                  {active.map((tc) => (
+                    <tr key={tc.user_id}>
                       <th scope="row" className="border-b border-bl-soft px-5 py-3 text-left font-semibold">
-                        {t.full_name}
+                        {tc.full_name}
                       </th>
-                      <td className={cn(tdCls, 'break-all')}>{t.email}</td>
-                      <td className={cn(tdCls, 'text-right tabular-nums text-bl-ink')}>{t.class_count}</td>
-                      <td className={cn(tdCls, 'text-right tabular-nums text-bl-ink')}>{t.student_count}</td>
+                      <td className={cn(tdCls, 'break-all')}>{tc.email}</td>
+                      <td className={cn(tdCls, 'text-right tabular-nums text-bl-ink')}>{tc.class_count}</td>
+                      <td className={cn(tdCls, 'text-right tabular-nums text-bl-ink')}>{tc.student_count}</td>
                       <td className="border-b border-bl-soft px-5 py-2 text-right">
                         <Button
                           variant="secondary"
                           size="sm"
                           full={false}
                           className="h-9 text-[13px] text-bl-danger"
-                          onClick={() => setRemoving(t)}
+                          onClick={() => setRemoving(tc)}
                         >
-                          Басқармадан шығару
+                          {t('org.remove')}
                         </Button>
                       </td>
                     </tr>
@@ -520,18 +525,18 @@ export function HeadTeachersPage() {
               </table>
             </section>
           ) : (
-            <EmptyNote>Әзірге расталған мұғалім жоқ. Басқарма кодын мұғалімдерге беріңіз.</EmptyNote>
+            <EmptyNote>{t('org.noTeachers')}</EmptyNote>
           )
         ) : null}
         <p className="m-0 text-[13px] leading-[1.45] text-bl-ink2">
-          Шығарылған мұғалімнің рөлі мен сыныптары сақталады, бірақ олар басқарма тізімінен кетеді.
+          {t('org.removeNote')}
         </p>
         <ConfirmSheet
           open={!!removing}
           onClose={() => setRemoving(null)}
-          title="Мұғалімді басқармадан шығарасыз ба?"
-          description={`${removing?.full_name ?? ''} және оның оқушылары енді сізге көрінбейді.`}
-          confirmLabel="Шығару"
+          title={t('org.removeQ')}
+          description={t('org.removeText', { name: removing?.full_name ?? '' })}
+          confirmLabel={t('teacher.remove')}
           busy={remove.isPending}
           onConfirm={() => removing && remove.mutate(removing)}
         />
@@ -541,6 +546,7 @@ export function HeadTeachersPage() {
 }
 
 export function HeadStudentsPage() {
+  const { t } = useT();
   const [q, setQ] = useState('');
   const [debounced, setDebounced] = useState('');
   useEffect(() => {
@@ -554,17 +560,17 @@ export function HeadStudentsPage() {
     <AppShell>
       <Page wide>
         <div className="flex flex-wrap items-end justify-between gap-4">
-          <h1 className="m-0 text-[28px] font-bold tracking-[-0.02em] lg:text-[32px]">Оқушылар</h1>
+          <h1 className="m-0 text-[28px] font-bold tracking-[-0.02em] lg:text-[32px]">{t('nav.students')}</h1>
           <div>
             <label htmlFor="head-q" className="sr-only">
-              Аты бойынша іздеу
+              {t('org.searchName')}
             </label>
             <input
               id="head-q"
               type="search"
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="Аты бойынша іздеу"
+              placeholder={t('org.searchName')}
               className={cn(inputCls, 'w-[260px] max-w-full')}
             />
           </div>
@@ -577,19 +583,19 @@ export function HeadStudentsPage() {
               <thead>
                 <tr>
                   <th scope="col" className={cn(thCls, 'px-5')}>
-                    Аты-жөні
+                    {t('settings.name')}
                   </th>
                   <th scope="col" className={thCls}>
-                    Сынып
+                    {t('teacher.class')}
                   </th>
                   <th scope="col" className={thCls}>
-                    Мұғалім
+                    {t('role.teacher')}
                   </th>
                   <th scope="col" className={cn(thCls, 'text-right')}>
-                    Сессия
+                    {t('org.sessions')}
                   </th>
                   <th scope="col" className={cn(thCls, 'px-5 text-right')}>
-                    Орташа
+                    {t('org.average')}
                   </th>
                 </tr>
               </thead>
@@ -607,12 +613,11 @@ export function HeadStudentsPage() {
                 ))}
               </tbody>
             </table>
-            {!rows.length ? <p className="m-0 p-6 text-center text-sm text-bl-ink2">Ешкім табылмады</p> : null}
+            {!rows.length ? <p className="m-0 p-6 text-center text-sm text-bl-ink2">{t('admin.nobody')}</p> : null}
           </section>
         ) : null}
         <p className="m-0 text-[13px] leading-[1.45] text-bl-ink2">
-          Оқушы басқармаға мұғалімінің сыныбы арқылы кіреді. Мұнда тек жиынтық нәтиже көрінеді: жауаптар мен тьютор диалогтары
-          жеке қалады.
+          {t('org.studentsNote')}
         </p>
       </Page>
     </AppShell>

@@ -1,3 +1,4 @@
+import { tr } from '@/i18n';
 import { supabase } from '@/integrations/supabase/client';
 import type {
   Json,
@@ -294,11 +295,11 @@ function assertSubjectPayload(input: {
   nameKk: string;
 }): void {
   if (!input.slug) {
-    throw new Error('Пән slug міндетті.');
+    throw new Error(tr('err.subject.slug'));
   }
 
   if (!input.nameKk) {
-    throw new Error('Пән атауы міндетті.');
+    throw new Error(tr('err.subject.name'));
   }
 }
 
@@ -394,7 +395,7 @@ async function getCurrentUserContext(): Promise<CurrentUserContext> {
   }
 
   if (!user?.id) {
-    throw new Error('Авторизация қажет.');
+    throw new Error(tr('err.authRequired'));
   }
 
   // Мұғалім рөлі алынып тасталды: курстарды тек админ басқарады.

@@ -1,6 +1,7 @@
 // Сыныптар (api §5.2, D25, D33, D38, D83): барлық әрекет security definer RPC арқылы өтеді.
 import type { PostgrestError } from '@supabase/supabase-js';
 
+import { localizedRecord, tr } from '@/i18n';
 import { supabase } from '@/integrations/supabase/client';
 
 export interface TeacherClass {
@@ -44,43 +45,43 @@ export interface SubjectOption {
   name_kk: string;
 }
 
-const MESSAGES: Record<string, string> = {
-  FORBIDDEN: 'Бұл әрекет сіздің рөліңізге қолжетімді емес.',
-  CLASS_NOT_FOUND: 'Сынып табылмады.',
-  RATE_LIMITED: 'Тым көп әрекет жасалды. Бір сағаттан кейін қайталаңыз.',
-  INVALID_TITLE: 'Сынып атауы 1–120 таңба болуы керек.',
-  SUBJECT_NOT_FOUND: 'Пән табылмады.',
-  JOIN_CODE_EXHAUSTED: 'Код жасалмады. Қайта байқап көріңіз.',
-  CHAT_NOT_ALLOWED: 'Бұл адаммен чат ашуға болмайды: чат тек мұғалім мен сынып оқушысы не оның ата-анасы арасында.',
-  CHAT_READ_ONLY: 'Бұл чат енді тек оқу үшін ашық.',
-  CHAT_NOT_FOUND: 'Чат табылмады.',
-  INVALID_EMAIL: 'Email форматы дұрыс емес.',
-  OWN_EMAIL: 'Өз email-іңізді бала ретінде көрсете алмайсыз.',
-  DUPLICATE_REQUEST: 'Осы email-ге сұраныс бұрын жіберілген.',
-  REQUEST_NOT_FOUND: 'Сұраныс табылмады немесе мерзімі өтіп кеткен.',
-  ALERT_NOT_FOUND: 'Дабыл табылмады.',
-  INVALID_RESOLUTION: 'Шешім түрі қате.',
-  LESSON_HIDDEN: 'Сабақты әкімші жасырған: оны тек әкімші қайта аша алады.',
-  LESSON_NOT_FOUND: 'Сабақ табылмады.',
-  INVALID_STATUS: 'Күй қате.',
-  lessons_publish_check: 'Жариялау үшін атауы кемінде 5, мәтіні кемінде 20 таңба болсын.',
+const MESSAGES: Record<string, string> = localizedRecord({
+  FORBIDDEN: 'err.FORBIDDEN',
+  CLASS_NOT_FOUND: 'err.CLASS_NOT_FOUND',
+  RATE_LIMITED: 'err.RATE_LIMITED',
+  INVALID_TITLE: 'err.INVALID_TITLE',
+  SUBJECT_NOT_FOUND: 'err.SUBJECT_NOT_FOUND',
+  JOIN_CODE_EXHAUSTED: 'err.JOIN_CODE_EXHAUSTED',
+  CHAT_NOT_ALLOWED: 'err.CHAT_NOT_ALLOWED',
+  CHAT_READ_ONLY: 'err.CHAT_READ_ONLY',
+  CHAT_NOT_FOUND: 'err.CHAT_NOT_FOUND',
+  INVALID_EMAIL: 'err.INVALID_EMAIL',
+  OWN_EMAIL: 'err.OWN_EMAIL',
+  DUPLICATE_REQUEST: 'err.DUPLICATE_REQUEST',
+  REQUEST_NOT_FOUND: 'err.REQUEST_NOT_FOUND',
+  ALERT_NOT_FOUND: 'err.ALERT_NOT_FOUND',
+  INVALID_RESOLUTION: 'err.INVALID_RESOLUTION',
+  LESSON_HIDDEN: 'err.LESSON_HIDDEN',
+  LESSON_NOT_FOUND: 'err.LESSON_NOT_FOUND',
+  INVALID_STATUS: 'err.INVALID_STATUS',
+  lessons_publish_check: 'err.lessons_publish_check',
   // Басқарма мен рөлдер (D90)
-  INVALID_NAME: 'Басқарма атауы 3–160 таңба болуы керек.',
-  INVALID_REGION: 'Өңір атауы 2–120 таңба болуы керек.',
-  DEPARTMENT_NOT_FOUND: 'Басқарма табылмады.',
-  USER_NOT_FOUND: 'Бұл email-мен тіркелген адам жоқ. Алдымен ол тіркелуі керек.',
-  ROLE_CONFLICT: 'Бұл адамның рөлін осы жерден өзгертуге болмайды.',
-  ALREADY_HEAD: 'Бұл адам басқа басқарманың әкімшісі.',
-  TEACHER_HAS_CLASSES: 'Сыныбы бар мұғалімді әкімші етуге болмайды: алдымен сыныптарын басқа мұғалімге беріңіз.',
-  ALREADY_IN_DEPARTMENT: 'Сіз басқа басқармадасыз. Алдымен одан шығыңыз.',
-  ROLE_NOT_ASSIGNABLE: 'Бұл рөлді осы жерден беруге болмайды.',
-  CANNOT_CHANGE_SELF: 'Өз рөліңізді өзгерте алмайсыз.',
-  NOT_FOUND: 'Табылмады.',
-  LESSON_IS_DRAFT: 'Жобадағы сабақты модерациялауға болмайды.',
+  INVALID_NAME: 'err.INVALID_NAME',
+  INVALID_REGION: 'err.INVALID_REGION',
+  DEPARTMENT_NOT_FOUND: 'err.DEPARTMENT_NOT_FOUND',
+  USER_NOT_FOUND: 'err.USER_NOT_FOUND',
+  ROLE_CONFLICT: 'err.ROLE_CONFLICT',
+  ALREADY_HEAD: 'err.ALREADY_HEAD',
+  TEACHER_HAS_CLASSES: 'err.TEACHER_HAS_CLASSES',
+  ALREADY_IN_DEPARTMENT: 'err.ALREADY_IN_DEPARTMENT',
+  ROLE_NOT_ASSIGNABLE: 'err.ROLE_NOT_ASSIGNABLE',
+  CANNOT_CHANGE_SELF: 'err.CANNOT_CHANGE_SELF',
+  NOT_FOUND: 'err.NOT_FOUND',
+  LESSON_IS_DRAFT: 'err.LESSON_IS_DRAFT',
   // Аккаунтты жою (D91)
-  LAST_OWNER: 'Платформаның жалғыз иесі аккаунтын жоя алмайды.',
-  ACCOUNT_LINKED_DATA: 'Аккаунтқа ескі нұсқаның деректері байланған. Жою үшін платформа иесіне жазыңыз.',
-};
+  LAST_OWNER: 'err.LAST_OWNER',
+  ACCOUNT_LINKED_DATA: 'err.ACCOUNT_LINKED_DATA',
+});
 
 export class ClassesApiError extends Error {
   constructor(message: string, readonly code: string) {
@@ -93,7 +94,7 @@ export class ClassesApiError extends Error {
 export function fail(error: PostgrestError): never {
   const constraint = Object.keys(MESSAGES).find((key) => key.includes('_check') && error.message.includes(key));
   const code = constraint ?? (error.message in MESSAGES ? error.message : error.code || 'ERROR');
-  throw new ClassesApiError(MESSAGES[code] ?? 'Сұраныс орындалмады. Қайта байқап көріңіз.', code);
+  throw new ClassesApiError(MESSAGES[code] ?? tr('err.default'), code);
 }
 
 // Қазақша пернетақтада кириллица әрпі латынға ұқсас басылады: А, В, Е, К, М, Н, Р, С, Т, Х, У.
@@ -128,7 +129,7 @@ export async function createClass(title: string, subjectId: string): Promise<{ c
   const { data, error } = await supabase.rpc('create_class', { p_title: title, p_subject_id: subjectId });
   if (error) fail(error);
   const created = data?.[0];
-  if (!created) throw new ClassesApiError('Сынып жасалмады.', 'EMPTY');
+  if (!created) throw new ClassesApiError(tr('err.classNotCreated'), 'EMPTY');
   return created;
 }
 

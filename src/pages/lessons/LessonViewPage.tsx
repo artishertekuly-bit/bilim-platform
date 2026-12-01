@@ -9,6 +9,7 @@ import SafeMarkdown from '@/components/common/SafeMarkdown';
 import { useAuth } from '@/lib/auth-context';
 import { LESSON_STATUS_TITLES, getLesson, getNote, isBookmarked, platformKeys, saveNote, setBookmark } from '@/lib/platform-api';
 import { BookmarkGlyph } from '@/components/bl/icons';
+import { useT } from '@/i18n';
 
 const SAFE_MEDIA = /^https:\/\//i;
 
@@ -18,6 +19,7 @@ function readingMinutes(body: string | null): number {
 }
 
 function NoteBox({ lessonId, studentId }: { lessonId: string; studentId: string }) {
+  const { t } = useT();
   const note = useQuery({ queryKey: platformKeys.note(lessonId), queryFn: () => getNote(lessonId) });
   const [text, setText] = useState('');
   const [status, setStatus] = useState('');
@@ -28,21 +30,21 @@ function NoteBox({ lessonId, studentId }: { lessonId: string; studentId: string 
 
   const save = useMutation({
     mutationFn: () => saveNote(studentId, lessonId, text),
-    onSuccess: () => setStatus('Сақталды'),
+    onSuccess: () => setStatus(t('settings.saved')),
   });
 
   return (
     <section className="mt-2 flex flex-col gap-2 rounded-2xl border border-bl-line bg-white p-4">
       <div className="flex items-center justify-between gap-2">
         <label htmlFor="lesson-note" className="text-[15px] font-semibold">
-          Жеке жазба
+          {t('lessons.note')}
         </label>
         <span className="flex items-center gap-1 text-xs text-bl-ink3">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <rect x="5" y="11" width="14" height="10" rx="2" />
             <path d="M8 11V8a4 4 0 0 1 8 0v3" />
           </svg>
-          Тек сіз көресіз
+          {t('lessons.onlyYou')}
         </span>
       </div>
       <textarea
@@ -53,7 +55,7 @@ function NoteBox({ lessonId, studentId }: { lessonId: string; studentId: string 
           setText(e.target.value);
           if (status) setStatus('');
         }}
-        placeholder="Өзіңізге маңызды ойды жазып қойыңыз"
+        placeholder={t('lessons.notePh')}
         className="box-border min-h-[100px] w-full resize-none rounded-xl border border-bl-field bg-bl-bg px-3.5 py-3 text-base leading-normal text-bl-ink focus:outline focus:outline-2 focus:outline-offset-2 focus:outline-bl-ink"
       />
       {save.isError ? <ErrorNote error={save.error} /> : null}
@@ -67,7 +69,7 @@ function NoteBox({ lessonId, studentId }: { lessonId: string; studentId: string 
           disabled={save.isPending}
           className="h-11 rounded-xl border-0 bg-bl-btn px-[18px] text-[15px] font-semibold text-white disabled:opacity-60"
         >
-          {save.isPending ? 'Сақталуда…' : 'Сақтау'}
+          {save.isPending ? t('settings.saving') : t('settings.save')}
         </button>
       </div>
     </section>
@@ -75,6 +77,7 @@ function NoteBox({ lessonId, studentId }: { lessonId: string; studentId: string 
 }
 
 export default function LessonViewPage() {
+  const { t } = useT();
   const { lessonId = '' } = useParams();
   const { user } = useAuth();
   const queryClient = useQueryClient();
@@ -97,13 +100,13 @@ export default function LessonViewPage() {
       header={
         <TopBar
           back={back}
-          backLabel="Сабақтарға оралу"
+          backLabel={t('lessons.back')}
           right={
             isStudent && data ? (
               <button
                 type="button"
                 aria-pressed={Boolean(bookmark.data)}
-                aria-label={bookmark.data ? 'Сақталғандардан алу' : 'Сақтау'}
+                aria-label={bookmark.data ? t('lessons.unsave') : t('settings.save')}
                 disabled={toggle.isPending || bookmark.isLoading}
                 onClick={() => toggle.mutate()}
                 className="-mr-2 flex h-11 w-11 items-center justify-center rounded-xl border-0 bg-transparent text-bl-ink hover:bg-bl-soft disabled:opacity-60"
@@ -112,7 +115,7 @@ export default function LessonViewPage() {
               </button>
             ) : user?.role === 'teacher' && data && data.author_id === user.id ? (
               <ButtonLink to={`/teacher/lessons/${data.id}/edit`} size="sm" full={false}>
-                Өңдеу
+                {t('lessons.edit')}
               </ButtonLink>
             ) : undefined
           }
@@ -123,8 +126,8 @@ export default function LessonViewPage() {
         {lesson.isLoading ? <LoadingBlock rows={4} /> : null}
         {lesson.isError ? <ErrorNote error={lesson.error} onRetry={() => lesson.refetch()} /> : null}
         {lesson.data === null ? (
-          <StateCard mark="404" title="Сабақ табылмады" text="Сабақ жойылған, жасырылған немесе әлі жарияланбаған.">
-            <ButtonLink to={back}>Сабақтарға оралу</ButtonLink>
+          <StateCard mark="404" title={t('lessons.notFound')} text={t('lessons.notFoundText')}>
+            <ButtonLink to={back}>{t('lessons.back')}</ButtonLink>
           </StateCard>
         ) : null}
         {toggle.isError ? <ErrorNote error={toggle.error} /> : null}
@@ -134,7 +137,7 @@ export default function LessonViewPage() {
             <div className="flex flex-col gap-1.5">
               <h1 className="m-0 text-[26px] font-bold leading-[1.25] tracking-[-0.02em]">{data.title}</h1>
               <span className="flex flex-wrap items-center gap-1.5 text-sm text-bl-ink2">
-                {data.author_name} · {readingMinutes(data.body_md)} мин
+                {data.author_name} · {t('lessons.minutes', { n: readingMinutes(data.body_md) })}
                 {data.status !== 'published' ? <Badge tone="muted">{LESSON_STATUS_TITLES[data.status]}</Badge> : null}
               </span>
             </div>
@@ -145,7 +148,7 @@ export default function LessonViewPage() {
                 rel="noopener noreferrer nofollow"
                 className="flex h-12 items-center justify-center rounded-[14px] border border-bl-field bg-white text-[15px] font-semibold text-bl-ink no-underline"
               >
-                Бейнені ашу ↗
+                {t('lessons.openVideo')}
               </a>
             ) : null}
             <div className="text-base leading-[1.6] [&_h2]:mb-0 [&_h2]:mt-1.5 [&_h2]:text-lg [&_h2]:font-bold [&_li]:leading-[1.55] [&_p]:m-0 [&_ul]:pl-5">

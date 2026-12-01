@@ -3,6 +3,7 @@
 import { Suspense, lazy, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 
 import { Banner, Button, ChipButton, Skeleton } from '@/components/bl/ui';
+import { useT } from '@/i18n';
 import { cn } from '@/lib/utils';
 
 import { PASTURE_INFO, SEASON_TITLES } from '../../domain/nomad-seasons/content';
@@ -34,6 +35,7 @@ export interface NomadStageProps {
 }
 
 export function NomadStage({ result, step, playing, canPlay, lowEnd, onLowEndChange, onTogglePlay, onNext, onPrev, onReset, onSeek }: NomadStageProps) {
+  const { t } = useT();
   const stageRef = useRef<HTMLDivElement>(null);
   const visible = useDocumentVisible();
   const reducedMotion = usePrefersReducedMotion();
@@ -48,9 +50,9 @@ export function NomadStage({ result, step, playing, canPlay, lowEnd, onLowEndCha
   const finished = step >= TOTAL_STEPS;
 
   const description =
-    `${view.year}-жыл, ${SEASON_TITLES[view.season]}. Ауыл ${PASTURE_INFO[view.pasture].title} жайылымында, мал саны ${view.herd} бас. ` +
-    `Шөп: ${PASTURES.map((id) => `${PASTURE_INFO[id].title} ${view.grassPct[id]}%`).join(', ')}.` +
-    (harshWinter ? ' Бұл қыста жұт болды.' : '');
+    t('lab.st.desc', { year: view.year, season: SEASON_TITLES[view.season], pasture: PASTURE_INFO[view.pasture].title, herd: view.herd }) +
+    t('lab.st.grass', { list: PASTURES.map((id) => `${PASTURE_INFO[id].title} ${view.grassPct[id]}%`).join(', ') }) +
+    (harshWinter ? t('lab.st.jut') : '');
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.target !== event.currentTarget || !canPlay) return;
@@ -95,11 +97,11 @@ export function NomadStage({ result, step, playing, canPlay, lowEnd, onLowEndCha
 
         <div className="pointer-events-none absolute left-3 top-3 flex flex-wrap gap-1.5">
           <span className="rounded-full bg-bl-ink px-3 py-1.5 text-[13px] font-semibold text-white" data-testid="lab-stage-season">
-            {step === 0 ? 'Басталуы · ' : ''}
-            {view.year}-жыл · {SEASON_TITLES[view.season]}
+            {step === 0 ? t('lab.st.startDot') : ''}
+            {t('lab.ns.yearSeason', { year: view.year, season: SEASON_TITLES[view.season] })}
           </span>
           {harshWinter ? (
-            <span className="rounded-full bg-bl-warnbg px-3 py-1.5 text-[13px] font-semibold text-bl-warntext">Жұт: мұз қатты</span>
+            <span className="rounded-full bg-bl-warnbg px-3 py-1.5 text-[13px] font-semibold text-bl-warntext">{t('lab.st.jutIce')}</span>
           ) : null}
         </div>
       </div>
@@ -108,21 +110,21 @@ export function NomadStage({ result, step, playing, canPlay, lowEnd, onLowEndCha
       </p>
 
       {failure || !webgl ? (
-        <Banner tone="info">3D көрініс бұл құрылғыда іске қосылмады, сондықтан 2D карта көрсетілді.</Banner>
+        <Banner tone="info">{t('lab.st.no3d')}</Banner>
       ) : null}
 
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" full={false} onClick={onTogglePlay} disabled={!canPlay || (finished && !playing)} aria-pressed={playing}>
           {playing ? <PauseIcon size={18} /> : <PlayIcon size={18} />}
-          {playing ? 'Тоқтату' : step === 0 ? 'Бастау' : finished ? 'Аяқталды' : 'Жалғастыру'}
+          {playing ? t('exam.stop') : step === 0 ? t('games.start') : finished ? t('lab.st.done') : t('auth.continue')}
         </Button>
         <Button variant="secondary" size="sm" full={false} onClick={onNext} disabled={!canPlay || finished}>
           <NextIcon size={18} />
-          Келесі маусым
+          {t('lab.st.next')}
         </Button>
         <Button variant="secondary" size="sm" full={false} onClick={onReset} disabled={step === 0 && !playing}>
           <ResetIcon size={18} />
-          Қайта бастау
+          {t('lab.st.restart')}
         </Button>
         {fullscreen.supported ? (
           <Button
@@ -130,21 +132,21 @@ export function NomadStage({ result, step, playing, canPlay, lowEnd, onLowEndCha
             size="sm"
             full={false}
             onClick={fullscreen.toggle}
-            aria-label={fullscreen.active ? 'Толық экраннан шығу' : 'Толық экран'}
+            aria-label={fullscreen.active ? t('lab.st.exitFull') : t('lab.st.full')}
           >
             {fullscreen.active ? <CollapseIcon size={18} /> : <ExpandIcon size={18} />}
           </Button>
         ) : null}
         <ChipButton on={lowEnd} onClick={() => onLowEndChange(!lowEnd)} className="ml-auto">
-          Жеңіл режим (2D)
+          {t('lab.st.lite')}
         </ChipButton>
       </div>
 
       <div className="flex flex-col gap-1.5">
         <label htmlFor="lab-timeline" className="flex justify-between text-[13px] text-bl-ink2">
-          <span className="font-semibold text-bl-ink">Уақыт сызығы</span>
+          <span className="font-semibold text-bl-ink">{t('lab.st.timeline')}</span>
           <span>
-            {step} / {TOTAL_STEPS} маусым
+            {t('lab.st.stepOf', { n: step, total: TOTAL_STEPS })}
           </span>
         </label>
         <input
@@ -156,10 +158,10 @@ export function NomadStage({ result, step, playing, canPlay, lowEnd, onLowEndCha
           value={step}
           disabled={!canPlay}
           onChange={(e) => onSeek(Number(e.target.value))}
-          aria-valuetext={step === 0 ? 'Басталуы' : `${view.year}-жыл, ${SEASON_TITLES[view.season]}`}
+          aria-valuetext={step === 0 ? t('lab.st.start') : t('lab.st.yearSeasonComma', { year: view.year, season: SEASON_TITLES[view.season] })}
           className="h-11 w-full accent-bl-ink disabled:opacity-50"
         />
-        {!canPlay ? <p className="m-0 text-[13px] text-bl-ink2">Бастау үшін алдымен болжам таңда.</p> : null}
+        {!canPlay ? <p className="m-0 text-[13px] text-bl-ink2">{t('lab.st.pickHyp')}</p> : null}
       </div>
     </div>
   );

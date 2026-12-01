@@ -2,7 +2,10 @@
 import qrcode from 'qrcode-generator';
 import { useMemo } from 'react';
 
+import { useT } from '@/i18n';
+
 export default function JoinCodeQr({ code, size = 168 }: { code: string; size?: number }) {
+  const { t } = useT();
   const cells = useMemo(() => {
     const qr = qrcode(0, 'M');
     qr.addData(code, 'Alphanumeric');
@@ -22,7 +25,7 @@ export default function JoinCodeQr({ code, size = 168 }: { code: string; size?: 
   return (
     <svg
       role="img"
-      aria-label={`Қосылу коды ${code}`}
+      aria-label={t('teacher.joinCodeAria', { code })}
       width={size}
       height={size}
       viewBox={`0 0 ${total} ${total}`}

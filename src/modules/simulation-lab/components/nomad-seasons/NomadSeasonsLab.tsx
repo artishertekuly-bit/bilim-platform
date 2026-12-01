@@ -6,18 +6,14 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { Badge, Banner, Button, Card, CheckRow, ErrorNote, RadioCard, Segmented, Select } from '@/components/bl/ui';
+import { useT } from '@/i18n';
 import { useAuth } from '@/lib/auth-context';
 
 import {
   CHECK_CORRECT_ID,
-  CHECK_EXPLANATION,
   CHECK_OPTIONS,
-  CHECK_QUESTION,
   HYPOTHESIS_OPTIONS,
-  HYPOTHESIS_QUESTION,
-  JUT_NOTE,
-  MODEL_NOTE,
-  OBJECTIVE,
+  LAB_TEXT,
   OBJECTIVES,
   PASTURE_INFO,
   SEASON_TITLES,
@@ -89,6 +85,7 @@ function SectionCard({ step, title, children, testId }: { step: number; title: s
 }
 
 export default function NomadSeasonsLab({ saveEnabled }: SimulationEntryProps) {
+  const { t } = useT();
   const { user } = useAuth();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -181,16 +178,16 @@ export default function NomadSeasonsLab({ saveEnabled }: SimulationEntryProps) {
     <div className="flex flex-col gap-4">
       <Card as="section" className="flex flex-col gap-3 p-4 lg:p-5">
         <div className="flex flex-wrap gap-1.5">
-          <Badge tone="dark">Қазақстан тарихы</Badge>
+          <Badge tone="dark">{t('lab.subject.history')}</Badge>
           <Badge>
-            {NOMAD_SEASONS_META.gradeRange[0]}–{NOMAD_SEASONS_META.gradeRange[1]}-сынып
+            {t('lab.grades', { from: NOMAD_SEASONS_META.gradeRange[0], to: NOMAD_SEASONS_META.gradeRange[1] })}
           </Badge>
-          <Badge>~{NOMAD_SEASONS_META.estimatedMinutes} минут</Badge>
+          <Badge>{t('lab.minutes', { n: NOMAD_SEASONS_META.estimatedMinutes })}</Badge>
         </div>
         <h1 className="m-0 text-[26px] font-bold leading-[1.15] tracking-[-0.02em] lg:text-[30px]">{NOMAD_SEASONS_META.title}</h1>
         <p className="m-0 text-[15px] leading-normal text-bl-ink3">
-          <span className="font-semibold text-bl-ink">Мақсат: </span>
-          {OBJECTIVE}
+          <span className="font-semibold text-bl-ink">{t('lab.goal')} </span>
+          {LAB_TEXT.objective}
         </p>
         <ul className="m-0 flex list-disc flex-col gap-1 pl-5 text-[14px] text-bl-ink3">
           {OBJECTIVES.map((o) => (
@@ -198,7 +195,7 @@ export default function NomadSeasonsLab({ saveEnabled }: SimulationEntryProps) {
           ))}
         </ul>
         <details className="rounded-[14px] border border-bl-line bg-[#FBFAF8] px-3.5 py-2.5 text-[14px]">
-          <summary className="cursor-pointer font-semibold">Төрт маусымдық жайылым</summary>
+          <summary className="cursor-pointer font-semibold">{t('lab.ns.fourPastures')}</summary>
           <dl className="m-0 mt-2 flex flex-col gap-2">
             {PASTURES.map((id) => (
               <div key={id}>
@@ -210,14 +207,14 @@ export default function NomadSeasonsLab({ saveEnabled }: SimulationEntryProps) {
             ))}
           </dl>
         </details>
-        <Banner tone="info">{MODEL_NOTE}</Banner>
+        <Banner tone="info">{LAB_TEXT.modelNote}</Banner>
       </Card>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] lg:items-start">
         <div className="lg:col-start-2 lg:row-start-1">
-          <SectionCard step={1} title="Болжам" testId="lab-hypothesis">
-            <p className="m-0 text-[15px]">{HYPOTHESIS_QUESTION}</p>
-            <div className="flex flex-col gap-2" role="radiogroup" aria-label="Болжам">
+          <SectionCard step={1} title={t('lab.ns.hypothesis')} testId="lab-hypothesis">
+            <p className="m-0 text-[15px]">{LAB_TEXT.hypothesisQuestion}</p>
+            <div className="flex flex-col gap-2" role="radiogroup" aria-label={t('lab.ns.hypothesis')}>
               {HYPOTHESIS_OPTIONS.map((o) => (
                 <RadioCard
                   key={o.id}
@@ -230,7 +227,7 @@ export default function NomadSeasonsLab({ saveEnabled }: SimulationEntryProps) {
                 />
               ))}
             </div>
-            {step > 0 ? <p className="m-0 text-[13px] text-bl-ink2">Болжам бекітілді. Өзгерту үшін «Қайта бастау» бас.</p> : null}
+            {step > 0 ? <p className="m-0 text-[13px] text-bl-ink2">{t('lab.ns.hypLocked')}</p> : null}
           </SectionCard>
         </div>
 
@@ -264,22 +261,22 @@ export default function NomadSeasonsLab({ saveEnabled }: SimulationEntryProps) {
             }}
           />
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-            <Metric label="Маусым" value={`${view.year}-жыл · ${SEASON_TITLES[view.season]}`} testId="metric-season" />
-            <Metric label="Жайылым" value={PASTURE_INFO[view.pasture].title} testId="metric-pasture" />
-            <Metric label="Мал саны" value={`${view.herd} бас`} testId="metric-herd" />
-            <Metric label="Қажеті өтелді" value={current ? `${current.fedPct}%` : '—'} testId="metric-fed" />
-            <Metric label="Шығын / төл" value={herdChange} testId="metric-change" />
-            <Metric label="Жайылымдағы шөп" value={`${view.grassPct[view.pasture]}%`} testId="metric-grass" />
+            <Metric label={t('lab.ns.season')} value={t('lab.ns.yearSeason', { year: view.year, season: SEASON_TITLES[view.season] })} testId="metric-season" />
+            <Metric label={t('lab.ns.pasture')} value={PASTURE_INFO[view.pasture].title} testId="metric-pasture" />
+            <Metric label={t('lab.ns.herd')} value={t('lab.ns.heads', { n: view.herd })} testId="metric-herd" />
+            <Metric label={t('lab.ns.fed')} value={current ? `${current.fedPct}%` : '—'} testId="metric-fed" />
+            <Metric label={t('lab.ns.lossBorn')} value={herdChange} testId="metric-change" />
+            <Metric label={t('lab.ns.grass')} value={`${view.grassPct[view.pasture]}%`} testId="metric-grass" />
           </div>
         </div>
 
         <div className="lg:col-start-2">
-          <SectionCard step={2} title="Зертхана баптаулары">
+          <SectionCard step={2} title={t('lab.ns.settings')}>
             <div className="flex flex-col gap-2">
               <label htmlFor="lab-herd" className="flex items-baseline justify-between text-sm font-semibold">
-                <span>Мал саны (қой есебімен)</span>
+                <span>{t('lab.ns.herdSheep')}</span>
                 <span className="text-[15px]" data-testid="lab-herd-value">
-                  {params.herd} бас
+                  {t('lab.ns.heads', { n: params.herd })}
                 </span>
               </label>
               <input
@@ -290,19 +287,19 @@ export default function NomadSeasonsLab({ saveEnabled }: SimulationEntryProps) {
                 step={HERD_STEP}
                 value={params.herd}
                 onChange={(e) => updateParams({ ...params, herd: Number(e.target.value) })}
-                aria-valuetext={`${params.herd} бас`}
+                aria-valuetext={t('lab.ns.heads', { n: params.herd })}
                 className="h-11 w-full accent-bl-ink"
               />
             </div>
 
             <Segmented
-              label="Көш жоспары"
+              label={t('lab.ns.plan')}
               value={kind}
               onChange={applyPreset}
               options={[
-                { id: 'traditional', label: 'Дәстүрлі көш' },
-                { id: 'stay', label: 'Бір жерде' },
-                { id: 'custom', label: 'Өз жоспарым', disabled: kind !== 'custom' },
+                { id: 'traditional', label: t('lab.ns.traditional') },
+                { id: 'stay', label: t('lab.ns.stay') },
+                { id: 'custom', label: t('lab.ns.custom'), disabled: kind !== 'custom' },
               ]}
             />
 
@@ -325,16 +322,16 @@ export default function NomadSeasonsLab({ saveEnabled }: SimulationEntryProps) {
 
             <div className="rounded-2xl border border-bl-line">
               <CheckRow checked={params.jut} onChange={(next) => updateParams({ ...params, jut: next })}>
-                {JUT_YEAR}-жылы жұт болсын
+                {t('lab.ns.jutYear', { year: JUT_YEAR })}
               </CheckRow>
-              <p className="m-0 px-4 pb-3 text-[13px] leading-[1.45] text-bl-ink2">{JUT_NOTE}</p>
+              <p className="m-0 px-4 pb-3 text-[13px] leading-[1.45] text-bl-ink2">{LAB_TEXT.jutNote}</p>
             </div>
-            <p className="m-0 text-[13px] text-bl-ink2">Баптауды өзгертсең, модель қайта есептеліп, көш басынан басталады.</p>
+            <p className="m-0 text-[13px] text-bl-ink2">{t('lab.ns.recalc')}</p>
           </SectionCard>
         </div>
 
         <div className="lg:col-start-2">
-          <SectionCard step={3} title="Мал саны мен маусымдар">
+          <SectionCard step={3} title={t('lab.ns.herdSeasons')}>
             <HerdChart
               result={result}
               step={step}
@@ -349,14 +346,13 @@ export default function NomadSeasonsLab({ saveEnabled }: SimulationEntryProps) {
                 <p className="m-0 text-[16px] font-semibold">{verdict.title}</p>
                 <p className="m-0 text-[14px] leading-normal text-bl-ink3">{verdict.text}</p>
                 <p className="m-0 text-[14px] leading-normal">
-                  Мал саны {result.initialHerd}-ден {result.finalHerd}-ге {TREND_TITLES[result.trend]}. Аштықтан шығын: {result.totalLosses} бас, төл:{' '}
-                  {result.totalBorn} бас.
+                  {t('lab.ns.resultLine', { from: result.initialHerd, to: result.finalHerd, trend: TREND_TITLES[result.trend], losses: result.totalLosses, born: result.totalBorn })}
                 </p>
                 {hypothesis ? (
                   <Banner tone={hypothesis === result.trend ? 'good' : 'warn'}>
                     {hypothesis === result.trend
-                      ? 'Болжамың расталды.'
-                      : `Болжамың расталмады: сен «${HYPOTHESIS_OPTIONS.find((o) => o.id === hypothesis)?.label.toLowerCase()}» деп ойладың.`}
+                      ? t('lab.ns.hypYes')
+                      : t('lab.ns.hypNo', { label: HYPOTHESIS_OPTIONS.find((o) => o.id === hypothesis)?.label.toLowerCase() })}
                   </Banner>
                 ) : null}
               </div>
@@ -365,13 +361,13 @@ export default function NomadSeasonsLab({ saveEnabled }: SimulationEntryProps) {
         </div>
 
         <div className="lg:col-start-2">
-          <SectionCard step={4} title="Білімді тексеру" testId="lab-check">
+          <SectionCard step={4} title={t('lab.ns.check')} testId="lab-check">
             {!finished ? (
-              <p className="m-0 text-sm text-bl-ink2">Сұрақ үш жылдық көш аяқталғанда ашылады.</p>
+              <p className="m-0 text-sm text-bl-ink2">{t('lab.ns.checkLocked')}</p>
             ) : (
               <>
-                <p className="m-0 text-[15px]">{CHECK_QUESTION}</p>
-                <div className="flex flex-col gap-2" role="radiogroup" aria-label={CHECK_QUESTION}>
+                <p className="m-0 text-[15px]">{LAB_TEXT.checkQuestion}</p>
+                <div className="flex flex-col gap-2" role="radiogroup" aria-label={LAB_TEXT.checkQuestion}>
                   {CHECK_OPTIONS.map((o) => (
                     <RadioCard
                       key={o.id}
@@ -386,15 +382,15 @@ export default function NomadSeasonsLab({ saveEnabled }: SimulationEntryProps) {
                 </div>
                 {checkSubmitted ? (
                   <Banner tone={checkCorrect ? 'good' : 'bad'}>
-                    {checkCorrect ? 'Дұрыс! ' : 'Қате. '}
-                    {CHECK_EXPLANATION}
+                    {checkCorrect ? t('lab.ns.right') : t('lab.ns.wrong')}
+                    {LAB_TEXT.checkExplanation}
                   </Banner>
                 ) : (
                   <Button size="md" onClick={() => setCheckSubmitted(true)} disabled={!checkAnswer}>
-                    Жауапты тексеру
+                    {t('lab.ns.checkBtn')}
                   </Button>
                 )}
-                {save.isSuccess ? <p className="m-0 text-[13px] text-bl-ink2">Нәтиже сақталды.</p> : null}
+                {save.isSuccess ? <p className="m-0 text-[13px] text-bl-ink2">{t('lab.ns.saved')}</p> : null}
                 {save.isError ? <ErrorNote error={save.error} onRetry={() => saveAttempt()} /> : null}
               </>
             )}
@@ -402,20 +398,20 @@ export default function NomadSeasonsLab({ saveEnabled }: SimulationEntryProps) {
         </div>
 
         <div className="lg:col-start-2">
-          <SectionCard step={5} title="Тьютормен талқылау" testId="lab-tutor">
+          <SectionCard step={5} title={t('lab.ns.tutor')} testId="lab-tutor">
             <p className="m-0 text-[14px] leading-normal text-bl-ink3">
-              Тьютор сенің нәтижеңді тарихпен байланыстырып түсіндіреді. Сандарды модель есептеді, тьютор оларды өзгертпейді.
+              {t('lab.ns.tutorText')}
             </p>
             {user?.role === 'student' ? (
               <Button size="md" variant="secondary" onClick={openTutor} disabled={!finished}>
-                Тьютордан түсіндірме сұрау
+                {t('lab.ns.askTutor')}
               </Button>
             ) : (
-              <p className="m-0 text-[13px] text-bl-ink2">Тьютор оқушы аккаунтында ашылады.</p>
+              <p className="m-0 text-[13px] text-bl-ink2">{t('lab.ns.tutorStudent')}</p>
             )}
-            {!finished ? <p className="m-0 text-[13px] text-bl-ink2">Алдымен үш жылдық көшті соңына дейін жүргіз.</p> : null}
+            {!finished ? <p className="m-0 text-[13px] text-bl-ink2">{t('lab.ns.finishFirst')}</p> : null}
             <details className="text-[13px] text-bl-ink2">
-              <summary className="cursor-pointer font-semibold text-bl-ink">Тьюторға не жіберіледі?</summary>
+              <summary className="cursor-pointer font-semibold text-bl-ink">{t('lab.ns.whatSent')}</summary>
               <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-xl bg-bl-soft p-3 text-[12px]" data-testid="lab-tutor-summary">
                 {JSON.stringify(summary, null, 1)}
               </pre>

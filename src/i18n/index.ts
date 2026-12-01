@@ -6,14 +6,19 @@ import { getLocale, setLocale, subscribeLocale, type Locale } from '@/lib/locale
 
 import { createTranslator, type Params } from './core';
 import { account } from './messages/account';
+import { admin } from './messages/admin';
 import { auth } from './messages/auth';
 import { common } from './messages/common';
+import { errors } from './messages/errors';
 import { exam } from './messages/exam';
 import { games } from './messages/games';
+import { lab } from './messages/lab';
 import { nav } from './messages/nav';
+import { social } from './messages/social';
+import { teacher } from './messages/teacher';
 import { tutor } from './messages/tutor';
 
-const SETS = [common, nav, auth, account, games, exam, tutor];
+const SETS = [common, nav, auth, account, games, exam, tutor, teacher, admin, social, lab, errors];
 
 export type MessageKey =
   | keyof typeof common.kk
@@ -22,7 +27,12 @@ export type MessageKey =
   | keyof typeof account.kk
   | keyof typeof games.kk
   | keyof typeof exam.kk
-  | keyof typeof tutor.kk;
+  | keyof typeof tutor.kk
+  | keyof typeof teacher.kk
+  | keyof typeof admin.kk
+  | keyof typeof social.kk
+  | keyof typeof lab.kk
+  | keyof typeof errors.kk;
 
 const translate = createTranslator(SETS as never);
 

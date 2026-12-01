@@ -1,5 +1,6 @@
 // Хабарламалар (public.notifications; RLS: тек өз хабарламасы). Жазуды сервер триггерлері жасайды (D91):
 // чат, сыныпқа қосылу, дабыл, баға мен шағым, сабақ модерациясы, ата-ана байланысы, басқарма өтінімі.
+import { tr } from '@/i18n';
 import { supabase } from '@/integrations/supabase/client';
 
 export interface AppNotification {
@@ -18,13 +19,13 @@ export const notificationKeys = { list: ['notifications'] as const };
 export async function listNotifications(limit = 60): Promise<AppNotification[]> {
   // `*`: `link` бағаны migration қолданылғанша жоқ болса да сұрау құламайды.
   const { data, error } = await supabase.from('notifications').select('*').order('created_at', { ascending: false }).limit(limit);
-  if (error) throw new Error('Хабарламаларды жүктеу мүмкін болмады.');
+  if (error) throw new Error(tr('err.notifLoad'));
   return (data ?? []) as AppNotification[];
 }
 
 export async function markAllNotificationsRead(userId: string): Promise<void> {
   const { error } = await supabase.from('notifications').update({ is_read: true }).eq('user_id', userId).eq('is_read', false);
-  if (error) throw new Error('Хабарламаларды белгілеу мүмкін болмады.');
+  if (error) throw new Error(tr('err.notifMark'));
 }
 
 export async function markNotificationRead(id: string): Promise<void> {

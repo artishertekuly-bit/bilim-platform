@@ -1,5 +1,6 @@
 import { supabase } from '@/integrations/supabase/client';
 import type { RealtimeChannel } from '@supabase/supabase-js';
+import { tr } from '@/i18n';
 import type { UserRole } from '@/lib/auth-context';
 
 type RpcError = {
@@ -157,7 +158,7 @@ function mapInsertedMessage(row: ChatMessageInsertRow): ChatMessage {
     threadId: row.thread_id,
     senderId: row.sender_id,
     senderName: row.sender_name_snapshot,
-    body: row.deleted_at ? 'Хабарлама өшірілді' : row.body,
+    body: row.deleted_at ? tr('chat.deleted') : row.body,
     createdAt: row.created_at,
     editedAt: row.edited_at,
     deletedAt: row.deleted_at,
@@ -188,7 +189,7 @@ export async function getChatMessages(
 
 export async function getOrCreateDirectChat(otherUserId: string): Promise<string> {
   if (!otherUserId) {
-    throw new Error('Қолданушы таңдалмаған');
+    throw new Error(tr('chat.err.noUser'));
   }
 
   return rpcOrThrow<string>('get_or_create_direct_chat', {
@@ -203,15 +204,15 @@ export async function sendChatMessage(
   const normalizedBody = body.trim();
 
   if (!threadId) {
-    throw new Error('Чат таңдалмаған');
+    throw new Error(tr('chat.err.noChat'));
   }
 
   if (!normalizedBody) {
-    throw new Error('Хабарлама бос болмауы керек');
+    throw new Error(tr('chat.err.empty'));
   }
 
   if (normalizedBody.length > 4000) {
-    throw new Error('Хабарлама тым ұзын');
+    throw new Error(tr('chat.err.tooLong'));
   }
 
   return rpcOrThrow<string>('send_chat_message', {

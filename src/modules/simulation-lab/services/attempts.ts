@@ -3,16 +3,17 @@
 // These RPCs are not in the generated Supabase types yet, so calls go through an untyped helper.
 import type { PostgrestError } from '@supabase/supabase-js';
 
+import { tr, type MessageKey } from '@/i18n';
 import { supabase } from '@/integrations/supabase/client';
 
 type RpcResult = { data: unknown; error: PostgrestError | null };
 const rpc = supabase.rpc.bind(supabase) as unknown as (fn: string, args?: Record<string, unknown>) => PromiseLike<RpcResult>;
 
-const MESSAGES: Record<string, string> = {
-  NOT_AUTHENTICATED: 'Нәтижені сақтау үшін жүйеге кіріңіз.',
-  SIMULATION_NOT_FOUND: 'Симуляция табылмады немесе әзірге жабық.',
-  INVALID_PAYLOAD: 'Нәтиже дұрыс жиналмады. Бетті жаңартып, қайта байқап көріңіз.',
-  RATE_LIMITED: 'Нәтиже тым жиі сақталды. Бірнеше минуттан кейін қайталаңыз.',
+const MESSAGES: Record<string, MessageKey> = {
+  NOT_AUTHENTICATED: 'lab.err.NOT_AUTHENTICATED',
+  SIMULATION_NOT_FOUND: 'lab.err.SIMULATION_NOT_FOUND',
+  INVALID_PAYLOAD: 'lab.err.INVALID_PAYLOAD',
+  RATE_LIMITED: 'lab.err.RATE_LIMITED',
 };
 
 export class SimulationApiError extends Error {
@@ -27,7 +28,7 @@ export class SimulationApiError extends Error {
 
 function fail(error: PostgrestError): never {
   const code = error.message in MESSAGES ? error.message : error.code || 'ERROR';
-  throw new SimulationApiError(MESSAGES[code] ?? 'Нәтиже сақталмады. Сәлден кейін қайталап көріңіз.', code);
+  throw new SimulationApiError(MESSAGES[code] ? tr(MESSAGES[code]) : tr('lab.err.default'), code);
 }
 
 export interface SaveAttemptInput {

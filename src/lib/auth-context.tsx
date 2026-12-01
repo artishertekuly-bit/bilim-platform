@@ -12,6 +12,7 @@ import type { Session, User as SupabaseUser } from '@supabase/supabase-js';
 import { Capacitor } from '@capacitor/core';
 import { Browser } from '@capacitor/browser';
 
+import { tr } from '@/i18n';
 import { supabase } from '@/integrations/supabase/client';
 import { removeNullCharacters } from '@/lib/utils';
 
@@ -107,7 +108,7 @@ function requireEmail(email: string): string {
   const normalizedEmail = normalizeEmail(email);
 
   if (!normalizedEmail) {
-    throw new Error('Email енгізіңіз.');
+    throw new Error(tr('err.auth.email'));
   }
 
   return normalizedEmail;
@@ -117,7 +118,7 @@ function requirePassword(password: string): string {
   const normalizedPassword = normalizePassword(password);
 
   if (!normalizedPassword) {
-    throw new Error('Құпиясөз енгізіңіз.');
+    throw new Error(tr('err.auth.password'));
   }
 
   return normalizedPassword;
@@ -127,7 +128,7 @@ function requireFullName(fullName: string): string {
   const normalizedFullName = normalizeFullName(fullName);
 
   if (!normalizedFullName) {
-    throw new Error('Аты-жөніңізді енгізіңіз.');
+    throw new Error(tr('err.auth.name'));
   }
 
   return normalizedFullName;
@@ -139,7 +140,7 @@ function isPublicRegistrationRole(value: unknown): value is PublicRole {
 
 function normalizePublicRegistrationRole(role: UserRole): PublicRole {
   if (!isPublicRegistrationRole(role)) {
-    throw new Error('Ашық тіркелу тек оқушы мен ата-ана аккаунтына қолжетімді.');
+    throw new Error(tr('err.auth.roleOpen'));
   }
 
   return role;
@@ -205,7 +206,7 @@ async function fetchUserRoleRecord(userId: string) {
   const normalizedUserId = cleanText(userId, 160);
 
   if (!normalizedUserId) {
-    throw new Error('Пайдаланушы ID табылмады.');
+    throw new Error(tr('err.auth.noUserId'));
   }
 
   const { data, error } = await supabase
@@ -233,7 +234,7 @@ async function fetchProfile(userId: string) {
   const normalizedUserId = cleanText(userId, 160);
 
   if (!normalizedUserId) {
-    throw new Error('Пайдаланушы ID табылмады.');
+    throw new Error(tr('err.auth.noUserId'));
   }
 
   const { data, error } = await supabase
@@ -486,7 +487,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return {
           user: null,
           requiresEmailConfirmation: true,
-          message: 'Email растау коды жіберілді. Кодты енгізіп тіркелуді аяқтаңыз.',
+          message: tr('err.auth.codeSent'),
         };
       }
 
@@ -531,7 +532,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (error) throw new Error(error.message);
 
       if (!data.user) {
-        throw new Error('Пайдаланушы жасалмады.');
+        throw new Error(tr('err.auth.notCreated'));
       }
 
       if (data.session) {
@@ -559,7 +560,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return {
         user: null,
         requiresEmailConfirmation: true,
-        message: 'Email-ге жіберілген 6 таңбалы кодты енгізіңіз.',
+        message: tr('err.auth.enterCode'),
       };
     },
     [hydrateSession],
@@ -603,7 +604,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const normalizedToken = normalizeOtpToken(token);
 
       if (!normalizedToken) {
-        throw new Error('Растау кодын енгізіңіз.');
+        throw new Error(tr('err.auth.codeRequired'));
       }
 
       const { data, error } = await supabase.auth.verifyOtp({
@@ -615,7 +616,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (error) throw new Error(error.message);
 
       if (!data.session || !data.user) {
-        throw new Error('Код расталды, бірақ сессия ашылмады.');
+        throw new Error(tr('err.auth.noSession'));
       }
 
       await syncRequestedRole(null);

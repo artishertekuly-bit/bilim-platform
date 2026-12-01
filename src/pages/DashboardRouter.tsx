@@ -3,9 +3,11 @@ import { Navigate, useLocation } from 'react-router-dom';
 
 import { homePathFor } from '@/components/bl/nav';
 import { BareScreen, ButtonLink, StateCard } from '@/components/bl/ui';
+import { useT } from '@/i18n';
 import { useAuth } from '@/lib/auth-context';
 
 export default function DashboardRouter() {
+  const { t } = useT();
   const { user, isAuthenticated, isLoading } = useAuth();
   const location = useLocation();
 
@@ -21,8 +23,8 @@ export default function DashboardRouter() {
 
   return (
     <BareScreen className="justify-center px-4">
-      <StateCard mark="×" title="Аккаунт рөлі анықталмады" text="Рөліңіз қате деп ойласаңыз, мектеп әкімшісіне жазыңыз.">
-        <ButtonLink to="/settings">Баптауларды ашу</ButtonLink>
+      <StateCard mark="×" title={t('err.role.title')} text={t('system.forbidden.text')}>
+        <ButtonLink to="/settings">{t('err.role.settings')}</ButtonLink>
       </StateCard>
     </BareScreen>
   );

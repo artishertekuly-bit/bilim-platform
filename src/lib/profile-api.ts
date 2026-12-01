@@ -1,5 +1,6 @@
 // Профиль: аты-жөн және профиль суреті. Сурет `avatars` бакетіне `<user_id>/avatar-<ts>.jpg`
 // болып жүктеледі (RLS: әр пайдаланушы тек өз папкасына жазады), сілтеме `profiles.avatar_url`-да.
+import { tr } from '@/i18n';
 import { supabase } from '@/integrations/supabase/client';
 
 export const AVATAR_BUCKET = 'avatars';
@@ -16,10 +17,18 @@ export function checkAvatarFile(file: File): AvatarFileError | null {
 }
 
 export const AVATAR_ERRORS: Record<AvatarFileError | 'upload' | 'remove', string> = {
-  type: 'Бұл файл сурет емес. JPG, PNG немесе WEBP таңдаңыз.',
-  size: `Файл тым үлкен. ${MAX_AVATAR_MB} MB-тан кіші сурет таңдаңыз.`,
-  upload: 'Суретті жүктеу мүмкін болмады. Интернетті тексеріп, қайталап көріңіз.',
-  remove: 'Суретті өшіру мүмкін болмады. Қайталап көріңіз.',
+  get type() {
+    return tr('err.avatar.type');
+  },
+  get size() {
+    return tr('err.avatar.size', { mb: MAX_AVATAR_MB });
+  },
+  get upload() {
+    return tr('err.avatar.upload');
+  },
+  get remove() {
+    return tr('err.avatar.remove');
+  },
 };
 
 export type PixelArea = { x: number; y: number; width: number; height: number };
@@ -91,7 +100,7 @@ export function avatarStoragePath(url?: string | null): string | null {
 async function setProfileFields(userId: string, patch: { avatar_url?: string | null; full_name?: string }) {
   const { data, error } = await supabase.from('profiles').update(patch).eq('user_id', userId).select('user_id');
   if (error) throw new Error(error.message);
-  if (!data?.length) throw new Error('Профиль табылмады. Бетті жаңартып, қайталап көріңіз.');
+  if (!data?.length) throw new Error(tr('err.profileNotFound'));
 }
 
 export async function uploadAvatar(userId: string, blob: Blob, previousUrl?: string | null): Promise<string> {
@@ -129,6 +138,6 @@ export async function removeAllAvatars(userId: string, currentUrl?: string | nul
 
 export async function updateFullName(userId: string, fullName: string): Promise<void> {
   const name = fullName.replace(/\s+/g, ' ').trim().slice(0, 180);
-  if (name.length < 3) throw new Error('Аты-жөн кемінде 3 әріп болсын.');
+  if (name.length < 3) throw new Error(tr('err.nameShort'));
   await setProfileFields(userId, { full_name: name });
 }

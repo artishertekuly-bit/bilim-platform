@@ -1,13 +1,17 @@
-// Learner-facing copy for the nomad seasons simulation (Kazakh). Pure data, shared by the UI,
+// Learner-facing copy for the nomad seasons simulation. Pure data, shared by the UI,
 // the 2D/3D renderers and the tutor summary.
+// D103: the text lives in src/i18n/messages/lab.ts (kk/ru/en). Each value below is a getter, so it is read
+// in the current language at the moment of use; the export names and shapes are unchanged.
+import { localizedRecord, tr, type MessageKey } from '@/i18n';
+
 import type { PastureId, Season, Trend, Verdict } from './model';
 
-export const SEASON_TITLES: Readonly<Record<Season, string>> = {
-  spring: 'Көктем',
-  summer: 'Жаз',
-  autumn: 'Күз',
-  winter: 'Қыс',
-};
+export const SEASON_TITLES: Readonly<Record<Season, string>> = localizedRecord({
+  spring: 'lab.season.spring',
+  summer: 'lab.season.summer',
+  autumn: 'lab.season.autumn',
+  winter: 'lab.season.winter',
+});
 
 export interface PastureInfo {
   title: string;
@@ -15,83 +19,101 @@ export interface PastureInfo {
   description: string;
 }
 
+function pasture(id: PastureId): PastureInfo {
+  return {
+    get title() {
+      return tr(`lab.pasture.${id}.title` as MessageKey);
+    },
+    get short() {
+      return tr(`lab.pasture.${id}.short` as MessageKey);
+    },
+    get description() {
+      return tr(`lab.pasture.${id}.desc` as MessageKey);
+    },
+  };
+}
+
 export const PASTURE_INFO: Readonly<Record<PastureId, PastureInfo>> = {
-  kokteu: {
-    title: 'Көктеу',
-    short: 'Көктемгі жайылым',
-    description: 'Қары ерте кетіп, шөбі ерте көктейтін жер. Мал осында төлдейтін.',
+  kokteu: pasture('kokteu'),
+  zhailau: pasture('zhailau'),
+  kuzeu: pasture('kuzeu'),
+  kystau: pasture('kystau'),
+};
+
+/** Single strings of the simulation page. */
+export const LAB_TEXT = {
+  get modelNote() {
+    return tr('lab.modelNote');
   },
-  zhailau: {
-    title: 'Жайлау',
-    short: 'Жазғы жайылым',
-    description: 'Таудың биік беткейі немесе солтүстік дала. Жазда шөбі шүйгін, суы мол.',
+  get jutNote() {
+    return tr('lab.jutNote');
   },
-  kuzeu: {
-    title: 'Күзеу',
-    short: 'Күзгі жайылым',
-    description: 'Мал қысқа дейін қоңданатын жер. Көбіне көктеу мен қыстаудың арасында болған.',
+  get objective() {
+    return tr('lab.objective');
   },
-  kystau: {
-    title: 'Қыстау',
-    short: 'Қысқы қоныс',
-    description: 'Желден қорғалған өзен аңғары не тау бөктері. Қар аз жатады, сондықтан мал қыста шөпке жете алады.',
+  get hypothesisQuestion() {
+    return tr('lab.hypQ');
+  },
+  get checkQuestion() {
+    return tr('lab.checkQ');
+  },
+  get checkExplanation() {
+    return tr('lab.checkExpl');
   },
 };
 
-export const MODEL_NOTE =
-  'Бұл — жеңілдетілген оқу моделі. Шөп пен малдың сандары шартты, олар тарихи статистика емес. Модель көшпелілердің неге маусым сайын көшкенін түсінуге көмектеседі.';
+/** An array whose items are read in the current language. */
+function localizedList(keys: MessageKey[]): readonly string[] {
+  const list: string[] = [];
+  keys.forEach((key, index) => Object.defineProperty(list, index, { enumerable: true, get: () => tr(key) }));
+  return list;
+}
 
-export const JUT_NOTE =
-  'Жұт — қыс қатты болғанда немесе қар бетін мұз қатқанда (көктайғақ) мал шөпке жете алмай, жаппай шығынға ұшырайтын апат.';
+export const OBJECTIVES: readonly string[] = localizedList(['lab.objectives.1', 'lab.objectives.2', 'lab.objectives.3']);
 
-export const OBJECTIVE =
-  'Көшпелі қазақтардың неге төрт маусымдық жайылымды (көктеу, жайлау, күзеу, қыстау) кезекпен ауыстырғанын модельде тексеру.';
-
-export const OBJECTIVES: readonly string[] = [
-  'Төрт маусымдық жайылымның атауы мен қызметін білу',
-  'Ауыл бір жерде отырып қалса, жайылымға не болатынын түсіндіру',
-  'Жұттың мал шаруашылығына қаупін бағалау',
-];
-
-export const HYPOTHESIS_QUESTION = 'Таңдаған жоспарың бойынша үш жылдан кейін мал саны қалай өзгереді деп ойлайсың?';
+function option<Id extends string>(id: Id, key: MessageKey): { id: Id; label: string } {
+  return {
+    id,
+    get label() {
+      return tr(key);
+    },
+  };
+}
 
 export const HYPOTHESIS_OPTIONS: readonly { id: Trend; label: string }[] = [
-  { id: 'growth', label: 'Көбейеді' },
-  { id: 'stable', label: 'Шамамен сол күйде қалады' },
-  { id: 'decline', label: 'Азаяды' },
+  option<Trend>('growth', 'lab.hyp.growth'),
+  option<Trend>('stable', 'lab.hyp.stable'),
+  option<Trend>('decline', 'lab.hyp.decline'),
 ];
 
-export const TREND_TITLES: Readonly<Record<Trend, string>> = {
-  growth: 'көбейді',
-  stable: 'шамамен сол күйде қалды',
-  decline: 'азайды',
-};
+export const TREND_TITLES: Readonly<Record<Trend, string>> = localizedRecord({
+  growth: 'lab.trend.growth',
+  stable: 'lab.trend.stable',
+  decline: 'lab.trend.decline',
+});
+
+function verdict(id: Verdict): { title: string; text: string } {
+  return {
+    get title() {
+      return tr(`lab.verdict.${id}.title` as MessageKey);
+    },
+    get text() {
+      return tr(`lab.verdict.${id}.text` as MessageKey);
+    },
+  };
+}
 
 export const VERDICT_TEXT: Readonly<Record<Verdict, { title: string; text: string }>> = {
-  balanced: {
-    title: 'Жайылым мен мал теңгерімде',
-    text: 'Мал әр маусымда жеткілікті оттады, ал тынығып тұрған жайылымдардың шөбі қайта өсті.',
-  },
-  strained: {
-    title: 'Мал кейбір маусымда аш қалды',
-    text: 'Бір маусымда шөп малдың қажетінен аз болды. Қай маусымда және қай жайылымда қиын болғанын кестеден қара.',
-  },
-  collapse: {
-    title: 'Мал шаруашылығы күйреді',
-    text: 'Мал саны екі еседен астам азайды. Жайылым тынықпаса, шөбі қайта өсіп үлгермейді.',
-  },
+  balanced: verdict('balanced'),
+  strained: verdict('strained'),
+  collapse: verdict('collapse'),
 };
 
-export const CHECK_QUESTION = 'Көшпелілер жазда малды неге жайлауға айдаған?';
-
 export const CHECK_OPTIONS: readonly { id: string; label: string }[] = [
-  { id: 'rest', label: 'Жайлауда жазда шөп шүйгін, ал көктеу мен қыстау осы кезде тынығып, шөбі қайта өседі' },
-  { id: 'warm', label: 'Жайлауда қыс жылы болып, қар түспейді' },
-  { id: 'water', label: 'Жазда мал шөп жемейді, тек су ішеді' },
-  { id: 'farm', label: 'Жайлаудың жері егін егуге ыңғайлы болған' },
+  option('rest', 'lab.check.rest'),
+  option('warm', 'lab.check.warm'),
+  option('water', 'lab.check.water'),
+  option('farm', 'lab.check.farm'),
 ];
 
 export const CHECK_CORRECT_ID = 'rest';
-
-export const CHECK_EXPLANATION =
-  'Дұрыс жауап: жайлауда жазда шөп шүйгін болады, ал басқа жайылымдар осы уақытта тынығады. Модельде де тынығып тұрған жайылымның шөбі қайта өседі.';

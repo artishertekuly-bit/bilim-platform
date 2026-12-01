@@ -9,6 +9,7 @@ import {
 import KazakhOrnament from '@/components/KazakhOrnament';
 import { Button } from '@/components/ui/button';
 import { supabase } from '@/integrations/supabase/client';
+import { tr, useT } from '@/i18n';
 import { useAuth } from '@/lib/auth-context';
 import { limitText, removeNullCharacters } from '@/lib/utils';
 
@@ -128,7 +129,7 @@ async function claimRequestedRoleSafe(requestedRole: OAuthRole | null) {
     return;
   }
 
-  throw new Error(message || 'Рөлді сақтау мүмкін болмады.');
+  throw new Error(message || tr('err.cb.role'));
 }
 
 function getProviderList(session: Session | null): string[] {
@@ -207,6 +208,7 @@ function AuthCallbackShell({ children }: { children: ReactNode }) {
 }
 
 export default function AuthCallbackPage() {
+  const { t } = useT();
   const navigate = useNavigate();
   const { refreshUser } = useAuth();
   const processedRef = useRef(false);
@@ -270,7 +272,7 @@ export default function AuthCallbackPage() {
         }
 
         if (!currentSession?.user) {
-          throw new Error('Google сессиясы табылмады. Қайта кіріп көріңіз.');
+          throw new Error(tr('err.cb.noSession'));
         }
 
         await claimRequestedRoleSafe(requestedRole);
@@ -279,7 +281,7 @@ export default function AuthCallbackPage() {
         const appUser = await refreshUser();
 
         if (!appUser) {
-          throw new Error('Профильді жүктеу мүмкін болмады.');
+          throw new Error(tr('err.cb.profile'));
         }
 
         const {
@@ -308,7 +310,7 @@ export default function AuthCallbackPage() {
           setError(
             err instanceof Error
               ? cleanText(err.message, MAX_ERROR_CHARS)
-              : 'Google арқылы кіруді аяқтау мүмкін болмады.',
+              : tr('err.cb.finish'),
           );
         }
       }
@@ -332,15 +334,15 @@ export default function AuthCallbackPage() {
 
             <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-destructive-muted bg-destructive-soft px-3 py-1 text-xs font-semibold text-destructive">
               <AlertTriangle size={12} />
-              OAuth қатесі
+              {t('err.cb.oauth')}
             </div>
 
             <h1 className="text-xl font-semibold tracking-tight text-foreground">
-              Google арқылы кіру қатесі
+              {t('err.cb.title')}
             </h1>
 
             <p className="mt-2 text-sm leading-6 text-muted-foreground">
-              Авторизацияны аяқтау мүмкін болмады.
+              {t('err.cb.text')}
             </p>
           </div>
 
@@ -354,7 +356,7 @@ export default function AuthCallbackPage() {
               className="w-full"
               onClick={() => navigate('/login', { replace: true })}
             >
-              Кіру бетіне оралу
+              {t('err.cb.back')}
               <ArrowRight size={15} className="ml-2" />
             </Button>
           </div>

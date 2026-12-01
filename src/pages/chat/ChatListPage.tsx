@@ -10,19 +10,21 @@ import { CountBadge, EmptyNote, ErrorNote, LoadingBlock, Page, PageTitle, Sectio
 import { useAuth, type UserRole } from '@/lib/auth-context';
 import { CHAT_ROLE_LABEL as ROLE_LABEL, chatKeys, chatTime } from '@/lib/chat-ui';
 import { getChatContacts, getMyChatThreads, getOrCreateDirectChat, type ChatContact } from '@/lib/data/chat-actions';
+import { localizedRecord, useT } from '@/i18n';
 import { cn } from '@/lib/utils';
 
-const FOOTNOTE: Record<UserRole, string> = {
-  teacher: 'Чат тек сіздің сыныптарыңыздың оқушыларымен және олардың ата-аналарымен ашық.',
-  student: 'Чат тек сыныбыңыздың мұғалімдерімен ашық.',
-  parent: 'Чат балаңыздың мұғалімдерімен ашық.',
-  head: 'Басқарма әкімшісіне чат қолжетімді емес.',
-  admin: 'Платформа иесіне чат қолжетімді емес.',
-};
+const FOOTNOTE: Record<UserRole, string> = localizedRecord({
+  teacher: 'chat.foot.teacher',
+  student: 'chat.foot.student',
+  parent: 'chat.foot.parent',
+  head: 'chat.foot.head',
+  admin: 'chat.foot.admin',
+});
 
 type Filter = 'all' | 'student' | 'parent';
 
 export default function ChatListPage() {
+  const { t } = useT();
   const { user } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
@@ -44,28 +46,28 @@ export default function ChatListPage() {
     if (withUser && !open.isPending && !open.isSuccess && !open.isError) open.mutate(withUser);
   }, [withUser, open]);
 
-  const withThread = new Set((threads.data ?? []).map((t) => t.otherUserId).filter(Boolean));
+  const withThread = new Set((threads.data ?? []).map((th) => th.otherUserId).filter(Boolean));
   const roleOf = (id: string | null) => (id ? contactById.get(id)?.role : undefined);
-  const shown = (threads.data ?? []).filter((t) => filter === 'all' || roleOf(t.otherUserId) === filter);
+  const shown = (threads.data ?? []).filter((th) => filter === 'all' || roleOf(th.otherUserId) === filter);
   const fresh: ChatContact[] = (contacts.data ?? []).filter(
     (c) => !withThread.has(c.userId) && (filter === 'all' || c.role === filter),
   );
 
   return (
     <AppShell nav={role !== 'student'}>
-      {role === 'student' ? <TopBar back="/profile" backLabel="Профильге оралу" title="Чат" /> : null}
+      {role === 'student' ? <TopBar back="/profile" backLabel={t('settings.backToProfile')} title={t('nav.chat')} /> : null}
       <Page className={cn('gap-4', role === 'student' && 'pt-2')}>
-        {role !== 'student' ? <PageTitle title="Чат" /> : null}
+        {role !== 'student' ? <PageTitle title={t('nav.chat')} /> : null}
 
         {role === 'teacher' ? (
           <Segmented<Filter>
-            label="Чат сүзгісі"
+            label={t('chat.filter')}
             value={filter}
             onChange={setFilter}
             options={[
-              { id: 'all', label: 'Барлығы' },
-              { id: 'student', label: 'Оқушылар' },
-              { id: 'parent', label: 'Ата-аналар' },
+              { id: 'all', label: t('chat.all') },
+              { id: 'student', label: t('nav.students') },
+              { id: 'parent', label: t('chat.parents') },
             ]}
           />
         ) : null}
@@ -76,25 +78,25 @@ export default function ChatListPage() {
 
         {shown.length ? (
           <div className="flex flex-col overflow-hidden rounded-2xl border border-bl-line bg-white [&>*+*]:border-t [&>*+*]:border-bl-soft">
-            {shown.map((t) => {
-              const r = roleOf(t.otherUserId);
+            {shown.map((th) => {
+              const r = roleOf(th.otherUserId);
               return (
                 <button
-                  key={t.threadId}
+                  key={th.threadId}
                   type="button"
-                  onClick={() => navigate(`/chat/${t.threadId}`)}
+                  onClick={() => navigate(`/chat/${th.threadId}`)}
                   className="flex w-full items-center gap-3 border-0 bg-white px-3.5 py-3 text-left text-bl-ink hover:bg-[#FBFAF8]"
                 >
-                  <Avatar name={t.displayName} url={t.displayAvatarUrl} tone="soft" />
+                  <Avatar name={th.displayName} url={th.displayAvatarUrl} tone="soft" />
                   <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <span className="flex justify-between gap-2">
-                      <span className={cn('truncate text-[15px]', t.unreadCount ? 'font-bold' : 'font-semibold')}>{t.displayName}</span>
-                      <span className="whitespace-nowrap text-xs text-bl-ink2">{chatTime(t.lastMessageCreatedAt ?? t.lastMessageAt)}</span>
+                      <span className={cn('truncate text-[15px]', th.unreadCount ? 'font-bold' : 'font-semibold')}>{th.displayName}</span>
+                      <span className="whitespace-nowrap text-xs text-bl-ink2">{chatTime(th.lastMessageCreatedAt ?? th.lastMessageAt)}</span>
                     </span>
                     {r ? <span className="text-xs text-bl-ink2">{ROLE_LABEL[r]}</span> : null}
                     <span className="flex items-center justify-between gap-2">
-                      <span className="truncate text-sm text-bl-ink3">{t.lastMessageBody ?? 'Әзірге хабарлама жоқ'}</span>
-                      <CountBadge count={t.unreadCount} />
+                      <span className="truncate text-sm text-bl-ink3">{th.lastMessageBody ?? t('chat.noMessagesShort')}</span>
+                      <CountBadge count={th.unreadCount} />
                     </span>
                   </span>
                 </button>
@@ -102,11 +104,11 @@ export default function ChatListPage() {
             })}
           </div>
         ) : threads.data && !fresh.length ? (
-          <EmptyNote>Әзірге чат жоқ.</EmptyNote>
+          <EmptyNote>{t('chat.none')}</EmptyNote>
         ) : null}
 
         {fresh.length ? (
-          <Section label="Жаңа чат бастау">
+          <Section label={t('chat.start')}>
             <div className="flex flex-col overflow-hidden rounded-2xl border border-bl-line bg-white [&>*+*]:border-t [&>*+*]:border-bl-soft">
               {fresh.map((c) => (
                 <div key={c.userId} className="flex items-center gap-3 px-3.5 py-3">
@@ -121,7 +123,7 @@ export default function ChatListPage() {
                     disabled={open.isPending}
                     className="h-11 flex-none rounded-xl border-0 bg-bl-btn px-4 text-sm font-semibold text-white disabled:opacity-60"
                   >
-                    Жазу
+                    {t('profile.write')}
                   </button>
                 </div>
               ))}

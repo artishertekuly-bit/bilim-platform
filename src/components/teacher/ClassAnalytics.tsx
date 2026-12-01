@@ -6,13 +6,15 @@ import { Link } from 'react-router-dom';
 
 import { Badge, EmptyNote, ErrorNote, LoadingBlock, Segmented, Select } from '@/components/bl/ui';
 import { useExaminerApi, type LevelResult } from '@/lib/examiner-api';
+import { useT } from '@/i18n';
 import { cn } from '@/lib/utils';
 
 function LevelCell({ level, index }: { level: LevelResult | undefined; index: number }) {
+  const { t } = useT();
   const base = 'flex h-9 items-center justify-center rounded-[10px] text-[13px] font-bold tabular-nums';
   if (!level || level.p === null) {
     return (
-      <span aria-label={`${index + 1}-деңгей өтпеді`} className={cn(base, 'border border-dashed border-bl-dash bg-bl-bg text-bl-ink3')}>
+      <span aria-label={t('teacher.ca.levelNotTaken', { n: index + 1 })} className={cn(base, 'border border-dashed border-bl-dash bg-bl-bg text-bl-ink3')}>
         —
       </span>
     );
@@ -20,7 +22,7 @@ function LevelCell({ level, index }: { level: LevelResult | undefined; index: nu
   const p = Math.round(level.p);
   return (
     <span
-      aria-label={`${index + 1}-деңгей ${p}%${level.mastered ? ', меңгерілді' : ''}${level.is_final ? '' : ', алдын ала'}`}
+      aria-label={`${t('teacher.ca.levelAria', { n: index + 1, p })}${level.mastered ? `, ${t('exam.masteredLc')}` : ''}${level.is_final ? '' : `, ${t('teacher.prelimLc')}`}`}
       className={cn(base, 'bg-white', level.mastered ? 'border-2 border-bl-ok text-bl-ink' : 'border border-bl-line text-bl-ink3')}
     >
       {p}
@@ -38,6 +40,7 @@ export default function ClassAnalytics({
   names: Map<string, string>;
   studentLink?: (studentId: string) => string;
 }) {
+  const { t } = useT();
   const api = useExaminerApi();
   const [tab, setTab] = useState<'profiles' | 'rating'>('profiles');
   const [book, setBook] = useState<string | null>(null);
@@ -57,33 +60,33 @@ export default function ClassAnalytics({
       (profiles.data?.students ?? [])
         .map((s) => ({
           id: s.student_id,
-          name: names.get(s.student_id) ?? 'Оқушы',
+          name: names.get(s.student_id) ?? t('role.student'),
           profile: s.profiles.find((p) => p.subject.book === activeBook),
         }))
         .sort((a, b) => a.name.localeCompare(b.name, 'kk')),
-    [profiles.data, activeBook, names],
+    [profiles.data, activeBook, names, t],
   );
 
   return (
     <div className="flex flex-col gap-3">
       <Segmented<'profiles' | 'rating'>
-        label="Сынып нәтижесі"
+        label={t('teacher.classResults')}
         value={tab}
         onChange={setTab}
         options={[
-          { id: 'profiles', label: 'Профильдер' },
-          { id: 'rating', label: 'Рейтинг' },
+          { id: 'profiles', label: t('teacher.ca.profiles') },
+          { id: 'rating', label: t('teacher.ca.rating') },
         ]}
       />
       {(profiles.data?.books.length ?? 0) > 1 ? (
         <>
           <label htmlFor="class-book" className="sr-only">
-            Оқулық
+            {t('teacher.ca.textbook')}
           </label>
           <Select id="class-book" className="h-12" value={activeBook ?? ''} onChange={(e) => setBook(e.target.value)}>
             {profiles.data?.books.map((b) => (
               <option key={b.book} value={b.book}>
-                {b.title} · {b.grade}-сынып
+                {b.title} · {t('teacher.gradeN', { n: b.grade })}
               </option>
             ))}
           </Select>
@@ -94,11 +97,11 @@ export default function ClassAnalytics({
         <>
           {profiles.isLoading ? <LoadingBlock rows={4} /> : null}
           {profiles.isError ? <ErrorNote error={profiles.error} onRetry={() => profiles.refetch()} /> : null}
-          {profiles.data && !rows.length ? <EmptyNote>Сыныпта әлі оқушы жоқ.</EmptyNote> : null}
+          {profiles.data && !rows.length ? <EmptyNote>{t('teacher.ca.noStudents')}</EmptyNote> : null}
           {rows.length ? (
             <>
               <div className="grid grid-cols-[minmax(0,1fr)_repeat(4,48px)] gap-1.5 px-3 text-xs font-semibold text-bl-ink2" aria-hidden="true">
-                <span>Оқушы</span>
+                <span>{t('role.student')}</span>
                 {[1, 2, 3, 4].map((n) => (
                   <span key={n} className="text-center">
                     {n}
@@ -126,7 +129,7 @@ export default function ClassAnalytics({
                 );
               })}
               <p className="m-0 mt-1 text-[13px] leading-[1.45] text-bl-ink2">
-                Қалың жиек — деңгей меңгерілді. «—» — деңгей өтпеді. * — растауды күтеді. Тек «Пән» көлеміндегі емтихан.
+                {t('teacher.ca.legend')}
               </p>
             </>
           ) : null}
@@ -144,14 +147,14 @@ export default function ClassAnalytics({
                       <span aria-hidden="true" className="flex h-8 w-8 flex-none items-center justify-center rounded-[10px] bg-bl-ink text-sm font-bold text-white">
                         {e.rank}
                       </span>
-                      <span className="min-w-0 flex-1 truncate text-[15px] font-semibold">{names.get(e.student_id) ?? 'Оқушы'}</span>
-                      {e.f_is_final ? null : <Badge tone="muted">алдын ала</Badge>}
+                      <span className="min-w-0 flex-1 truncate text-[15px] font-semibold">{names.get(e.student_id) ?? t('role.student')}</span>
+                      {e.f_is_final ? null : <Badge tone="muted">{t('teacher.prelimLc')}</Badge>}
                       <span className="text-base font-bold tabular-nums">{e.f.toFixed(1).replace('.', ',')}%</span>
                     </li>
                   ))}
                 </ol>
               ) : (
-                <EmptyNote>Рейтингке төрт деңгейді түгел тапсырған оқушы ғана кіреді. Әзірге ондай оқушы жоқ.</EmptyNote>
+                <EmptyNote>{t('teacher.ca.ratingEmpty')}</EmptyNote>
               )}
               <div className="flex gap-2.5 rounded-[14px] border border-bl-line bg-white px-4 py-3.5">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="mt-px flex-none text-bl-ink3">
@@ -159,7 +162,7 @@ export default function ClassAnalytics({
                   <path d="M8 11V8a4 4 0 0 1 8 0v3" />
                 </svg>
                 <p className="m-0 text-sm leading-[1.45] text-bl-ink3">
-                  Рейтинг тек сізге көрінеді. Оған төрт деңгейді түгел тапсырған оқушылар ғана кіреді: {rating.data.full_count} / {rating.data.total}.
+                  {t('teacher.ca.ratingNote', { full: rating.data.full_count, total: rating.data.total })}
                 </p>
               </div>
             </>

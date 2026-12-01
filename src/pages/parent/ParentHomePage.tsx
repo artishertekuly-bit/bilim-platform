@@ -13,18 +13,20 @@ import { getChatContacts } from '@/lib/data/chat-actions';
 import { useExaminerApi } from '@/lib/examiner-api';
 import { myChildren, outgoingParentRequests, platformKeys, type ChildRow } from '@/lib/platform-api';
 import { formatDateTime } from '@/lib/teacher-ui';
+import { useT } from '@/i18n';
 
 function ChildResults({ child }: { child: ChildRow }) {
+  const { t } = useT();
   const api = useExaminerApi();
   const profile = useQuery({
     queryKey: ['examiner', 'parent', 'child', child.student_id],
     queryFn: () => api.parentChildProfile(child.student_id),
   });
   return (
-    <Section label="Емтихан нәтижелері">
+    <Section label={t('parent.results')}>
       {profile.isLoading ? <LoadingBlock rows={2} /> : null}
       {profile.isError ? <ErrorNote error={profile.error} onRetry={() => profile.refetch()} /> : null}
-      {profile.data && !profile.data.subjects.length ? <EmptyNote>Әзірге «Пән» көлеміндегі емтихан нәтижесі жоқ.</EmptyNote> : null}
+      {profile.data && !profile.data.subjects.length ? <EmptyNote>{t('parent.noResults')}</EmptyNote> : null}
       {profile.data?.subjects.map((s) =>
         s.levels.some((l) => l.p !== null) ? (
           <Card key={s.subject.id} className="flex flex-col gap-2.5 p-3.5">
@@ -32,7 +34,7 @@ function ChildResults({ child }: { child: ChildRow }) {
               <span className="text-base font-semibold">{s.subject.title}</span>
               {s.f !== null ? (
                 <span className="text-sm font-semibold">
-                  F {Math.round(s.f)}%{s.f_is_final === false ? ' · алдын ала' : ''}
+                  F {Math.round(s.f)}%{s.f_is_final === false ? t('profile.preliminary') : ''}
                 </span>
               ) : null}
             </span>
@@ -41,7 +43,7 @@ function ChildResults({ child }: { child: ChildRow }) {
         ) : (
           <div key={s.subject.id} className="flex items-center justify-between rounded-2xl border border-bl-line bg-white p-3.5">
             <span className="text-base font-semibold">{s.subject.title}</span>
-            <span className="text-[13px] text-bl-ink2">Барлық деңгей өтпеді</span>
+            <span className="text-[13px] text-bl-ink2">{t('profile.notAllLevels')}</span>
           </div>
         ),
       )}
@@ -50,6 +52,7 @@ function ChildResults({ child }: { child: ChildRow }) {
 }
 
 export default function ParentHomePage() {
+  const { t } = useT();
   const navigate = useNavigate();
   const children = useQuery({ queryKey: platformKeys.children, queryFn: myChildren });
   const requests = useQuery({ queryKey: platformKeys.outgoing, queryFn: outgoingParentRequests });
@@ -68,26 +71,26 @@ export default function ParentHomePage() {
   return (
     <AppShell>
       <Page>
-        <PageTitle title="Балам" />
+        <PageTitle title={t('nav.child')} />
         {children.isLoading ? <LoadingBlock rows={3} /> : null}
         {children.isError ? <ErrorNote error={children.error} onRetry={() => children.refetch()} /> : null}
 
         {children.data && !children.data.length ? (
           <StateCard
-            title={pending.length ? 'Баланың растауын күтудеміз' : 'Бала әлі қосылмаған'}
+            title={pending.length ? t('parent.waiting') : t('parent.noChild')}
             text={
               pending.length
-                ? `${pending.map((r) => r.child_email).join(', ')} сұранысты растағанда нәтижелері осында көрінеді.`
-                : 'Баланың Bilim аккаунтындағы email-ын енгізіңіз. Ол сұранысты өз Хабарламаларында растайды.'
+                ? t('parent.waitingText', { emails: pending.map((r) => r.child_email).join(', ') })
+                : t('parent.addHint')
             }
           >
-            <ButtonLink to="/parent/link">Баланы қосу</ButtonLink>
+            <ButtonLink to="/parent/link">{t('parent.add')}</ButtonLink>
           </StateCard>
         ) : null}
 
         {children.data && children.data.length > 1 ? (
           <Segmented
-            label="Бала"
+            label={t('parent.child')}
             value={childId ?? ''}
             onChange={setChildId}
             options={children.data.map((c) => ({ id: c.student_id, label: c.full_name.split(/\s+/)[0] }))}
@@ -100,7 +103,7 @@ export default function ParentHomePage() {
               <Avatar name={child.full_name} url={child.avatar_url} size="md" />
               <span className="flex min-w-0 flex-col gap-0.5">
                 <span className="truncate text-[17px] font-semibold">{child.full_name}</span>
-                <span className="text-sm text-bl-ink2">Байланыс расталды · {formatDateTime(child.linked_at)}</span>
+                <span className="text-sm text-bl-ink2">{t('parent.linkedAt', { date: formatDateTime(child.linked_at) })}</span>
               </span>
             </div>
 
@@ -112,29 +115,29 @@ export default function ParentHomePage() {
                 <path d="M8 11V8a4 4 0 0 1 8 0v3" />
               </svg>
               <p className="m-0 text-sm leading-[1.45] text-bl-ink3">
-                Мұнда тек нәтижелер көрінеді. Баланың Тьютормен диалогтары мен емтихандағы жауаптары жеке болып қалады.
+                {t('parent.privacy')}
               </p>
             </div>
 
-            <Section label="Мұғалімдер">
+            <Section label={t('nav.teachers')}>
               {contacts.isError ? <ErrorNote error={contacts.error} onRetry={() => contacts.refetch()} /> : null}
-              {contacts.data && !teachers.length ? <EmptyNote>Бала сыныпқа қосылғанда мұғалімдері осында көрінеді.</EmptyNote> : null}
+              {contacts.data && !teachers.length ? <EmptyNote>{t('parent.noTeachers')}</EmptyNote> : null}
               {teachers.length ? (
                 <ListGroup>
-                  {teachers.map((t) => (
-                    <div key={t.userId} className="flex items-center gap-3 px-3.5 py-3">
-                      <Avatar name={t.fullName} url={t.avatarUrl} tone="soft" />
+                  {teachers.map((tc) => (
+                    <div key={tc.userId} className="flex items-center gap-3 px-3.5 py-3">
+                      <Avatar name={tc.fullName} url={tc.avatarUrl} tone="soft" />
                       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                        <span className="truncate text-[15px] font-semibold">{t.fullName}</span>
-                        <span className="text-[13px] text-bl-ink2">Мұғалім</span>
+                        <span className="truncate text-[15px] font-semibold">{tc.fullName}</span>
+                        <span className="text-[13px] text-bl-ink2">{t('role.teacher')}</span>
                       </span>
                       <button
                         type="button"
-                        aria-label={`${t.fullName} мұғалімге жазу`}
-                        onClick={() => navigate('/chat', { state: { with: t.userId } })}
+                        aria-label={t('profile.writeTo', { name: tc.fullName })}
+                        onClick={() => navigate('/chat', { state: { with: tc.userId } })}
                         className="h-11 flex-none rounded-xl border-0 bg-bl-btn px-4 text-sm font-semibold text-white"
                       >
-                        Жазу
+                        {t('profile.write')}
                       </button>
                     </div>
                   ))}

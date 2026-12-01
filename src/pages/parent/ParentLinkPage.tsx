@@ -5,8 +5,10 @@ import { useState } from 'react';
 import { BareScreen, Button, ButtonLink, ErrorNote, Field, TextInput, TopBar } from '@/components/bl/ui';
 import { cancelParentLink, outgoingParentRequests, platformKeys, requestParentLink } from '@/lib/platform-api';
 import { isEmailLike } from '@/pages/auth/authText';
+import { useT } from '@/i18n';
 
 export default function ParentLinkPage() {
+  const { t } = useT();
   const queryClient = useQueryClient();
   const [email, setEmail] = useState('');
   const [sent, setSent] = useState<string | null>(null);
@@ -37,13 +39,13 @@ export default function ParentLinkPage() {
 
   return (
     <BareScreen
-      header={<TopBar back="/settings" backLabel="Баптауларға оралу" title="Баланы қосу" />}
+      header={<TopBar back="/settings" backLabel={t('notif.backSettings')} title={t('parent.add')} />}
       footer={
         sent ? (
-          <ButtonLink to="/settings">Дайын</ButtonLink>
+          <ButtonLink to="/settings">{t('parent.done')}</ButtonLink>
         ) : (
           <Button onClick={() => send.mutate()} disabled={!isEmailLike(email)} loading={send.isPending}>
-            Сұраныс жіберу
+            {t('parent.send')}
           </Button>
         )
       }
@@ -58,23 +60,23 @@ export default function ParentLinkPage() {
                   <path d="M12 9v4l2.5 2.5" />
                 </svg>
               </span>
-              <h1 className="m-0 text-[22px] font-bold">Сұраныс жіберілді</h1>
-              <p className="m-0 text-[15px] leading-normal text-bl-ink3">{sent} растағанша сұраныс «Балаларым» тізімінде «күтуде» болып тұрады.</p>
+              <h1 className="m-0 text-[22px] font-bold">{t('parent.sent')}</h1>
+              <p className="m-0 text-[15px] leading-normal text-bl-ink3">{t('parent.sentText', { email: sent })}</p>
             </section>
             <Button variant="danger" size="md" onClick={() => cancel.mutate()} loading={cancel.isPending}>
-              Сұранысты қайтарып алу
+              {t('parent.cancel')}
             </Button>
             {cancel.isError ? <ErrorNote error={cancel.error} /> : null}
           </>
         ) : (
           <>
             <div className="flex flex-col gap-1.5">
-              <h1 className="m-0 text-[22px] font-bold leading-[1.3]">Баланың Bilim аккаунтындағы email-ын енгізіңіз</h1>
+              <h1 className="m-0 text-[22px] font-bold leading-[1.3]">{t('parent.enterEmail')}</h1>
               <p className="m-0 text-[15px] leading-[1.45] text-bl-ink2">
-                Бала сұранысты өз Хабарламаларында растайды. Растағаннан кейін нәтижелері «Балам» бетінде көрінеді.
+                {t('parent.enterHint')}
               </p>
             </div>
-            <Field label="Баланың email-ы" htmlFor="child-email">
+            <Field label={t('parent.childEmail')} htmlFor="child-email">
               <TextInput
                 id="child-email"
                 type="email"
@@ -87,10 +89,10 @@ export default function ParentLinkPage() {
               />
             </Field>
             <section className="flex flex-col gap-2 rounded-2xl border border-bl-line bg-white px-4 py-3.5">
-              <span className="text-sm font-semibold">Сіз не көресіз</span>
-              <span className="text-sm leading-normal text-bl-ink3">Пәндер бойынша емтихан деңгейлері мен «меңгерілді» белгілері, баланың мұғалімдерімен чат.</span>
-              <span className="mt-1 text-sm font-semibold">Не көрінбейді</span>
-              <span className="text-sm leading-normal text-bl-ink3">Тьютор диалогтары, емтихандағы жауаптар, сыныптағы рейтинг.</span>
+              <span className="text-sm font-semibold">{t('parent.youSee')}</span>
+              <span className="text-sm leading-normal text-bl-ink3">{t('parent.youSeeText')}</span>
+              <span className="mt-1 text-sm font-semibold">{t('parent.hidden')}</span>
+              <span className="text-sm leading-normal text-bl-ink3">{t('parent.hiddenText')}</span>
             </section>
             {send.isError ? <ErrorNote error={send.error} /> : null}
           </>

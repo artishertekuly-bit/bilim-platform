@@ -1,3 +1,5 @@
+import { tr } from '@/i18n';
+
 import { LANG_HEADER, getLocale } from './locale';
 import { limitText, removeNullCharacters } from './utils';
 
@@ -328,7 +330,7 @@ export function getAiApiBaseUrl(): string {
   const baseUrl = typeof rawBaseUrl === 'string' ? rawBaseUrl.trim() : '';
 
   if (!baseUrl) {
-    throw new AiApiError('AI серверінің URL мәні көрсетілмеген.');
+    throw new AiApiError(tr('err.ai.noUrl'));
   }
 
   return baseUrl.replace(/\/+$/, '');
@@ -508,7 +510,7 @@ function ensureRequiredAuth(options?: RequestOptions): void {
   if (options?.requireAuth === false) return;
 
   if (!options?.accessToken?.trim()) {
-    throw new AiApiError('AI сервисін қолдану үшін белсенді сессия қажет.');
+    throw new AiApiError(tr('err.ai.noSession'));
   }
 }
 
@@ -570,26 +572,26 @@ function extractErrorMessage(body: unknown, status: number): string {
   }
 
   if (status === 401) {
-    return 'Сессия қабылданбады. Қайта кіріңіз.';
+    return tr('err.ai.401');
   }
 
   if (status === 403) {
-    return 'Бұл әрекетке рұқсат жоқ.';
+    return tr('err.ai.403');
   }
 
   if (status === 404) {
-    return 'AI маршруты табылмады.';
+    return tr('err.ai.404');
   }
 
   if (status === 422) {
-    return 'AI сұранысының форматы дұрыс емес.';
+    return tr('err.ai.422');
   }
 
   if (status >= 500) {
-    return `AI серверінде қате пайда болды (${status}).`;
+    return tr('err.ai.5xx', { status });
   }
 
-  return `AI сервисі қате қайтарды (${status}).`;
+  return tr('err.ai.other', { status });
 }
 
 async function parseResponseBody(response: Response): Promise<unknown> {
@@ -656,7 +658,7 @@ function encodePathSegment(value: string): string {
   const cleaned = cleanText(value, 500);
 
   if (!cleaned) {
-    throw new AiApiError('AI сұранысы үшін бос id берілді.');
+    throw new AiApiError(tr('err.ai.emptyId'));
   }
 
   return encodeURIComponent(cleaned);
@@ -699,13 +701,13 @@ async function aiFetch<T>(
     }
 
     if (error instanceof DOMException && error.name === 'AbortError') {
-      throw new AiApiError('AI сұранысы тоқтатылды немесе уақытынан асты.');
+      throw new AiApiError(tr('err.ai.timeout'));
     }
 
     const message =
       error instanceof Error
-        ? `AI серверіне қосылу мүмкін болмады: ${cleanText(error.message, 500)}`
-        : 'AI серверіне қосылу мүмкін болмады.';
+        ? tr('err.ai.connectWith', { msg: cleanText(error.message, 500) })
+        : tr('err.ai.connect');
 
     throw new AiApiError(message);
   } finally {
@@ -981,7 +983,7 @@ function normalizeAiExamSummary(
 
   return {
     id: cleanText(row.id ?? fallback.id ?? '', 200),
-    title: cleanText(row.title ?? fallback.title ?? 'AI емтихан', 240),
+    title: cleanText(row.title ?? fallback.title ?? tr('err.ai.examTitle'), 240),
     subject: row.subject === null ? null : toNonEmptyString(row.subject) ?? null,
     topic: row.topic === null ? null : toNonEmptyString(row.topic) ?? null,
     status: toExamStatus(row.status) ?? fallback.status,
@@ -1323,14 +1325,14 @@ export async function evaluateAnswer(
         question_id: cleanOptionalText(input.questionId, 200),
         question: requireMultilineText(
           input.question,
-          'Сұрақ мәтіні бос болмауы керек.',
+          tr('err.ai.emptyQuestion'),
           3_000,
         ),
         expected_answer: cleanOptionalMultilineText(input.expectedAnswer, 3_000),
         reference_answer: cleanOptionalMultilineText(input.referenceAnswer, 3_000),
         student_answer: requireMultilineText(
           input.studentAnswer,
-          'Жауап мәтіні бос болмауы керек.',
+          tr('err.ai.emptyAnswer'),
           3_000,
         ),
         rubric: cleanOptionalMultilineText(input.rubric, 3_000),
@@ -1443,12 +1445,12 @@ export async function sendTutorMessage(
 ): Promise<SendTutorMessageResponse> {
   const sessionId = requireText(
     input.sessionId,
-    'AI сессиясының id мәні бос болмауы керек.',
+    tr('err.ai.emptySession'),
     200,
   );
   const message = requireMultilineText(
     input.message,
-    'Хабарлама мәтіні бос болмауы керек.',
+    tr('err.ai.emptyMessage'),
     8_000,
   );
 
@@ -1488,7 +1490,7 @@ export async function createAiExam(
   input: CreateAiExamRequest,
   options?: RequestOptions,
 ): Promise<CreateAiExamResponse> {
-  const title = requireText(input.title, 'Емтихан атауы бос болмауы керек.', 240);
+  const title = requireText(input.title, tr('err.ai.emptyTitle'), 240);
 
   const payload = await aiFetch<unknown>(
     '/api/ai/exams',
@@ -1542,7 +1544,7 @@ export async function getAiExamSession(
   return {
     exam: normalizeAiExamSummary(row.exam ?? row, {
       id: examId,
-      title: 'AI емтихан',
+      title: tr('err.ai.examTitle'),
     }),
     questions: normalizeAiExamQuestions(getResponseQuestions(row)),
     startedAt:
@@ -1643,7 +1645,7 @@ export async function updateAiExamStatus(
   return {
     exam: normalizeAiExamSummary(row.exam ?? row, {
       id: examId,
-      title: 'AI емтихан',
+      title: tr('err.ai.examTitle'),
       status,
     }),
     questions: normalizeAiExamQuestions(getResponseQuestions(row)),
@@ -1683,7 +1685,7 @@ export async function createLearningAnalysis(
 ): Promise<LearningAiResponse> {
   const prompt = requireMultilineText(
     input.prompt,
-    'AI сұранысының мәтіні бос болмауы керек.',
+    tr('err.ai.emptyPrompt'),
     12_000,
   );
 

@@ -39,7 +39,9 @@ export function buildRegistry(registrations: readonly SimulationRegistration[]):
     }
     if (typeof registration.load !== 'function') throw new RegistryError(`Simulation "${parsed.data.slug}" has no loader`);
     if (map.has(parsed.data.slug)) throw new RegistryError(`Duplicate simulation slug "${parsed.data.slug}"`);
-    map.set(parsed.data.slug, { meta: parsed.data, load: registration.load, Component: lazy(registration.load) });
+    // D103: the validated original object, not zod's copy — its title/summary getters follow the current language
+    // (the schema has no defaults or transforms, so both hold the same data).
+    map.set(parsed.data.slug, { meta: registration.meta, load: registration.load, Component: lazy(registration.load) });
   }
   return map;
 }

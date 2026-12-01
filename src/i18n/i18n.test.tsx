@@ -12,14 +12,19 @@ import { LOCALE_STORAGE_KEY, resetLocaleForTests, setLocale } from '@/lib/locale
 
 import { tr, translator } from '.';
 import { account } from './messages/account';
+import { admin } from './messages/admin';
 import { auth } from './messages/auth';
 import { common } from './messages/common';
+import { errors } from './messages/errors';
 import { exam } from './messages/exam';
 import { games } from './messages/games';
+import { lab } from './messages/lab';
 import { nav } from './messages/nav';
+import { social } from './messages/social';
+import { teacher } from './messages/teacher';
 import { tutor } from './messages/tutor';
 
-const SETS = { common, nav, auth, account, games, exam, tutor };
+const SETS = { common, nav, auth, account, games, exam, tutor, teacher, admin, social, lab, errors };
 
 /** `{name}` пен `{n, plural, …}` айнымалылары; plural ішіндегі `{# …}` есептелмейді. */
 function variables(template: string): string[] {

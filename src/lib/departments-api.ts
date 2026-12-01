@@ -3,6 +3,8 @@
 // Бұл RPC-лар Supabase типтерінде әлі жоқ, сондықтан шақыру типсіз көмекші арқылы өтеді.
 import type { PostgrestError } from '@supabase/supabase-js';
 
+import { tr } from '@/i18n';
+
 import { supabase } from '@/integrations/supabase/client';
 import { fail, normalizeJoinCode } from '@/lib/classes-api';
 
@@ -116,7 +118,7 @@ export async function ownerCreateDepartment(name: string, region: string): Promi
     p_name: name.trim(),
     p_region: region.trim() || null,
   });
-  if (!rows?.[0]) throw new Error('Басқарма ашылмады.');
+  if (!rows?.[0]) throw new Error(tr('err.deptNotCreated'));
   return rows[0];
 }
 
@@ -128,7 +130,7 @@ export async function ownerAppointHead(departmentId: string, email: string): Pro
     p_department_id: departmentId,
     p_email: email.trim().toLowerCase(),
   });
-  if (!rows?.[0]) throw new Error('Басшы тағайындалмады.');
+  if (!rows?.[0]) throw new Error(tr('err.headNotAssigned'));
   return rows[0];
 }
 

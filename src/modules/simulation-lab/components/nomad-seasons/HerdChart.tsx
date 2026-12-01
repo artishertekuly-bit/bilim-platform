@@ -2,6 +2,8 @@
 // title names it and there is no legend box. The season table below is the chart's table view.
 import { useState, type MouseEvent } from 'react';
 
+import { useT } from '@/i18n';
+
 import { PASTURE_INFO, SEASON_TITLES } from '../../domain/nomad-seasons/content';
 import { TOTAL_STEPS, type NomadResult } from '../../domain/nomad-seasons/model';
 
@@ -25,6 +27,7 @@ function herdAt(result: NomadResult, i: number): number {
 }
 
 export function HerdChart({ result, step, onSelect }: { result: NomadResult; step: number; onSelect: (step: number) => void }) {
+  const { t } = useT();
   const [hover, setHover] = useState<number | null>(null);
 
   const max = Math.max(result.initialHerd, ...result.steps.map((s) => s.herdEnd));
@@ -52,26 +55,26 @@ export function HerdChart({ result, step, onSelect }: { result: NomadResult; ste
     hoverStep === null
       ? null
       : hoverStep === 0
-        ? { title: 'Басталуы', herd: result.initialHerd, fed: null as number | null }
+        ? { title: t('lab.st.start'), herd: result.initialHerd, fed: null as number | null }
         : (() => {
             const s = result.steps[hoverStep - 1];
-            return { title: `${s.year}-жыл · ${SEASON_TITLES[s.season]} · ${PASTURE_INFO[s.pasture].title}`, herd: s.herdEnd, fed: s.fedPct };
+            return { title: `${t('lab.ns.yearSeason', { year: s.year, season: SEASON_TITLES[s.season] })} · ${PASTURE_INFO[s.pasture].title}`, herd: s.herdEnd, fed: s.fedPct };
           })();
 
   return (
     <div className="relative">
-      <svg viewBox={`0 0 ${W} ${H}`} className="block h-auto w-full" role="img" aria-label={`Мал саны: басында ${result.initialHerd}, қазір ${herdAt(result, step)} бас`}>
-        {ticks.map((t) => (
-          <g key={t}>
-            <line x1={PAD.left} x2={W - PAD.right} y1={y(t)} y2={y(t)} stroke={t === 0 ? AXIS : GRID} strokeWidth="1" />
-            <text x={PAD.left - 6} y={y(t) + 3.5} textAnchor="end" fontSize="10" fill={MUTED} style={{ fontVariantNumeric: 'tabular-nums' }}>
-              {t}
+      <svg viewBox={`0 0 ${W} ${H}`} className="block h-auto w-full" role="img" aria-label={t('lab.hc.aria', { from: result.initialHerd, now: herdAt(result, step) })}>
+        {ticks.map((tick) => (
+          <g key={tick}>
+            <line x1={PAD.left} x2={W - PAD.right} y1={y(tick)} y2={y(tick)} stroke={tick === 0 ? AXIS : GRID} strokeWidth="1" />
+            <text x={PAD.left - 6} y={y(tick) + 3.5} textAnchor="end" fontSize="10" fill={MUTED} style={{ fontVariantNumeric: 'tabular-nums' }}>
+              {tick}
             </text>
           </g>
         ))}
         {[1, 2, 3].map((year) => (
           <text key={year} x={x(year * 4 - 2)} y={H - 9} textAnchor="middle" fontSize="10" fill={MUTED}>
-            {year}-жыл
+            {t('lab.hc.year', { n: year })}
           </text>
         ))}
         {[0, 4, 8, 12].map((i) => (
@@ -119,8 +122,8 @@ export function HerdChart({ result, step, onSelect }: { result: NomadResult; ste
           style={{ left: `${(x(hoverStep) / W) * 100}%`, top: `${(y(herdAt(result, hoverStep)) / H) * 100 - 4}%` }}
         >
           <div className="font-semibold text-bl-ink">{hoverInfo.title}</div>
-          <div className="text-bl-ink2">Мал: {hoverInfo.herd} бас</div>
-          {hoverInfo.fed !== null ? <div className="text-bl-ink2">Қажеті өтелді: {hoverInfo.fed}%</div> : null}
+          <div className="text-bl-ink2">{t('lab.hc.herd', { n: hoverInfo.herd })}</div>
+          {hoverInfo.fed !== null ? <div className="text-bl-ink2">{t('lab.hc.fed', { n: hoverInfo.fed })}</div> : null}
         </div>
       ) : null}
     </div>
@@ -128,29 +131,30 @@ export function HerdChart({ result, step, onSelect }: { result: NomadResult; ste
 }
 
 export function SeasonTable({ result, step }: { result: NomadResult; step: number }) {
+  const { t } = useT();
   const rows = result.steps.slice(0, step);
   if (!rows.length) {
-    return <p className="m-0 text-sm text-bl-ink2">Кесте бірінші маусымнан кейін толады.</p>;
+    return <p className="m-0 text-sm text-bl-ink2">{t('lab.hc.empty')}</p>;
   }
   return (
     <div className="overflow-x-auto">
       <table className="w-full min-w-[340px] border-collapse text-left text-[13px]">
-        <caption className="sr-only">Маусымдар бойынша нәтиже: мал саны, қажетінің өтелуі, шығын мен төл</caption>
+        <caption className="sr-only">{t('lab.hc.caption')}</caption>
         <thead>
           <tr className="text-bl-ink2">
-            <th scope="col" className="py-2 pr-2 font-semibold">Маусым</th>
-            <th scope="col" className="py-2 pr-2 font-semibold">Жайылым</th>
-            <th scope="col" className="py-2 pr-2 text-right font-semibold">Мал</th>
-            <th scope="col" className="py-2 pr-2 font-semibold">Өтелуі</th>
-            <th scope="col" className="py-2 text-right font-semibold">Шығын / төл</th>
+            <th scope="col" className="py-2 pr-2 font-semibold">{t('lab.ns.season')}</th>
+            <th scope="col" className="py-2 pr-2 font-semibold">{t('lab.ns.pasture')}</th>
+            <th scope="col" className="py-2 pr-2 text-right font-semibold">{t('lab.hc.herdCol')}</th>
+            <th scope="col" className="py-2 pr-2 font-semibold">{t('lab.hc.fedCol')}</th>
+            <th scope="col" className="py-2 text-right font-semibold">{t('lab.ns.lossBorn')}</th>
           </tr>
         </thead>
         <tbody style={{ fontVariantNumeric: 'tabular-nums' }}>
           {rows.map((s) => (
             <tr key={s.index} className={s.index === step ? 'border-t border-bl-soft bg-[#FBFAF8] font-semibold' : 'border-t border-bl-soft'}>
               <td className="whitespace-nowrap py-2 pr-2">
-                {s.year}-ж · {SEASON_TITLES[s.season]}
-                {s.harshWinter ? <span className="ml-1 rounded-full bg-bl-warnbg px-1.5 py-0.5 text-[11px] font-semibold text-bl-warntext">жұт</span> : null}
+                {t('lab.hc.yearShort', { n: s.year })} · {SEASON_TITLES[s.season]}
+                {s.harshWinter ? <span className="ml-1 rounded-full bg-bl-warnbg px-1.5 py-0.5 text-[11px] font-semibold text-bl-warntext">{t('lab.hc.jut')}</span> : null}
               </td>
               <td className="py-2 pr-2">{PASTURE_INFO[s.pasture].title}</td>
               <td className="py-2 pr-2 text-right">{s.herdEnd}</td>

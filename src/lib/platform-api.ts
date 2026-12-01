@@ -1,5 +1,6 @@
 // 6-қадамның платформа бөлігі (D85): дабылдар, ата-ана байланысы, дербес сабақтар.
 // Барлық рұқсатты дерекқор (RLS және security definer RPC) тексереді; клиент тек шақырады.
+import { localizedRecord, tr } from '@/i18n';
 import { supabase } from '@/integrations/supabase/client';
 import { ClassesApiError, fail } from '@/lib/classes-api';
 
@@ -24,19 +25,19 @@ export interface AlertRow {
   resolved_at: string | null;
 }
 
-export const ALERT_CATEGORY_TITLES: Record<string, string> = {
-  TOXIC: 'Улы сөз',
-  TROLLING: 'Әдейі мазақ',
-  PROMPT_INJECTION: 'Бағалауға бұйрық',
-  PROFANITY: 'Балағат',
-  AGGRESSION: 'Агрессия',
-};
+export const ALERT_CATEGORY_TITLES: Record<string, string> = localizedRecord({
+  TOXIC: 'teacher.alertCat.TOXIC',
+  TROLLING: 'teacher.alertCat.TROLLING',
+  PROMPT_INJECTION: 'teacher.alertCat.PROMPT_INJECTION',
+  PROFANITY: 'teacher.alertCat.PROFANITY',
+  AGGRESSION: 'teacher.alertCat.AGGRESSION',
+});
 
-export const ALERT_SOURCE_TITLES: Record<string, string> = {
-  examiner: 'Емтихан',
-  tutor: 'Тьютор',
-  games: 'Ойын',
-};
+export const ALERT_SOURCE_TITLES: Record<string, string> = localizedRecord({
+  examiner: 'nav.exam',
+  tutor: 'nav.tutor',
+  games: 'games.game',
+});
 
 export async function attentionList(): Promise<AttentionRow[]> {
   const { data, error } = await supabase
@@ -163,18 +164,18 @@ export interface OwnLesson {
   author_name?: string;
 }
 
-export const LESSON_STATUS_TITLES: Record<LessonStatus, string> = {
-  draft: 'Жоба',
-  published: 'Жарияланған',
-  hidden: 'Жасырылған',
-};
+export const LESSON_STATUS_TITLES: Record<LessonStatus, string> = localizedRecord({
+  draft: 'lesson.status.draft',
+  published: 'lesson.status.published',
+  hidden: 'lesson.status.hidden',
+});
 
 async function authorNames(ids: (string | null)[]): Promise<Map<string, string>> {
   const unique = [...new Set(ids.filter((id): id is string => Boolean(id)))];
   const names = new Map<string, string>();
   if (!unique.length) return names;
   const { data } = await supabase.from('profiles').select('user_id, full_name').in('user_id', unique);
-  data?.forEach((row) => names.set(row.user_id, row.full_name?.trim() || 'Мұғалім'));
+  data?.forEach((row) => names.set(row.user_id, row.full_name?.trim() || tr('role.teacher')));
   return names;
 }
 
@@ -198,7 +199,7 @@ export async function getLesson(lessonId: string): Promise<LessonFull | null> {
   if (error) fail(error);
   if (!data) return null;
   const names = await authorNames([data.author_id]);
-  return { ...data, author_name: (data.author_id && names.get(data.author_id)) || 'Мұғалім' };
+  return { ...data, author_name: (data.author_id && names.get(data.author_id)) || tr('role.teacher') };
 }
 
 export async function savedLessons(): Promise<LessonCard[]> {
@@ -223,7 +224,7 @@ export async function savedLessons(): Promise<LessonCard[]> {
     return [{
       lesson_id: lesson.id,
       title: lesson.title,
-      author_name: (lesson.author_id && names.get(lesson.author_id)) || 'Мұғалім',
+      author_name: (lesson.author_id && names.get(lesson.author_id)) || tr('role.teacher'),
       published_at: lesson.published_at,
       excerpt: (lesson.body_md ?? '').replace(/[#*_>`[\]()-]+/g, '').slice(0, 180),
       media_url: lesson.media_url,
@@ -262,7 +263,7 @@ export async function getNote(lessonId: string): Promise<{ content: string; upda
 }
 
 export async function saveNote(studentId: string, lessonId: string, content: string): Promise<void> {
-  if (content.length > 10_000) throw new ClassesApiError('Жазба 10 000 таңбадан аспасын.', 'TOO_LONG');
+  if (content.length > 10_000) throw new ClassesApiError(tr('err.noteTooLong'), 'TOO_LONG');
   const { error } = await supabase
     .from('student_lesson_notes')
     .upsert({ student_id: studentId, lesson_id: lessonId, content }, { onConflict: 'student_id,lesson_id' });
@@ -317,7 +318,7 @@ export async function adminLessons(): Promise<OwnLesson[]> {
   const names = await authorNames((data ?? []).map((row) => row.author_id));
   return (data ?? []).map((row) => ({
     ...(row as OwnLesson),
-    author_name: (row.author_id && names.get(row.author_id)) || 'Мұғалім',
+    author_name: (row.author_id && names.get(row.author_id)) || tr('role.teacher'),
   }));
 }
 

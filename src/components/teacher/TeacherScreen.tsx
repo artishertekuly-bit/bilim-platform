@@ -6,6 +6,7 @@ import { Link } from 'react-router-dom';
 import AppShell from '@/components/bl/AppShell';
 import Avatar from '@/components/bl/Avatar';
 import { Page, PageTitle, TopBar } from '@/components/bl/ui';
+import { useT } from '@/i18n';
 import { useAuth } from '@/lib/auth-context';
 
 export default function TeacherScreen({
@@ -25,12 +26,13 @@ export default function TeacherScreen({
   wide?: boolean;
   children: ReactNode;
 }) {
+  const { t } = useT();
   const { user } = useAuth();
 
   if (back) {
     return (
       <AppShell nav={false}>
-        <TopBar back={back} backLabel={backLabel ?? 'Артқа'} title={title} right={right} />
+        <TopBar back={back} backLabel={backLabel ?? t('common.back')} title={title} right={right} />
         <Page wide={wide} className="pt-2">
           {children}
         </Page>
@@ -46,7 +48,7 @@ export default function TeacherScreen({
           subtitle={subtitle}
           right={
             right ?? (
-              <Link to="/settings" aria-label="Баптаулар" className="flex-none rounded-full no-underline">
+              <Link to="/settings" aria-label={t('nav.settings')} className="flex-none rounded-full no-underline">
                 <Avatar name={user?.fullName} url={user?.avatarUrl} size="sm" />
               </Link>
             )

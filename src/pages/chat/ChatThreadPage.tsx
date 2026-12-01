@@ -8,6 +8,7 @@ import { BackIcon, SendIcon } from '@/components/bl/icons';
 import { ErrorNote, LoadingBlock } from '@/components/bl/ui';
 import { useAuth } from '@/lib/auth-context';
 import { CHAT_ROLE_LABEL, chatKeys, dayLabel } from '@/lib/chat-ui';
+import { intlLocale, useT } from '@/i18n';
 import {
   getChatContacts,
   getChatMessages,
@@ -22,6 +23,7 @@ import {
 const MAX = 4000;
 
 export default function ChatThreadPage() {
+  const { t, locale } = useT();
   const { threadId = '' } = useParams();
   const { user } = useAuth();
   const queryClient = useQueryClient();
@@ -81,14 +83,14 @@ export default function ChatThreadPage() {
     }
   };
 
-  const name = thread?.displayName ?? contact?.fullName ?? 'Чат';
+  const name = thread?.displayName ?? contact?.fullName ?? t('nav.chat');
 
   return (
     <div className="flex h-[100dvh] flex-col bg-bl-bg font-sans text-bl-ink">
       <header className="flex items-center gap-2.5 border-b border-bl-line bg-white pb-2.5 pl-1 pr-4 pt-3">
         <Link
           to="/chat"
-          aria-label="Чаттарға оралу"
+          aria-label={t('chat.back')}
           className="flex h-11 w-11 flex-none items-center justify-center rounded-xl text-bl-ink no-underline hover:bg-bl-soft"
         >
           <BackIcon />
@@ -105,7 +107,7 @@ export default function ChatThreadPage() {
           {messages.isLoading ? <LoadingBlock rows={3} /> : null}
           {messages.isError ? <ErrorNote error={messages.error} onRetry={() => messages.refetch()} /> : null}
           {messages.data && !sorted.length ? (
-            <p className="m-0 py-6 text-center text-sm text-bl-ink2">Әзірге хабарлама жоқ. Бірінші болып жазыңыз.</p>
+            <p className="m-0 py-6 text-center text-sm text-bl-ink2">{t('chat.empty')}</p>
           ) : null}
           {sorted.map((m, i) => {
             const mine = m.senderId === user?.id;
@@ -122,10 +124,10 @@ export default function ChatThreadPage() {
                         : 'whitespace-pre-wrap rounded-[16px_16px_16px_4px] border border-bl-line bg-white px-3.5 py-[11px] text-[15px] leading-[1.45]'
                     }
                   >
-                    {m.deletedAt ? <span className="italic opacity-70">Хабарлама өшірілді</span> : m.body}
+                    {m.deletedAt ? <span className="italic opacity-70">{t('chat.deleted')}</span> : m.body}
                   </div>
                   <span className="text-[11px] text-bl-ink2">
-                    {new Date(m.createdAt).toLocaleTimeString('kk-KZ', { hour: '2-digit', minute: '2-digit' })}
+                    {new Date(m.createdAt).toLocaleTimeString(intlLocale(locale), { hour: '2-digit', minute: '2-digit' })}
                   </span>
                 </div>
               </Fragment>
@@ -140,7 +142,7 @@ export default function ChatThreadPage() {
           {send.isError ? <ErrorNote error={send.error} /> : null}
           <div className="flex items-end gap-2">
             <label htmlFor="chat-msg" className="sr-only">
-              Хабарлама
+              {t('chat.message')}
             </label>
             <textarea
               id="chat-msg"
@@ -149,12 +151,12 @@ export default function ChatThreadPage() {
               maxLength={MAX}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={onKeyDown}
-              placeholder="Хабарлама"
+              placeholder={t('chat.message')}
               className="box-border max-h-[120px] min-h-12 flex-1 resize-none rounded-[14px] border border-bl-field bg-white px-3.5 py-3 text-base leading-[1.4] text-bl-ink focus:outline focus:outline-2 focus:outline-offset-2 focus:outline-bl-ink"
             />
             <button
               type="submit"
-              aria-label="Жіберу"
+              aria-label={t('games.send')}
               disabled={!draft.trim() || send.isPending}
               className="flex h-12 w-12 flex-none items-center justify-center rounded-[14px] border-0 bg-bl-btn text-white disabled:bg-bl-handle disabled:text-bl-ink3"
             >
