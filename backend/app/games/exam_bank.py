@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import Any
 
 from ..examiner.session.errors import ExaminerError
+from ..examiner.session.grading import AnswerInvalid, check_answer
 from ..examiner.session.practice import PracticeEntry
 from ..examiner.session.service import on_demand_daily_limit, on_demand_enabled
 
@@ -24,5 +25,5 @@ async def examiner_service() -> Any:
     return await get_service()
 
 
-__all__ = ["GAME_TIERS", "ExaminerError", "PracticeEntry", "examiner_service", "on_demand_daily_limit",
-           "on_demand_enabled"]
+__all__ = ["GAME_TIERS", "AnswerInvalid", "ExaminerError", "PracticeEntry", "check_answer", "examiner_service",
+           "on_demand_daily_limit", "on_demand_enabled"]

@@ -21,7 +21,9 @@ from .base import (
     Outcome,
     PlayerInfo,
     ask,
-    check_option,
+    chosen,
+    reveal,
+    submit,
     clone,
     find_player,
     later,
@@ -211,11 +213,9 @@ async def act(state: dict[str, Any], user_id: str, action: dict[str, Any], ctx: 
         raise GameRuleError("NOT_YOUR_TURN", "Қазір сіздің кезегіңіз емес.")
     if kind == "answer" and state["phase"] == "question":
         question = state["question"]
-        option = check_option(question, action.get("option"))
-        correct = option == question["correct"]
-        question["answers"][user_id] = option
-        log = [AnswerLog(question["qid"], user_id, correct, option)]
-        state["last"] = {"seat": player["seat"], "ok": correct, "chosen": option, "right_option": question["correct"]}
+        answer, correct = submit(question, user_id, action)
+        log = [AnswerLog(question["qid"], user_id, correct, chosen(answer), answer)]
+        state["last"] = {"seat": player["seat"], "ok": correct, "chosen": chosen(answer), **reveal(question)}
         if correct:
             state["stats"][user_id]["correct"] += 1
             state["phase"] = "shoot"
@@ -294,8 +294,7 @@ async def timeout(state: dict[str, Any], ctx: Ctx) -> Outcome:
     log = []
     if phase == "question" and state["question"]:
         log = [AnswerLog(state["question"]["qid"], player["id"], None)]
-        state["last"] = {"seat": player["seat"], "ok": False, "timeout": True,
-                         "right_option": state["question"]["correct"]}
+        state["last"] = {"seat": player["seat"], "ok": False, "timeout": True, **reveal(state["question"])}
     else:
         state["last"] = {"seat": player["seat"], "timeout": True}
     return await _pass_turn(state, ctx, log)

@@ -23,7 +23,7 @@ import asyncpg
 from .. import rate_limit
 from . import queries as Q
 from .dto import ActionRequest, CreateRoomRequest, PreviewRequest
-from .engines import CARD_GAMES, CARD_MIN, ENGINES, MIN_BANK, MODES, debate, deck_format
+from .engines import CARD_GAMES, CARD_MIN, ENGINES, MIN_BANK, MODES, debate, deck_format, task_formats
 from ..lang import normalize_lang
 from . import messages as _messages  # noqa: F401 — D103: ойын хабарламаларын каталогқа тіркейді
 from .exam_bank import ExaminerError, PracticeEntry, examiner_service
@@ -322,7 +322,8 @@ class GamesService:
                                                  need=CARD_MIN[game])
             return {"source": SOURCE, "game": game, **data}
         data = await self._examiner_call(self._bank.preview(user_id, subject_id, req.topic_query,
-                                                            needed=MIN_BANK[game], lang=lang))
+                                                            needed=MIN_BANK[game], lang=lang,
+                                                            formats=task_formats(game)))
         return {"source": SOURCE, **data}
 
     # ------------------------------------------------------------------ бөлмелер
@@ -352,7 +353,8 @@ class GamesService:
                                                              need=CARD_MIN[game], lang=lang))
         else:
             deck = await self._deck(self._bank.subject_deck(user_id, subject_id, req.topic_query,
-                                                            min_bank=MIN_BANK[game], lang=lang))
+                                                            min_bank=MIN_BANK[game], lang=lang,
+                                                            formats=task_formats(game)))
         scope = deck.scope(SOURCE, subject_id=subject_id, book=None)
         async with self._pool.acquire() as conn:
             name = _short_name(await conn.fetchval(Q.DISPLAY_NAME, user_id) or "", 0)

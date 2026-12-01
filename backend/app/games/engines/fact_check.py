@@ -40,6 +40,7 @@ from .base import (
 
 GAME_TYPE = "fact_check"
 DECK_FORMAT = "true_false_fix"
+TASK_FORMATS = ("mcq", "true_false_fix")    # D104: тұжырымға айналатын емтихан форматтары
 MIN_PLAYERS, MAX_PLAYERS = 1, 6
 SOLO_PLAYERS = 1
 DEFAULT_ROUNDS, MIN_ROUNDS, MAX_ROUNDS = 8, 5, 12
@@ -103,7 +104,17 @@ def make_statement(question: Question, ctx: Ctx, to: Sequence[str], truth: bool 
     options = [dict(o) for o in question.options]
     claim: str | None = None
     shown_id: str | None = None   # D102: тесттен жасалған тұжырымның нұсқасы — «Сенемін» деген оқушының таңдауы
-    if question.format == "true_false_fix":
+    native = False                # D104: емтихан банкінің «дұрыс/бұрыс» тапсырмасы (түзету нұсқалары жоқ)
+    correction = ""
+    if question.format == "true_false_fix" and question.content is not None:
+        native = True
+        content, key = question.content or {}, question.key or {}
+        truth = bool(key.get("is_true"))
+        claim = str(content.get("statement") or "")
+        options, fix = [], None
+        correction = str(key.get("correction") or "")
+        explanation = question.explanation or ("Тұжырым дұрыс." if truth else f"Дұрысы: {correction}")
+    elif question.format == "true_false_fix":
         truth = bool(question.truth)
         fix = None if truth else question.correct
         right = next((o["text"] for o in options if o["id"] == fix), "")
@@ -126,11 +137,24 @@ def make_statement(question: Question, ctx: Ctx, to: Sequence[str], truth: bool 
         "stem": question.stem,
         "claim": claim,
         "options": options[:MAX_FIXES],
-        "answer_key": {"truth": truth, "fix": fix, "explanation": explanation, "shown": shown_id},
+        "answer_key": {"truth": truth, "fix": fix, "explanation": explanation, "shown": shown_id, "native": native,
+                       "correction": correction if native else None},
         "to": list(to),
         "deadline": later(ctx.now, ANSWER_S),
         "answers": {},
     }
+
+
+def follow_plan(state: dict[str, Any], truth: bool) -> None:
+    """Тапсырманың өз шындығы жоспардан басқа болса (банктің «дұрыс/бұрыс» тапсырмасы), жоспардың алдағы
+    раундтарының бірімен орын ауыстырады: жалпы теңгерім сақталады."""
+    plan = (state.get("secret") or {}).get("truths")
+    index = state["round"] - 1
+    if not plan or not 0 <= index < len(plan) or plan[index] == truth:
+        return
+    later_index = next((j for j in range(index + 1, len(plan)) if plan[j] == truth), None)
+    if later_index is not None:
+        plan[index], plan[later_index] = plan[later_index], plan[index]
 
 
 def score(key: dict[str, Any], answer: dict[str, Any] | None) -> tuple[int, bool | None, bool]:
@@ -142,6 +166,8 @@ def score(key: dict[str, Any], answer: dict[str, Any] | None) -> tuple[int, bool
         return (TRUE_POINTS if ok else 0), ok, False
     if answer["choice"] != "false":
         return 0, False, False
+    if key.get("native"):     # D104: түзету нұсқасы жоқ — қатені аңғару толық ұпай
+        return SPOT_POINTS + FIX_BONUS, True, True
     fixed = answer.get("option") == key["fix"]
     return SPOT_POINTS + (FIX_BONUS if fixed else 0), True, fixed
 
@@ -190,6 +216,7 @@ async def _next_round(state: dict[str, Any], ctx: Ctx, log: list[AnswerLog]) -> 
     question = await take_question(ctx, state, topic_ids=state["topics"],
                                    difficulty=difficulty_for(state["round"], state["rounds"]), viewers=alive)
     state["statement"] = make_statement(question, ctx, alive, truth=planned_truth(state))
+    follow_plan(state, state["statement"]["answer_key"]["truth"])
     state["ready"] = []
     state["phase"] = "question"
     state["deadline"] = state["statement"]["deadline"]
@@ -212,13 +239,17 @@ def _close(state: dict[str, Any], ctx: Ctx) -> Outcome:
         if ok and not key["truth"]:
             stats["spotted"] += 1
             stats["fixed"] += int(fixed)
-        log.append(AnswerLog(statement["qid"], uid, full if answer is not None else None, believed(key, answer)))
+        # D104: банктің «дұрыс/бұрыс» тапсырмасы емтихан пішінімен жазылады (verdict), тесттен жасалғаны — нұсқамен.
+        payload = {"verdict": answer["choice"] == "true"} if answer is not None and key.get("native") else None
+        log.append(AnswerLog(statement["qid"], uid, full if answer is not None else None, believed(key, answer),
+                             payload))
         by_seat[seats[uid]] = {"points": points, "ok": ok, "fixed": fixed,
                                "choice": answer["choice"] if answer else None,
                                "option": answer.get("option") if answer else None}
     state["last"] = {"round": state["round"], "qid": statement["qid"], "stem": statement["stem"],
                      "claim": statement["claim"], "truth": key["truth"], "fix": key["fix"],
-                     "fix_text": next((o["text"] for o in statement["options"] if o["id"] == key["fix"]), None),
+                     "fix_text": next((o["text"] for o in statement["options"] if o["id"] == key["fix"]), None)
+                     or (key.get("correction") or None if key.get("native") and not key["truth"] else None),
                      "explanation": key["explanation"], "players": by_seat}
     state["phase"] = "reveal"
     state["ready"] = []
@@ -247,7 +278,7 @@ async def act(state: dict[str, Any], user_id: str, action: dict[str, Any], ctx: 
         if choice not in ("true", "false"):
             raise GameRuleError("INVALID_ACTION", "Таңдау: «Сенемін» не «Сенбеймін».", status=422)
         answer: dict[str, Any] = {"choice": choice}
-        if choice == "false":
+        if choice == "false" and statement["options"]:     # банктің «дұрыс/бұрыс» тапсырмасында түзету нұсқасы жоқ
             option = action.get("option")
             if option not in {o["id"] for o in statement["options"]}:
                 raise GameRuleError("FIX_REQUIRED", "«Сенбеймін» үшін дұрыс түзетуді таңдаңыз.", status=422)

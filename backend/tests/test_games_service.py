@@ -14,6 +14,7 @@ from types import SimpleNamespace
 from app import rate_limit
 from app.examiner.session.input_filter import ModerationSchema
 from app.examiner.session.retrieval import McqAssembly
+from app.examiner.session.tasks import TaskAssembly, TaskRef
 from app.games.dto import ActionRequest, CreateRoomRequest
 from app.games.errors import GamesError
 from app.games.judge import JudgeVerdict, SideScore
@@ -80,6 +81,28 @@ class FakeExaminer:
                 chosen += [r["question_id"] for r in fresh]
                 generated = missing
         return McqAssembly(tuple(chosen), from_bank, generated, not (query_text or "").strip())
+
+    async def assemble_tasks(self, student_id, subject_id, query_text, count, *, formats=(), lang="kk",
+                             generate=True, cap=12, bank_only=False):
+        """D104: аралас жинақтың жалғаны — банктен ойынның форматтары, жетпегені `cap`-қа дейін генерация (тест)."""
+        self.calls.append({"subject": subject_id, "query": query_text, "count": count, "bank_only": bank_only,
+                           "generate": generate, "cap": cap, "formats": list(formats)})
+        pool = [r for r in self.db.exam_pool if r["subject"] == subject_id and r.get("format", "mcq") in formats
+                and matches(r, query_text)]
+        refs = [TaskRef(r["question_id"], r.get("level", 1), r.get("format", "mcq"), r["tier"], r.get("topic_id"))
+                for r in pool[:count]]
+        from_bank = len(refs)
+        missing = min(cap, max(0, count - from_bank)) if generate else 0
+        broad = not (query_text or "").strip()
+        if bank_only:
+            return TaskAssembly(tuple(refs), from_bank, 0, broad, deficit=missing)
+        if missing:
+            fresh = [{"question_id": str(uuid.uuid4()), "topic_id": "hist8#§5", "era": None, "subtopic": None,
+                      "tier": "X1", "subject": subject_id, "origin": "generated"} for _ in range(missing)]
+            self.db.exam_pool += fresh
+            self.generated.append(missing)
+            refs += [TaskRef(r["question_id"], 1, "mcq", "X1", r["topic_id"]) for r in fresh]
+        return TaskAssembly(tuple(refs), from_bank, missing, broad)
 
     async def on_demand_used_today(self, student_id):
         return self.used_today
@@ -214,6 +237,21 @@ class FakeDB:
     def q_examiner_items_lang(self, ids, lang):
         return next((self._translated(r, lang) for r in self.exam_pool if r["question_id"] in ids), None)
 
+    # D104: games.examiner_task_items(ids, lang) — кез келген код форматы, кілті бөлек (тест — correct_option_id)
+    def q_task_items(self, ids, lang):
+        rows = []
+        for r in self.exam_pool:
+            if r["question_id"] not in ids:
+                continue
+            fmt = r.get("format", "mcq")
+            item = self._exam_item(r) if lang == "kk" else self._translated(r, lang)
+            content = item["content"] if fmt == "mcq" else r["content"]
+            key = {"correct_option_id": item["correct_option_id"]} if fmt == "mcq" else r["key"]
+            rows.append({"question_id": r["question_id"], "topic_id": r.get("topic_id"), "era": item.get("era"),
+                         "subtopic": item.get("subtopic"), "level": r.get("level", 1), "format": fmt,
+                         "tier": r["tier"], "content": content, "key": key, "explanation": r.get("explanation")})
+        return rows
+
     def q_card_facts_lang(self, ids, lang):
         return [self._translated(r, lang) for r in self.exam_pool if r["question_id"] in ids]
 
@@ -345,7 +383,10 @@ class FakeConn:
         return self.db.handle(sql, args) or []
 
     async def fetchrow(self, sql, *args):
-        return self.db.handle(sql, args)
+        result = self.db.handle(sql, args)
+        if isinstance(result, list):     # бір сұрау fetch-ке де, fetchrow-ға да (games:task_items)
+            return result[0] if result else None
+        return result
 
     async def fetchval(self, sql, *args):
         return self.db.handle(sql, args)

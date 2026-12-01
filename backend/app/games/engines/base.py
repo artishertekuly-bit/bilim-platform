@@ -14,6 +14,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Protocol
 
+from ..tasks import AnswerInvalid, grade_task, is_task, normalize_answer, solution, time_factor
+
 # Ойыншыға ешқашан жіберілмейтін өрістер (api §8, D67): CI тесті проекцияда осылардың жоғын тексереді.
 SECRET_KEYS = frozenset({"correct", "answer_key", "reference_context", "ships", "cards", "secret"})
 
@@ -42,6 +44,11 @@ class Question:
     format: str = "mcq"
     explanation: str = ""
     truth: bool | None = None
+    # D104: емтихан банкінің код форматтары (сәйкестендіру, реттілік, қате қадам, дұрыс/бұрыс, басымдық …):
+    # content — клиентке баратын пішін, key — тек серверде. Тестте екеуі де бос (stem/options/correct жеткілікті).
+    content: dict[str, Any] | None = None
+    key: dict[str, Any] | None = None
+    level: int = 1
 
 
 class QuestionSource(Protocol):
@@ -138,22 +145,30 @@ def human_ids(state: dict[str, Any]) -> list[str]:
 
 
 def ask(question: Question, *, to: Sequence[str], now: datetime, seconds: float, rng: random.Random) -> dict[str, Any]:
-    """Сұрақты күйге қою. Нұсқалардың реті әр сұрағанда араластырылады (id сақталады)."""
-    options = [dict(option) for option in question.options]
-    rng.shuffle(options)
-    return {
+    """Сұрақты күйге қою. Тесттің нұсқалары әр сұрағанда араластырылады (id сақталады). D104: басқа код форматы
+    (`content` + серверлік `answer_key`) өз пішінімен қойылады, жауап уақыты форматына қарай ұзарады."""
+    fmt = question.format if is_task(question.format) and question.content else "mcq"
+    factor = time_factor(fmt)
+    state: dict[str, Any] = {
         "qid": question.question_id,
         "topic_id": question.topic_id,
         "paragraph": question.paragraph,
         "difficulty": question.difficulty,
-        "stem": question.stem,
-        "options": options,
-        "correct": question.correct,
+        "format": fmt,
         "to": list(to),
-        "deadline": later(now, seconds),
+        "deadline": later(now, seconds * factor),
+        "time_factor": factor,
         "removed": [],
         "answers": {},
+        "marks": {},
     }
+    if fmt == "mcq":
+        options = [dict(option) for option in question.options]
+        rng.shuffle(options)
+        return state | {"stem": question.stem, "options": options, "correct": question.correct}
+    content = dict(question.content or {})
+    return state | {"stem": str(content.get("stem") or ""), "options": [], "content": content,
+                    "answer_key": dict(question.key or {}), "explanation": question.explanation}
 
 
 def public_question(question: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -161,16 +176,20 @@ def public_question(question: dict[str, Any] | None) -> dict[str, Any] | None:
     if not question:
         return None
     removed = set(question.get("removed") or ())
-    return {
+    view = {
         "qid": question["qid"],
         "paragraph": question["paragraph"],
         "difficulty": question["difficulty"],
+        "format": question.get("format", "mcq"),
         "stem": question["stem"],
         "options": [o for o in question["options"] if o["id"] not in removed],
         "to": list(question["to"]),
         "deadline": question["deadline"],
         "answered": sorted(question.get("answers") or {}),
     }
+    if question.get("content") is not None:
+        view["content"] = question["content"]
+    return view
 
 
 def check_option(question: dict[str, Any], option: Any) -> str:
@@ -179,6 +198,79 @@ def check_option(question: dict[str, Any], option: Any) -> str:
     if option in (question.get("removed") or ()):
         raise GameRuleError("INVALID_OPTION", "Бұл нұсқа алынып тасталған.", status=422)
     return option
+
+
+def is_mcq(question: dict[str, Any]) -> bool:
+    return question.get("format", "mcq") == "mcq"
+
+
+def take_answer(question: dict[str, Any], action: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+    """D104: ойыншының жауабы — (пішіні, дұрыс па). Тест: `option` (не answer.option_id); басқа формат: `answer`
+    объектісі, емтиханның код тексерушісімен. Пішіні қате — 422."""
+    if is_mcq(question):
+        raw = action.get("option")
+        if raw is None and isinstance(action.get("answer"), dict):
+            raw = action["answer"].get("option_id")
+        option = check_option(question, raw)
+        return {"option_id": option}, option == question["correct"]
+    fmt = question["format"]
+    try:
+        answer = normalize_answer(fmt, action.get("answer"))
+        ok = grade_task(fmt, question.get("content") or {}, question.get("answer_key") or {}, answer)
+    except AnswerInvalid:
+        raise GameRuleError("INVALID_ANSWER", "Жауаптың пішіні қате.", status=422) from None
+    return answer, ok
+
+
+def submit(question: dict[str, Any], user_id: str, action: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+    """Жауапты сұрақтың күйіне жазу: пішіні `answers`-те, бағасы `marks`-те (екеуі де клиентке бармайды)."""
+    answer, ok = take_answer(question, action)
+    question["answers"][user_id] = answer
+    question.setdefault("marks", {})[user_id] = ok
+    return answer, ok
+
+
+def answer_of(question: dict[str, Any], user_id: str) -> dict[str, Any] | None:
+    """Сақталған жауап (ескі күйде — нұсқаның id-і)."""
+    value = (question.get("answers") or {}).get(user_id)
+    if value is None or isinstance(value, dict):
+        return value
+    return {"option_id": value}
+
+
+def is_right(question: dict[str, Any], user_id: str) -> bool:
+    if user_id in (question.get("marks") or {}):
+        return bool(question["marks"][user_id])
+    answer = answer_of(question, user_id)
+    return bool(answer) and answer.get("option_id") == question.get("correct")
+
+
+def chosen(answer: dict[str, Any] | None) -> str | None:
+    """Тесттің таңдалған нұсқасы (журнал мен көрсетуге); басқа форматта — None."""
+    return answer.get("option_id") if answer else None
+
+
+def my_answer(question: dict[str, Any] | None, user_id: str) -> Any:
+    """Жеке көрініс үшін: тестте — нұсқаның id-і (бұрынғыша), басқа форматта — жауаптың пішіні."""
+    if not question:
+        return None
+    answer = answer_of(question, user_id)
+    if answer is None:
+        return None
+    return chosen(answer) if is_mcq(question) else answer
+
+
+def reveal(question: dict[str, Any]) -> dict[str, Any]:
+    """Раунд жабылған соң ашылатыны: тест — дұрыс нұсқа (бұрынғыша `right_option`), басқа формат — шешімі."""
+    if is_mcq(question):
+        return {"right_option": question.get("correct")}
+    return {"right_option": None, "format": question["format"],
+            "solution": solution(question["format"], question.get("answer_key")),
+            "explanation": question.get("explanation") or ""}
+
+
+def answer_seconds(question: dict[str, Any], seconds: float) -> float:
+    return seconds * float(question.get("time_factor") or 1.0)
 
 
 async def take_question(

@@ -91,7 +91,7 @@ from .dto import (
     X3Result,
 )
 from . import messages as _messages  # noqa: F401 — D103: емтихан хабарламаларын каталогқа тіркейді
-from . import mixed, practice, retrieval
+from . import mixed, practice, retrieval, tasks
 from . import topics as topic_search
 from .errors import ExaminerError, not_found, validation
 from .grading import AnswerInvalid, check_answer, check_hybrid_answer, extract_text_answer
@@ -1408,6 +1408,15 @@ class ExaminerService:
             "and created_at >= date_trunc('day', now()) and composition ? 'on_demand'",
             student_id,
         ) or 0)
+
+    async def assemble_tasks(self, student_id: str, subject_id: str, query_text: str | None, count: int,
+                             **options: Any) -> tasks.TaskAssembly:
+        """D104: ойынға аралас деңгейлі жинақ (код тексеретін форматтар, салмақпен). Банк бірінші; генерация тек
+        тапшылыққа, `cap`-қа дейін және тек талап бойынша генерация қосулы болса."""
+        if not on_demand_enabled():
+            options["generate"] = False
+        return await tasks.TaskAssembler(self, self._rng).assemble(student_id, subject_id, query_text, count,
+                                                                   **options)
 
     async def record_practice(self, entries: Sequence[practice.PracticeEntry]) -> tuple[int, int]:
         """D104: ойындағы банк тапсырмасы — көрсетілгені exposure-ге, жауабы practice_answers-ке. Емтихан бағасына

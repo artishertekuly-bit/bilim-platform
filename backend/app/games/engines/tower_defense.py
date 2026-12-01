@@ -21,7 +21,9 @@ from .base import (
     PlayerInfo,
     active_ids,
     ask,
-    check_option,
+    chosen,
+    reveal,
+    submit,
     clone,
     find_player,
     iso,
@@ -265,9 +267,8 @@ async def act(state: dict[str, Any], user_id: str, action: dict[str, Any], ctx: 
         challenge = run["challenge"]
         if challenge is None:
             raise GameRuleError("NO_QUESTION", "Бұл толқынға сұрақ бітті: мұнара қойып, толқынды бастаңыз.")
-        option = check_option(challenge, action.get("option"))
-        correct = option == challenge["correct"]
-        log = [AnswerLog(challenge["qid"], user_id, correct, option)]
+        answer, correct = submit(challenge, user_id, action)
+        log = [AnswerLog(challenge["qid"], user_id, correct, chosen(answer), answer)]
         run["answered"] += 1
         gained = 0
         if correct:
@@ -278,7 +279,7 @@ async def act(state: dict[str, Any], user_id: str, action: dict[str, Any], ctx: 
             run["score"] += SCORE_CORRECT
         else:
             run["streak"] = 0
-        run["feedback"] = {"ok": correct, "coins": gained, "right_option": challenge["correct"]}
+        run["feedback"] = {"ok": correct, "coins": gained, **reveal(challenge)}
         run["challenge"] = None
         if run["answered"] < QUIZ_PER_WAVE:
             log += await _new_challenge(state, user_id, ctx)

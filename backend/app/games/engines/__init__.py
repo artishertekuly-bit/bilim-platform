@@ -3,6 +3,8 @@ leave, deadline, results, public_view, private_view."""
 
 from types import ModuleType
 
+from ..tasks import TASK_FORMATS
+
 from . import (auction, baige, battleship, bunker, checkers, conquest, debate, escape_room, fact_check, spyfall,
                tower_defense)
 
@@ -44,6 +46,12 @@ MIN_BANK: dict[str, int] = {"conquest": 12, "checkers": 10, "battleship": 10, "b
 # D100: колодасы карта болатын ойындар (term_card / role_card) және бөлме ашуға керек ең аз элемент.
 CARD_GAMES: frozenset[str] = frozenset(g for g, e in ENGINES.items() if getattr(e, "CARD_DECK", False))
 CARD_MIN: dict[str, int] = {"spyfall": spyfall.MIN_CANDIDATES, "bunker": 6}
+
+
+def task_formats(game_type: str) -> tuple[str, ...]:
+    """D104: ойын колодасына кіретін емтихан форматтары (аралас деңгей). Әдепкіде — барлық код форматы;
+    «Сенемін — Сенбеймін» тек тұжырымға айналатындарын алады (тест пен «дұрыс/бұрыс»)."""
+    return getattr(ENGINES[game_type], "TASK_FORMATS", TASK_FORMATS)
 
 
 def deck_format(game_type: str) -> str:

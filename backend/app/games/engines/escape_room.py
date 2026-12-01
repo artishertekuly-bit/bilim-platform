@@ -22,7 +22,8 @@ from .base import (
     PlayerInfo,
     active_ids,
     ask,
-    check_option,
+    chosen,
+    submit,
     clone,
     find_player,
     iso,
@@ -124,9 +125,8 @@ async def act(state: dict[str, Any], user_id: str, action: dict[str, Any], ctx: 
         if run["solved"] >= LOCKS or run["challenge"] is None:
             raise GameRuleError("CODE_STEP", "Барлық құлып ашық: шығыс кодын енгізіңіз.")
         challenge = run["challenge"]
-        option = check_option(challenge, action.get("option"))
-        correct = option == challenge["correct"]
-        log = [AnswerLog(challenge["qid"], user_id, correct, option)]
+        answer, correct = submit(challenge, user_id, action)
+        log = [AnswerLog(challenge["qid"], user_id, correct, chosen(answer), answer)]
         run["attempts"] += 1
         if correct:
             run["solved"] += 1

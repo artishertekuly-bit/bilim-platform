@@ -19,7 +19,10 @@ from .base import (
     PlayerInfo,
     active_ids,
     ask,
-    check_option,
+    chosen,
+    is_mcq,
+    reveal,
+    take_answer,
     clone,
     find_player,
     iso,
@@ -202,7 +205,8 @@ async def act(state: dict[str, Any], user_id: str, action: dict[str, Any], ctx: 
         return _use_card(state, user_id, action, ctx)
     if kind == "answer":
         _require_turn(state, user_id, "question")
-        return _answer(state, user_id, check_option(state["question"], action.get("option")), ctx)
+        answer, correct = take_answer(state["question"], action)
+        return _answer(state, user_id, answer, correct, ctx)
     raise GameRuleError("INVALID_ACTION", "Белгісіз әрекет.", status=422)
 
 
@@ -221,6 +225,8 @@ def _use_card(state: dict[str, Any], user_id: str, action: dict[str, Any], ctx: 
         _require_turn(state, user_id, "question")
         question = state["question"]
         if card == "fifty":
+            if not is_mcq(question):    # D104: нұсқасы жоқ тапсырмада 50/50 жоқ, карта жұмсалмайды
+                raise GameRuleError("CARD_UNAVAILABLE", "50/50 тек нұсқалары бар сұрақта қолданылады.", status=422)
             if question["removed"]:
                 raise GameRuleError("CARD_USED", "50/50 бұл сұрақта қолданылды.", status=422)
             wrong = [o["id"] for o in question["options"] if o["id"] != question["correct"]]
@@ -239,14 +245,17 @@ def _grant_card(stats: dict[str, Any], ctx: Ctx) -> str:
     return card
 
 
-def _answer(state: dict[str, Any], user_id: str, option: str | None, ctx: Ctx) -> Outcome:
+def _answer(state: dict[str, Any], user_id: str, answer: dict[str, Any] | None, correct: bool,
+            ctx: Ctx) -> Outcome:
     question = state["question"]
     stats = state["stats"][user_id]
-    correct = option == question["correct"]
-    if option is not None and not correct and stats["second"]:
-        # Екінші мүмкіндік: таңдалған нұсқа алынып, сол сұраққа тағы бір рет жауап беріледі.
+    correct = answer is not None and correct
+    option = chosen(answer)
+    if answer is not None and not correct and stats["second"]:
+        # Екінші мүмкіндік: тестте таңдалған нұсқа алынады; басқа тапсырмада жай тағы бір әрекет беріледі.
         stats["second"] = False
-        question["removed"] = sorted(set(question["removed"]) | {option})
+        if option is not None:
+            question["removed"] = sorted(set(question["removed"]) | {option})
         remaining = (parse_time(question["deadline"]) - ctx.now).total_seconds()
         if remaining < MIN_SECOND_CHANCE_S:
             question["deadline"] = later(ctx.now, MIN_SECOND_CHANCE_S)
@@ -254,7 +263,9 @@ def _answer(state: dict[str, Any], user_id: str, option: str | None, ctx: Ctx) -
         state["last"] = {"player": user_id, "cell": state["cell"], "ok": False, "second_chance": True}
         return Outcome(state)
 
-    question["answers"][user_id] = option
+    if answer is not None:
+        question["answers"][user_id] = answer
+        question.setdefault("marks", {})[user_id] = correct
     cell = state["cells"][state["cell"]]
     award = None
     if correct:
@@ -273,9 +284,10 @@ def _answer(state: dict[str, Any], user_id: str, option: str | None, ctx: Ctx) -
         stats["streak"] = 0
     state["last"] = {
         "player": user_id, "cell": state["cell"], "ok": correct, "chosen": option,
-        "correct_option": question["correct"], "qid": question["qid"], "card_awarded": bool(award),
+        "correct_option": question.get("correct"), "qid": question["qid"], "card_awarded": bool(award),
+        **reveal(question),
     }
-    log = [AnswerLog(question["qid"], user_id, correct if option is not None else None, option)]
+    log = [AnswerLog(question["qid"], user_id, correct if answer is not None else None, option, answer)]
     outcome = _advance(state, ctx)
     outcome.log = log
     return outcome
@@ -288,7 +300,7 @@ async def timeout(state: dict[str, Any], ctx: Ctx) -> Outcome:
     if parse_time(state["ends_at"]) <= ctx.now:
         return _finish(state, "time_limit")
     if state["phase"] == "question":
-        return _answer(state, _current(state), None, ctx)
+        return _answer(state, _current(state), None, False, ctx)
     state["last"] = {"player": _current(state), "skipped": True}
     return _advance(state, ctx)
 

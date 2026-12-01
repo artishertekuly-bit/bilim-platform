@@ -86,23 +86,26 @@ class SubjectDeckTests(SubjectCase):
         self.assertEqual(sorted(view["room"]["scope"]["labels"]), sorted(["Ежелгі", "Орта", "Жаңа", "Қазіргі"]))
         self.assertIn("examiner", self.db.sources)              # сұрақты көрді — журналда көзі бар
 
-    def test_short_bank_generates_only_up_to_the_game_minimum(self) -> None:
+    def test_short_bank_generates_only_up_to_the_room_cap(self) -> None:
+        """D104: аралас колодаға жетпегені генерацияланады, бірақ бір бөлмеге GEN_CAP-тан (12) көп емес."""
         self.db.exam_pool = exam_rows(SUBJECT, 4, eras=("Түрік қағанаты",))
         view = self.create(topic="Түрік қағанаты")
         scope = self.scope(view)
-        self.assertEqual(self.examiner.generated, [MIN_BANK["baige"] - 4])   # тек тапшылық: 10 − 4
-        self.assertEqual(self.examiner.calls[-1]["fill_to"], MIN_BANK["baige"])
-        self.assertEqual((scope["from_bank"], scope["generated"]), (4, 6))
+        self.assertEqual(self.examiner.generated, [P.GEN_CAP])
+        self.assertEqual((self.examiner.calls[-1]["cap"], self.examiner.calls[-1]["generate"]), (P.GEN_CAP, True))
+        self.assertEqual((scope["from_bank"], scope["generated"]), (4, P.GEN_CAP))
         self.assertIn("§5 Абылай хан", scope["labels"])          # дәуірі жоқ жаңа сұрақтың аймағы — оның §-і
         self.assertEqual({d["src"] for d in scope["deck"]}, {"examiner"})   # генерацияланғаны да бір банкте
 
     def test_generated_questions_are_reused_from_the_bank_next_time(self) -> None:
         self.db.exam_pool = exam_rows(SUBJECT, 4, eras=("Түрік қағанаты",))
-        self.create(topic="Түрік қағанаты")
+        first = self.scope(self.create(topic="Түрік қағанаты"))
         for row in self.db.exam_pool:      # жаңа сұрақ банкке түсті; келесі іздеу оны метадерекпен де табады
             row["era"] = row["era"] or "Түрік қағанаты"
-        self.create(topic="Түрік қағанаты")
-        self.assertEqual(self.examiner.generated, [6])           # екінші бөлмеде генерация жоқ
+        second = self.scope(self.create(topic="Түрік қағанаты"))
+        self.assertEqual(second["from_bank"], 4 + first["generated"])          # бұрын құрылғаны банктен алынды
+        made = {d["id"] for d in first["deck"]}
+        self.assertTrue(made <= {d["id"] for d in second["deck"]})
 
     def test_subject_without_textbook_never_generates(self) -> None:
         self.db.textbooks.pop(SUBJECT)
@@ -111,7 +114,7 @@ class SubjectDeckTests(SubjectCase):
             self.create(topic="Түрік қағанаты")
         self.assertEqual(ctx.exception.code, "BANK_EMPTY")
         self.assertIn("4 / 10", ctx.exception.message)
-        self.assertEqual((self.examiner.calls[-1]["fill_to"], self.examiner.generated), (0, []))
+        self.assertEqual((self.examiner.calls[-1]["generate"], self.examiner.generated), (False, []))
 
     def test_daily_limit_is_shared_with_the_exam(self) -> None:
         self.db.exam_pool = exam_rows(SUBJECT, 4, eras=("Түрік қағанаты",))
@@ -152,6 +155,29 @@ class SubjectDeckTests(SubjectCase):
         self.assertEqual((answered[0].student_id, answered[0].context_id, answered[0].context_kind, answered[0].lang),
                          (HOST, room_id, "baige", "kk"))
 
+    def test_bank_sequence_task_plays_end_to_end(self) -> None:
+        """D104: емтихан банкінің 2-деңгей тапсырмасы ойында: мазмұны көрінеді, кілті жоқ, жауабы емтихан пішінімен."""
+        self.db.textbooks.pop(SUBJECT)          # генерация жоқ: колода тек банктің реттілік тапсырмаларынан
+        self.db.exam_pool = [{"question_id": str(uuid.uuid4()), "topic_id": "hist8#§5", "era": "Жаңа заман",
+                              "subtopic": f"Тақырыпша {i}", "tier": "X1", "subject": SUBJECT, "origin": "generated",
+                              "format": "sequence", "level": 2,
+                              "content": {"stem": "Ретімен орналастыр", "steps": [{"id": "s1", "text": "Б"},
+                                                                                  {"id": "s2", "text": "А"}]},
+                              "key": {"order": ["s2", "s1"]}} for i in range(12)]
+        view = self.create()
+        scope = self.scope(view)
+        self.assertEqual({(d.get("f"), d.get("l")) for d in scope["deck"]}, {("sequence", 2)})
+        question = view["public"]["question"]
+        self.assertEqual((question["format"], question["content"]["steps"][1]["text"]), ("sequence", "А"))
+        self.assertNotIn("order", json.dumps(view, ensure_ascii=False))           # кілт клиентке бармайды
+        room_id, qid = view["room"]["room_id"], question["qid"]
+        view = run(self.service.act(HOST, room_id, ActionRequest(client_request_id=uuid.uuid4(), type="answer",
+                                                                  answer={"order": ["s2", "s1"]})))
+        run(self.service.drain())
+        answered = [e for e in self.examiner.practice if e.question_id == qid and e.answered]
+        self.assertEqual((answered[0].c, answered[0].answer), (1, {"order": ["s2", "s1"]}))
+        self.assertIn((HOST, qid, True), self.db.answers)
+
     def test_practice_failure_never_breaks_the_game(self) -> None:
         self.db.exam_pool = exam_rows(SUBJECT, 40)
 
@@ -168,8 +194,9 @@ class PreviewTests(SubjectCase):
     def test_preview_reports_the_gap_without_llm_or_vector(self) -> None:
         self.db.exam_pool = exam_rows(SUBJECT, 4, eras=("Түрік қағанаты",))
         data = self.preview(topic="Түрік қағанаты")
+        # D104: аралас колодаға ЖИ құратыны (ең көбі GEN_CAP), тек ойынның ең азына дейінгі тапшылық емес.
         self.assertEqual((data["available"], data["needed"], data["deficit"], data["generate"], data["ready"]),
-                         (4, MIN_BANK["conquest"], MIN_BANK["conquest"] - 4, True, True))
+                         (4, MIN_BANK["conquest"], P.GEN_CAP, True, True))
         self.assertTrue(self.examiner.calls[-1]["bank_only"])                 # тек метадерек
         self.assertEqual((self.examiner.generated, self.gateway.calls), ([], []))
 

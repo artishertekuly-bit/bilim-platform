@@ -44,6 +44,28 @@ class JoinRoomRequest(BaseModel):
     code: str = Field(min_length=6, max_length=6)
 
 
+class AnswerPair(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    left_id: str = Field(min_length=1, max_length=8)
+    right_id: str = Field(min_length=1, max_length=8)
+
+
+class TaskAnswer(BaseModel):
+    """D104: емтихан форматындағы жауап (код тексереді). Тек бір өріс толтырылады — тапсырманың форматына сай."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    option_id: str | None = Field(default=None, max_length=8)             # тест
+    pairs: list[AnswerPair] | None = Field(default=None, max_length=8)    # сәйкестендіру
+    order: list[str] | None = Field(default=None, max_length=8)           # реттілік
+    step_id: str | None = Field(default=None, max_length=8)               # қате қадам
+    verdict: bool | None = None                                           # дұрыс/бұрыс
+    ranking: list[str] | None = Field(default=None, max_length=6)         # басымдық
+    placement: dict[str, str] | None = Field(default=None, max_length=8)  # формула
+    value: float | None = Field(default=None, ge=-1e9, le=1e9)            # слайдер
+
+
 class ActionRequest(BaseModel):
     """Ойын әрекеті. Тек ойынға керек өрістер беріледі; `moderation` сияқты серверлік өрістер қабылданбайды."""
 
@@ -62,6 +84,7 @@ class ActionRequest(BaseModel):
     ships: list[list[int]] | None = Field(default=None, max_length=5)
     choice: Literal["stop", "continue", "true", "false"] | None = None
     text: str | None = Field(default=None, max_length=2000)
+    answer: TaskAnswer | None = None                               # D104: тесттен басқа тапсырманың жауабы
 
     def payload(self) -> dict:
         data = self.model_dump(exclude_none=True)

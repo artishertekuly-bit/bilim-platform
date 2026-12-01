@@ -20,17 +20,23 @@ from .base import (
     Outcome,
     PlayerInfo,
     active_ids,
+    answer_of,
+    answer_seconds,
     ask,
-    check_option,
+    chosen,
     clone,
     find_player,
+    is_right,
     later,
+    my_answer,
     parse_time,
     player_list,
     public_question,
+    reveal,
     seen_log,
     standings,
     strip_secrets,
+    submit,
     take_question,
 )
 
@@ -129,7 +135,7 @@ def _reveal(state: dict[str, Any], ctx: Ctx) -> Outcome:
             state["auto"].append(uid)
     question = state["question"]
     question["to"] = alive
-    question["deadline"] = later(ctx.now, ANSWER_S)
+    question["deadline"] = later(ctx.now, answer_seconds(question, ANSWER_S))
     state["phase"] = "answer"
     state["deadline"] = question["deadline"]
     return Outcome(state, log=seen_log(question, alive))
@@ -141,21 +147,20 @@ async def _close(state: dict[str, Any], ctx: Ctx) -> Outcome:
     log: list[AnswerLog] = []
     outcome_by_seat: dict[int, dict[str, Any]] = {}
     for uid in question["to"]:
-        option = question["answers"].get(uid)
+        answer = answer_of(question, uid)
         stats = state["stats"][uid]
         bet = int(state["bets"].get(uid, 0))
-        correct = option == question["correct"]
+        correct = answer is not None and is_right(question, uid)
         before = stats["balance"]
         if correct:
             stats["balance"] += bet
             stats["correct"] += 1
         else:
             stats["balance"] = max(0, stats["balance"] - bet)
-        log.append(AnswerLog(question["qid"], uid, correct if option is not None else None, option))
+        log.append(AnswerLog(question["qid"], uid, correct if answer is not None else None, chosen(answer), answer))
         outcome_by_seat[seats[uid]] = {"ok": correct, "bet": bet, "delta": stats["balance"] - before,
-                                       "chosen": option, "auto": uid in state["auto"]}
-    state["last"] = {"round": state["round"], "qid": question["qid"], "right_option": question["correct"],
-                     "players": outcome_by_seat}
+                                       "chosen": chosen(answer), "auto": uid in state["auto"]}
+    state["last"] = {"round": state["round"], "qid": question["qid"], **reveal(question), "players": outcome_by_seat}
     return await _next_round(state, ctx, log)
 
 
@@ -183,7 +188,7 @@ async def act(state: dict[str, Any], user_id: str, action: dict[str, Any], ctx: 
             raise GameRuleError("NOT_ASKED", "Бұл сұрақ сізге берілмеген.")
         if user_id in question["answers"]:
             raise GameRuleError("ALREADY_ANSWERED", "Жауап берілген.")
-        question["answers"][user_id] = check_option(question, action.get("option"))
+        submit(question, user_id, action)
         if _all_answered(state):
             return await _close(state, ctx)
         return Outcome(state)
@@ -255,6 +260,6 @@ def private_view(state: dict[str, Any], user_id: str) -> dict[str, Any]:
     if stats is None:
         return {}
     question = state["question"]
-    answered = question["answers"].get(user_id) if question and state["phase"] == "answer" else None
+    answered = my_answer(question, user_id) if state["phase"] == "answer" else None
     return {"balance": stats["balance"], "my_bet": state["bets"].get(user_id), "my_answer": answered,
             "max_bet": stats["balance"]}

@@ -23,7 +23,9 @@ from .base import (
     PlayerInfo,
     ask,
     bot_answer,
-    check_option,
+    chosen,
+    reveal,
+    submit,
     clone,
     find_player,
     later,
@@ -260,12 +262,10 @@ async def act(state: dict[str, Any], user_id: str, action: dict[str, Any], ctx: 
     kind = action.get("type")
     if kind == "answer" and state["phase"] == "question":
         question = state["question"]
-        option = check_option(question, action.get("option"))
-        correct = option == question["correct"]
-        question["answers"][user_id] = option
-        state["last"] = {"seat": _current(state)["seat"], "ok": correct, "chosen": option,
-                         "right_option": question["correct"]}
-        log = [AnswerLog(question["qid"], user_id, correct, option)]
+        answer, correct = submit(question, user_id, action)
+        state["last"] = {"seat": _current(state)["seat"], "ok": correct, "chosen": chosen(answer),
+                         **reveal(question)}
+        log = [AnswerLog(question["qid"], user_id, correct, chosen(answer), answer)]
         if correct:
             state["stats"][user_id]["correct"] += 1
             state["phase"] = "move"
@@ -322,8 +322,7 @@ async def timeout(state: dict[str, Any], ctx: Ctx) -> Outcome:
     log = []
     if phase == "question" and state["question"]:
         log = [AnswerLog(state["question"]["qid"], player["id"], None)]
-        state["last"] = {"seat": player["seat"], "ok": False, "timeout": True,
-                         "right_option": state["question"]["correct"]}
+        state["last"] = {"seat": player["seat"], "ok": False, "timeout": True, **reveal(state["question"])}
     else:
         state["last"] = {"seat": player["seat"], "timeout": True}
     state["idle_turns"] += 1

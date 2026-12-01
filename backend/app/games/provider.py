@@ -29,11 +29,14 @@ from typing import Any
 
 from ..subject_names import subject_titles
 from .exam_bank import GAME_TIERS, on_demand_daily_limit, on_demand_enabled
+from .tasks import TASK_FORMATS
 
 SOURCE = "subject"
 ITEM_SOURCES: tuple[str, ...] = ("game", "examiner")   # game — D98-ге дейінгі бөлмелер (games.game_questions)
 FORMATS: tuple[str, ...] = ("mcq", "debate_topic", "true_false_fix", "term_card", "role_card", "escape_step")
-PLAYABLE_FORMATS: frozenset[str] = frozenset({"mcq", "true_false_fix", "escape_step"})
+# D104: емтихан банкінің код форматтары да ойналады (аралас деңгей); escape_step — ескі кэш.
+PLAYABLE_FORMATS: frozenset[str] = frozenset({*TASK_FORMATS, "escape_step"})
+GEN_CAP = 12              # D104: бір бөлмеге генерацияның ең көбі (күнделікті $1.5 бюджеті)
 
 MAX_TOPICS = 8            # масштабтың аймағы (Әдіс жорығында — карта аймағы)
 DECK_MIN, DECK_MAX = 30, 50   # DECK_MAX — емтихан іздеуінің бір жинағы (retrieval.MAX_SET)
@@ -95,6 +98,12 @@ select question_id::text as question_id, topic_id, era, subtopic, tier, content,
 from games.examiner_mcq_items($1::uuid[], $2::text)
 """
 
+# D104: кез келген код форматы (мазмұны тілде, кілті — серверде). kk-де аударма жоқ, түпнұсқа беріледі.
+TASK_ITEMS = """/* games:task_items */
+select question_id::text as question_id, topic_id, era, subtopic, level, format, tier, content, key, explanation
+from games.examiner_task_items($1::uuid[], $2::text)
+"""
+
 GAME_ITEMS = """/* games:game_items */
 select question_id::text as question_id, topic_id, paragraph, difficulty, content, answer_key
 from games.game_questions
@@ -142,17 +151,20 @@ class DeckItem:
     topic: str        # масштабтағы аймақ кілті (дәуір, тақырыпша не §)
     difficulty: int = 2
     format: str = "mcq"
+    level: int = 1    # D104: емтихан деңгейі (тек сервер біледі; ойыншыға көрсетілмейді)
 
     def to_json(self) -> dict[str, Any]:
         data: dict[str, Any] = {"src": self.src, "id": self.id, "topic": self.topic, "d": self.difficulty}
         if self.format != "mcq":
             data["f"] = self.format
+        if self.level != 1:
+            data["l"] = self.level
         return data
 
     @classmethod
     def from_json(cls, data: Mapping[str, Any]) -> "DeckItem":
         return cls(str(data["src"]), str(data["id"]), str(data["topic"]), int(data.get("d", 2)),
-                   str(data.get("f", "mcq")))
+                   str(data.get("f", "mcq")), int(data.get("l", 1)))
 
 
 @dataclass
@@ -453,30 +465,33 @@ class QuestionBank:
         return rooms + await examiner.on_demand_used_today(user_id) >= on_demand_daily_limit()
 
     async def preview(self, user_id: str, subject_id: str, topic_query: str | None, *, needed: int,
-                      lang: str = "kk") -> dict[str, Any]:
-        """Бөлме ашпай: банкте қанша табылады (метадерек, LLM мен вектор жоқ) және генерация керек пе."""
+                      lang: str = "kk", formats: Sequence[str] = TASK_FORMATS) -> dict[str, Any]:
+        """Бөлме ашпай: банкте қанша табылады (метадерек, LLM мен вектор жоқ) және ЖИ қанша тапсырма құрады.
+        D104: аралас деңгейге жетпейтін форматтар да (ең көбі GEN_CAP) генерацияға кіреді."""
         examiner = await self._examiner()
-        found = await examiner.assemble_mcqs(user_id, subject_id, clean_query(topic_query), PREVIEW_CAP,
-                                             bank_only=True, tiers=GAME_TIERS, lang=lang)
-        available = len(found.question_ids)
         can_generate = await self._can_generate(subject_id)
-        deficit = max(0, needed - available) if can_generate else 0
+        found = await examiner.assemble_tasks(user_id, subject_id, clean_query(topic_query), deck_size(needed),
+                                              formats=list(formats), lang=lang, generate=can_generate, cap=GEN_CAP,
+                                              bank_only=True)
+        available = len(found.question_ids)
+        deficit = min(GEN_CAP, max(found.deficit, needed - available)) if can_generate else 0
         return {"available": available, "needed": needed, "deficit": deficit, "generate": bool(deficit),
-                "ready": available >= needed or bool(deficit), "can_generate": can_generate}
+                "ready": available >= needed or available + deficit >= needed, "can_generate": can_generate}
 
     async def subject_deck(self, user_id: str, subject_id: str, topic_query: str | None, *, min_bank: int,
-                           lang: str = "kk") -> Deck:
-        """Тест колодасы: емтихан іздеуі (банк бірінші), жетпесе тек `min_bank`-қа дейін § мәтінінен генерация.
+                           lang: str = "kk", formats: Sequence[str] = TASK_FORMATS) -> Deck:
+        """D104: аралас деңгейлі колода — емтихан банкі бірінші, аралас құрамға жетпегені (ең көбі GEN_CAP)
+        § мәтінінен генерацияланып, банкте қалады. Күндік шек біткенде генерация жоқ: колода банктің өзінен.
         D103: ru/en бөлмеде колоданың жетпейтін аудармалары емтихан сервисінде бір рет жасалады (кэш); сәтсіз
-        болса, сұрақ қазақша беріледі."""
+        болса, тапсырма қазақша беріледі."""
         examiner = await self._examiner()
         query = clean_query(topic_query)
         can_generate = await self._can_generate(subject_id)
         limited = can_generate and await self._limit_reached(user_id, examiner)
-        fill_to = min_bank if can_generate and not limited else 0
         # LLM шақырылуы мүмкін: games_svc байланысы бұл кезде ұсталмайды.
-        assembly = await examiner.assemble_mcqs(user_id, subject_id, query, deck_size(min_bank), tiers=GAME_TIERS,
-                                                fill_to=fill_to, lang=lang)
+        assembly = await examiner.assemble_tasks(user_id, subject_id, query, deck_size(min_bank),
+                                                 formats=list(formats), lang=lang,
+                                                 generate=can_generate and not limited, cap=GEN_CAP)
         ids = list(dict.fromkeys(assembly.question_ids))
         if len(ids) < min_bank:
             if limited:
@@ -485,15 +500,14 @@ class QuestionBank:
         if lang != "kk":
             await examiner.ensure_translations(ids, lang)
         async with self._pool.acquire() as conn:
-            rows_meta = await (conn.fetch(EXAMINER_META, ids) if lang == "kk"
-                               else conn.fetch(EXAMINER_META_LANG, ids, lang))
-            meta = {r["question_id"]: dict(r) for r in rows_meta}
+            meta = {r["question_id"]: dict(r) for r in await conn.fetch(TASK_ITEMS, ids, lang)}
         rows = [meta[qid] for qid in ids if qid in meta]
         if len(rows) < min_bank:
             raise BankShort(len(rows), min_bank)
         await self._label_paragraphs(rows)
         topic_ids, labels, keys = regions(rows, lang=lang)
-        items = [DeckItem("examiner", r["question_id"], key, tier_difficulty(r["tier"])) for r, key in zip(rows, keys)]
+        items = [DeckItem("examiner", r["question_id"], key, tier_difficulty(r["tier"]), str(r.get("format") or "mcq"),
+                          int(r.get("level") or 1)) for r, key in zip(rows, keys)]
         extra = {"lang": lang} if lang != "kk" else {}
         return Deck(topic_ids, labels, items, {"topic_query": query, "generated": assembly.generated,
                                                "from_bank": assembly.from_bank, **extra})
@@ -618,9 +632,11 @@ class DeckQuestions:
         from .engines.base import Question
 
         if item.src == "examiner":
-            row = await (self._conn.fetchrow(EXAMINER_ITEMS, [item.id]) if self._lang == "kk"
-                         else self._conn.fetchrow(EXAMINER_ITEMS_LANG, [item.id], self._lang))
-            key = {"correct_option_id": row["correct_option_id"]} if row else {}
+            # D104: кез келген код форматы бір көпірден (мазмұны бөлме тілінде, кілті — серверде).
+            row = await self._conn.fetchrow(TASK_ITEMS, [item.id], self._lang)
+            if row is None:
+                return None  # тапсырма ойын кезінде шығарылып тасталды
+            return task_question(item, row, self._labels.get(item.topic, ""))
         else:
             row = await self._conn.fetchrow(GAME_ITEMS, [item.id])
             key = (_json(row["answer_key"]) or {}) if row else {}
@@ -635,6 +651,31 @@ class DeckQuestions:
             return None
         return Question(item.id, item.topic, paragraph, item.difficulty, str(content.get("stem") or ""), options,
                         correct, item.format or "mcq")
+
+
+def task_question(item: DeckItem, row: Mapping[str, Any], label: str) -> Any:
+    """D104: көпірдің жолынан ойын сұрағы. Тест — бұрынғы пішін (stem, options, correct); басқа код форматы —
+    `content` (клиентке) және `key` (тек серверде). Бұзылған жол — None (ойын келесісін алады)."""
+    from .engines.base import Question
+
+    fmt = str(row.get("format") or "mcq")
+    content = _json(row.get("content")) or {}
+    key = _json(row.get("key")) or {}
+    paragraph = clean_title(label, LABEL_CHARS)
+    explanation = str(row.get("explanation") or "")
+    level = int(row.get("level") or item.level or 1)
+    if fmt == "mcq":
+        options = tuple({"id": str(o["id"]), "text": str(o["text"])} for o in content.get("options") or [])
+        correct = str(key.get("correct_option_id") or "")
+        if len(options) < 2 or correct not in {o["id"] for o in options}:
+            return None
+        return Question(item.id, item.topic, paragraph, item.difficulty, str(content.get("stem") or ""), options,
+                        correct, "mcq", explanation, level=level)
+    if fmt not in TASK_FORMATS or not key or not (content.get("stem") or content.get("statement")):
+        return None
+    truth = bool(key.get("is_true")) if fmt == "true_false_fix" else None
+    return Question(item.id, item.topic, paragraph, item.difficulty, str(content.get("stem") or ""), (), "", fmt,
+                    explanation, truth, content=content, key=key, level=level)
 
 
 def _uuid_like(value: str) -> bool:
