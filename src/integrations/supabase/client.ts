@@ -25,6 +25,8 @@ function getBrowserStorage(): Storage | undefined {
 }
 
 const DEFAULT_SUPABASE_URL = 'https://xhkrvkwyvwvncywglrnv.supabase.co';
+// Used when VITE_SUPABASE_PUBLISHABLE_KEY is not set — the Android APK build relies on it. Replace it with
+// the new `sb_publishable_…` key before the legacy keys are disabled: docs/security/c1-supabase-key-rotation.md.
 const DEFAULT_SUPABASE_ANON_KEY =
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inhoa3J2a3d5dnd2bmN5d2dscm52Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYwODgyNDQsImV4cCI6MjA5MTY2NDI0NH0.5n0f_fEgGdeR5-Da3dE1TNTektTMih8fGINJ4RzhMdE';
 
