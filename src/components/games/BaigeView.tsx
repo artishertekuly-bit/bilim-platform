@@ -1,7 +1,7 @@
 // Бәйге (geimifikatsiya §4.5, D55): тоқтау не тәуекел. Кездейсоқтық емес, білім шешеді.
 import { localizedRecord, useT } from '@/i18n';
 import { SEAT_COLORS } from '@/lib/games-api';
-import { Countdown, QuestionPanel, type QuestionView } from '@/components/games/GameUi';
+import { answerAction, Countdown, QuestionPanel, type QuestionView } from '@/components/games/GameUi';
 import type { GameViewProps } from '@/components/games/types';
 import { cn } from '@/lib/utils';
 
@@ -135,7 +135,7 @@ export default function BaigeView({ view, act, busy }: GameViewProps) {
             sheet
             chosen={priv.my_answer}
             tag={`${pub.question.paragraph} · +${pub.value}`}
-            onAnswer={(option) => void act({ type: 'answer', option })}
+            onAnswer={(answer) => void act(answerAction(answer))}
           />
         ) : (
           <p className="m-0 rounded-[14px] border border-bl-line bg-white px-3.5 py-3 text-sm">

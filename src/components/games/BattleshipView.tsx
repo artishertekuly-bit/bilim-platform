@@ -3,7 +3,7 @@ import { useMemo, useState, type CSSProperties } from 'react';
 
 import { Button } from '@/components/bl/ui';
 import { useT } from '@/i18n';
-import { Countdown, LastAnswer, QuestionPanel, StatusBanner, type QuestionView } from '@/components/games/GameUi';
+import { answerAction, Countdown, LastAnswer, QuestionPanel, StatusBanner, type QuestionView } from '@/components/games/GameUi';
 import type { GameViewProps } from '@/components/games/types';
 
 interface Player {
@@ -222,7 +222,7 @@ export default function BattleshipView({ view, act, busy }: GameViewProps) {
           sheet
           tag={t('games.bs.tag')}
           tagStyle={{ background: '#DDE7F5', color: '#1E3A5F' }}
-          onAnswer={(option) => void act({ type: 'answer', option })}
+          onAnswer={(answer) => void act(answerAction(answer))}
           note={myTurn ? t('games.bs.note') : t('games.nameAnswering', { name: turnPlayer?.name ?? '' })}
         />
       ) : null}

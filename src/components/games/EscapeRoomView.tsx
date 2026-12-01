@@ -2,7 +2,7 @@
 // Келесі құлыптың сұрағы алдыңғысы ашылмайынша серверден келмейді. Қате жауап — +10 с айыппұл және жаңа сұрақ.
 import { useState } from 'react';
 
-import { Countdown, QuestionPanel, type QuestionView } from '@/components/games/GameUi';
+import { answerAction, Countdown, QuestionPanel, type QuestionView } from '@/components/games/GameUi';
 import type { GameViewProps } from '@/components/games/types';
 import { tr, useT } from '@/i18n';
 import { SEAT_COLORS } from '@/lib/games-api';
@@ -111,7 +111,7 @@ export default function EscapeRoomView({ view, act, busy }: GameViewProps) {
           canAnswer
           busy={busy}
           tag={`${pub.lock_names[current - 1]} · ${priv.challenge.paragraph}`}
-          onAnswer={(option) => void act({ type: 'answer', option })}
+          onAnswer={(answer) => void act(answerAction(answer))}
         />
       ) : null}
 

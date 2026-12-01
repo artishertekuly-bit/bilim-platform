@@ -1,7 +1,7 @@
 // Шашки — орыс дойбысы (geimifikatsiya §4.2, D44). Жүрістердің тізімін сервер береді: клиент тек таңдайды.
 import { useMemo, useState } from 'react';
 
-import { Countdown, LastAnswer, QuestionPanel, StatusBanner, type QuestionView } from '@/components/games/GameUi';
+import { answerAction, Countdown, LastAnswer, QuestionPanel, StatusBanner, type QuestionView } from '@/components/games/GameUi';
 import type { GameViewProps } from '@/components/games/types';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/utils';
@@ -157,7 +157,7 @@ export default function CheckersView({ view, act, busy }: GameViewProps) {
           busy={busy}
           sheet
           tag={t('games.ck.tag')}
-          onAnswer={(option) => void act({ type: 'answer', option })}
+          onAnswer={(answer) => void act(answerAction(answer))}
           note={myTurn ? t('games.ck.note') : t('games.nameAnswering', { name: turnPlayer?.name ?? '' })}
         />
       ) : null}

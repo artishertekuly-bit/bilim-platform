@@ -31,6 +31,8 @@ interface FormatProps<C> {
   locked: boolean;
   verdict: Verdict;
   onChange: (answer: Answer | null) => void;
+  /** D104: ойында гибрид форматтың тек код бөлігі — «дұрыс/бұрыс» шешімі, басымдық реті (түзету мен негіздемесіз). */
+  codeOnly?: boolean;
 }
 
 const OPTION = 'flex w-full min-h-14 items-center gap-3 rounded-[14px] px-4 py-3 text-left text-base font-medium';
@@ -527,20 +529,20 @@ export function ShortAnswerTask({ content, locked, onChange }: FormatProps<Short
 
 // --------------------------------------------------------------------- 2 · Шын/Жалған + түзету
 
-export function TrueFalseFixTask({ content, locked, verdict, onChange }: FormatProps<TrueFalseFixContent>) {
+export function TrueFalseFixTask({ content, locked, verdict, onChange, codeOnly }: FormatProps<TrueFalseFixContent>) {
   const { t } = useT();
   const [choice, setChoice] = useState<boolean | null>(null);
   const [correction, setCorrection] = useState('');
 
   useEffect(() => {
     if (choice === true) {
-      onChange({ verdict: true, correction: '' });
+      onChange(codeOnly ? { verdict: true } : { verdict: true, correction: '' });
     } else if (choice === false) {
-      onChange(correction.trim() ? { verdict: false, correction } : null);
+      onChange(codeOnly ? { verdict: false } : correction.trim() ? { verdict: false, correction } : null);
     } else {
       onChange(null);
     }
-  }, [choice, correction, onChange]);
+  }, [choice, correction, onChange, codeOnly]);
 
   const cardStyle = (value: boolean) => {
     const picked = choice === value;
@@ -579,7 +581,7 @@ export function TrueFalseFixTask({ content, locked, verdict, onChange }: FormatP
           {t('fmt.false')}
         </button>
       </div>
-      {choice === false ? (
+      {choice === false && !codeOnly ? (
         <div className="flex flex-col gap-1.5">
           <label htmlFor="tff-correction" className="text-sm font-semibold text-[#111111]">
             {t('fmt.writeCorrect')}
@@ -602,15 +604,20 @@ export function TrueFalseFixTask({ content, locked, verdict, onChange }: FormatP
 
 // --------------------------------------------------------------------- 4 · Басымдық қою + негіздеу
 
-export function PriorityTask({ content, locked, onChange }: FormatProps<PriorityContent>) {
+export function PriorityTask({ content, locked, onChange, codeOnly }: FormatProps<PriorityContent>) {
   const { t } = useT();
   const [ranking, setRanking] = useState<string[]>([]);
   const [justification, setJustification] = useState('');
 
   useEffect(() => {
-    const complete = ranking.length === content.options.length && justification.trim().length > 0;
+    const ranked = ranking.length === content.options.length;
+    if (codeOnly) {
+      onChange(ranked ? { ranking } : null);
+      return;
+    }
+    const complete = ranked && justification.trim().length > 0;
     onChange(complete ? { ranking, justification } : null);
-  }, [ranking, justification, content.options.length, onChange]);
+  }, [ranking, justification, content.options.length, onChange, codeOnly]);
 
   const toggle = (id: string) => {
     if (locked) return;
@@ -659,21 +666,23 @@ export function PriorityTask({ content, locked, onChange }: FormatProps<Priority
           </button>
         ) : null}
       </div>
-      <div className="flex flex-col gap-1.5">
-        <label htmlFor="priority-reason" className="text-sm font-semibold text-[#111111]">
-          {t('fmt.justify')}
-        </label>
-        <textarea
-          id="priority-reason"
-          rows={3}
-          maxLength={3000}
-          disabled={locked}
-          value={justification}
-          onChange={(e) => setJustification(e.target.value)}
-          placeholder={t('fmt.justifyPlaceholder')}
-          className={TEXTAREA}
-        />
-      </div>
+      {codeOnly ? null : (
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="priority-reason" className="text-sm font-semibold text-[#111111]">
+            {t('fmt.justify')}
+          </label>
+          <textarea
+            id="priority-reason"
+            rows={3}
+            maxLength={3000}
+            disabled={locked}
+            value={justification}
+            onChange={(e) => setJustification(e.target.value)}
+            placeholder={t('fmt.justifyPlaceholder')}
+            className={TEXTAREA}
+          />
+        </div>
+      )}
     </>
   );
 }

@@ -21,7 +21,7 @@ import TowerDefenseView from '@/components/games/TowerDefenseView';
 import type { GameViewProps } from '@/components/games/types';
 import { useT } from '@/i18n';
 import { GAME_TITLE, GamesApiError, MIN_PLAYERS_HINT, SEAT_COLORS, useGamesApi, useLiveRoom, type GameType } from '@/lib/games-api';
-import { FINISH_REASON, scoreUnit } from '@/lib/games-ui';
+import { FINISH_REASON, prepareErrorText, scoreUnit } from '@/lib/games-ui';
 
 const VIEWS: Record<GameType, (props: GameViewProps) => JSX.Element> = {
   conquest: ConquestView,
@@ -70,7 +70,7 @@ export default function TeacherGameHostPage() {
         {t('nav.panel')}
       </Link>
       <h1 className="m-0 min-w-[200px] flex-1 text-lg font-bold lg:text-[22px]">{title}</h1>
-      {view && (view.room.status === 'lobby' || view.room.status === 'playing') ? (
+      {view && (view.room.status === 'preparing' || view.room.status === 'lobby' || view.room.status === 'playing') ? (
         <Button variant="secondary" size="sm" full={false} onClick={() => setConfirmClose(true)}>
           {t('games.host.close')}
         </Button>
@@ -136,7 +136,7 @@ export default function TeacherGameHostPage() {
       <div className="min-h-[100dvh] bg-bl-bg font-sans text-bl-ink">
         {header(title)}
         <div className="mx-auto max-w-[480px] p-6">
-          <StateCard mark="—" title={t('games.roomClosed')}>
+          <StateCard mark="—" title={t('games.roomClosed')} text={room.error ? prepareErrorText(room.error) : undefined}>
             <ButtonLink to="/teacher/games">{t('games.host.newRoom')}</ButtonLink>
           </StateCard>
         </div>
@@ -144,8 +144,10 @@ export default function TeacherGameHostPage() {
     );
   }
 
-  if (room.status === 'lobby') {
-    const ready = seated.length >= room.min_players;
+  if (room.status === 'lobby' || room.status === 'preparing') {
+    // D104: тапсырмалар фонда құрылып жатқанда оқушылар кодпен кіре береді, бастау — дайын болғанда.
+    const preparing = room.status === 'preparing';
+    const ready = !preparing && seated.length >= room.min_players;
     return (
       <div className="min-h-[100dvh] bg-bl-bg font-sans text-bl-ink">
         {header(title)}
@@ -207,9 +209,10 @@ export default function TeacherGameHostPage() {
               }
               className="h-[60px] rounded-2xl border-0 bg-bl-btn text-lg font-semibold text-white disabled:bg-bl-handle disabled:text-bl-ink3"
             >
-              {ready ? t('games.host.start') : t('games.needPlayers', { n: room.min_players })}
+              {preparing ? t('games.prep.title') : ready ? t('games.host.start') : t('games.needPlayers', { n: room.min_players })}
             </button>
-            {MIN_PLAYERS_HINT[room.game_type] && !ready ? <Banner tone="info">{MIN_PLAYERS_HINT[room.game_type]}</Banner> : null}
+            {preparing ? <Banner tone="info">{t('games.prep.text')}</Banner> : null}
+            {MIN_PLAYERS_HINT[room.game_type] && !ready && !preparing ? <Banner tone="info">{MIN_PLAYERS_HINT[room.game_type]}</Banner> : null}
             <ActionError message={error} />
           </section>
         </main>

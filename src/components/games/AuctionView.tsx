@@ -2,7 +2,7 @@
 // ставканы еселейді, қате не уақыт бітсе — ставка күйеді. Ставка сұрақ ашылған соң өзгермейді (сервер тексереді).
 import { useState } from 'react';
 
-import { Countdown, QuestionPanel, type QuestionView } from '@/components/games/GameUi';
+import { answerAction, Countdown, QuestionPanel, type QuestionView } from '@/components/games/GameUi';
 import type { GameViewProps } from '@/components/games/types';
 import { useT } from '@/i18n';
 import { SEAT_COLORS } from '@/lib/games-api';
@@ -140,7 +140,7 @@ export default function AuctionView({ view, act, busy }: GameViewProps) {
             busy={busy}
             chosen={priv.my_answer}
             tag={t('games.auction.tag', { topic: pub.lot?.paragraph ?? pub.question.paragraph, bet: priv.my_bet ?? pub.min_bet })}
-            onAnswer={(option) => void act({ type: 'answer', option })}
+            onAnswer={(answer) => void act(answerAction(answer))}
           />
         ) : (
           <p className="m-0 rounded-[14px] border border-bl-line bg-white px-3.5 py-3 text-sm">{t('games.playersAnswering')}</p>

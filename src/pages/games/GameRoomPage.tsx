@@ -21,7 +21,7 @@ import TowerDefenseView from '@/components/games/TowerDefenseView';
 import type { GameViewProps } from '@/components/games/types';
 import { useT } from '@/i18n';
 import { GAME_TITLE, GamesApiError, MIN_PLAYERS_HINT, useGamesApi, useLiveRoom, type GameAction, type GameType } from '@/lib/games-api';
-import { FINISH_REASON, FINISH_TITLE, scoreUnit } from '@/lib/games-ui';
+import { FINISH_REASON, FINISH_TITLE, prepareErrorText, scoreUnit } from '@/lib/games-ui';
 
 const VIEWS: Record<GameType, (props: GameViewProps) => JSX.Element> = {
   conquest: ConquestView,
@@ -114,7 +114,7 @@ export default function GameRoomPage() {
     return (
       <BareScreen header={<TopBar back="/games" backLabel={t('games.backToGames')} title={title} />}>
         <div className="px-4 pt-2">
-          <StateCard mark="—" title={t('games.roomClosed')} text={t('games.room.closedText')}>
+          <StateCard mark="—" title={t('games.roomClosed')} text={room.error ? prepareErrorText(room.error) : t('games.room.closedText')}>
             <ButtonLink to="/games">{t('games.backToGames')}</ButtonLink>
           </StateCard>
         </div>
@@ -122,13 +122,19 @@ export default function GameRoomPage() {
     );
   }
 
-  if (room.status === 'lobby') {
-    const ready = seated.length >= room.min_players;
+  if (room.status === 'lobby' || room.status === 'preparing') {
+    // D104: тапсырмалар фонда құрылып жатыр — бөлме ашық, сыныптастар кіре береді, дайын болғанда өзі жаңарады.
+    const preparing = room.status === 'preparing';
+    const ready = !preparing && seated.length >= room.min_players;
     return (
       <BareScreen
         header={<TopBar onBack={() => setConfirmLeave(true)} backLabel={t('games.room.leave')} title={t('games.room.titleRoom', { title })} />}
         footer={
-          isHost ? (
+          preparing ? (
+            <Button disabled loading>
+              {t('games.prep.title')}
+            </Button>
+          ) : isHost ? (
             <Button disabled={!ready} loading={busy} onClick={() => void start()}>
               {ready ? t('games.start') : oneVsOne ? t('games.room.waitOpponent') : t('games.needPlayers', { n: room.min_players })}
             </Button>
@@ -138,6 +144,7 @@ export default function GameRoomPage() {
         }
       >
         <div className="flex flex-col gap-4 px-4 pb-5 pt-2">
+          {preparing ? <Banner tone="info">{t('games.prep.text')}</Banner> : null}
           {room.join_code ? (
             <RoomCode code={room.join_code} hint={t('games.room.codeHint')} />
           ) : null}

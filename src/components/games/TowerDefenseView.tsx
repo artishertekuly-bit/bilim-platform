@@ -3,7 +3,7 @@
 // толқын кезінде серверден хабар келмейді (Render-ге WebSocket ағыны жоқ).
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { Countdown, QuestionPanel, type QuestionView } from '@/components/games/GameUi';
+import { answerAction, Countdown, QuestionPanel, type QuestionView } from '@/components/games/GameUi';
 import type { GameViewProps } from '@/components/games/types';
 import { useT } from '@/i18n';
 import { SEAT_COLORS, type TowerType } from '@/lib/games-api';
@@ -241,7 +241,7 @@ export default function TowerDefenseView({ view, act, busy }: GameViewProps) {
           canAnswer
           busy={busy}
           tag={t('games.td.tag', { n: (priv.answered ?? 0) + 1, total: layout.quiz_per_wave, coins: layout.coin_correct })}
-          onAnswer={(option) => void act({ type: 'answer', option })}
+          onAnswer={(answer) => void act(answerAction(answer))}
         />
       ) : null}
 

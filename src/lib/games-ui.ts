@@ -25,6 +25,20 @@ export const FINISH_TITLE: Record<GameType, string> = localizedRecord({
   bunker: 'games.over.bunker',
 });
 
+/** D104: фондық дайындау неге сәтсіз болды — белгілі код аударылады, қалғаны сервердің хабарымен. */
+export function prepareErrorText(error: { code: string; message: string }): string {
+  switch (error.code) {
+    case 'PREPARE_FAILED':
+      return tr('games.prep.failed');
+    case 'PREPARE_STALE':
+      return tr('games.prep.stale');
+    case 'GENERATION_LIMIT':
+      return tr('games.prep.limit');
+    default:
+      return error.message;
+  }
+}
+
 /** Нәтиже подиумындағы өлшем: эскейп румда ұпай емес, ашылған құлып саналады (D103: тілге қарай «{n} ұпай» / «{n} құлып»). */
 export type ScoreUnit = 'points' | 'locks';
 export const SCORE_UNIT: Partial<Record<GameType, ScoreUnit>> = { escape_room: 'locks' };

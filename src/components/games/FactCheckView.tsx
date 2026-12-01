@@ -73,7 +73,13 @@ function VerdictCard({ statement, points, busy, onVerdict }: {
             <button type="button" disabled={busy} onClick={() => onVerdict('true')} className={cn(BIG, 'border-0 bg-bl-btn text-white')}>
               {t('games.fc.believe')}
             </button>
-            <button type="button" disabled={busy} onClick={() => setDoubt(true)} className={cn(BIG, 'border border-bl-field bg-white text-bl-ink')}>
+            <button
+              type="button"
+              disabled={busy}
+              // D104: банктің «дұрыс/бұрыс» тапсырмасында түзету нұсқасы жоқ — «Сенбеймін» бірден жіберіледі.
+              onClick={() => (statement.options.length ? setDoubt(true) : onVerdict('false'))}
+              className={cn(BIG, 'border border-bl-field bg-white text-bl-ink')}
+            >
               {t('games.fc.doubt')}
             </button>
           </div>
@@ -143,7 +149,9 @@ export default function FactCheckView({ view, act, busy }: GameViewProps) {
             statement={statement}
             points={pub.points}
             busy={busy}
-            onVerdict={(choice, option) => void act(choice === 'true' ? { type: 'verdict', choice } : { type: 'verdict', choice, option: option ?? '' })}
+            onVerdict={(choice, option) =>
+              void act(choice === 'true' ? { type: 'verdict', choice } : option ? { type: 'verdict', choice, option } : { type: 'verdict', choice })
+            }
           />
         ) : (
           <section className="flex flex-col gap-2 rounded-2xl border border-bl-line bg-white p-4">

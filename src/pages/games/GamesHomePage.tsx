@@ -12,6 +12,7 @@ import { localizedRecord, useT, type MessageKey } from '@/i18n';
 import { GAME_TITLE, GamesApiError, HIDDEN_GAMES, gamesKeys, useGamesApi, type GameType } from '@/lib/games-api';
 
 const STATUS_LABEL = localizedRecord({
+  preparing: 'games.status.preparing',
   lobby: 'games.status.lobby',
   playing: 'games.status.playing',
   finished: 'games.status.finished',
@@ -187,7 +188,7 @@ export default function GamesHomePage() {
     }
   };
 
-  const active = (mine.data ?? []).filter((r) => r.status === 'lobby' || r.status === 'playing');
+  const active = (mine.data ?? []).filter((r) => r.status === 'preparing' || r.status === 'lobby' || r.status === 'playing');
 
   return (
     <AppShell>

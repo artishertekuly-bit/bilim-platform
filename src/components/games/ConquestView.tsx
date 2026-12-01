@@ -1,7 +1,7 @@
 // Әдіс жорығы (geimifikatsiya §4.1, D43, D49): карта, аймақтар (§), кезек, карталар.
 import { useState } from 'react';
 
-import { Countdown, LastAnswer, QuestionPanel, StatusBanner, type QuestionView } from '@/components/games/GameUi';
+import { answerAction, Countdown, LastAnswer, QuestionPanel, StatusBanner, type QuestionView } from '@/components/games/GameUi';
 import type { GameViewProps } from '@/components/games/types';
 import { localizedRecord, useT } from '@/i18n';
 import { SEAT_COLORS } from '@/lib/games-api';
@@ -213,7 +213,7 @@ export default function ConquestView({ view, act, busy }: GameViewProps) {
           sheet
           tag={pub.cell !== null ? regionOf(pub.cell) : undefined}
           tagStyle={tagColor ? { background: tagColor, color: '#111111' } : undefined}
-          onAnswer={(option) => void act({ type: 'answer', option })}
+          onAnswer={(answer) => void act(answerAction(answer))}
           extra={
             myTurn && fiftyIndex >= 0 ? (
               <button

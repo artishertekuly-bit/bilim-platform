@@ -1,10 +1,12 @@
 // Ойын экрандарының ортақ бөліктері: таймер, күй баннері, сұрақ парағы, нәтиже, QR (дизайн: ойын артбордтары).
 import qrcode from 'qrcode-generator';
-import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 
+import { FORMAT_COMPONENTS } from '@/components/exam/formatRegistry';
+import type { Answer } from '@/components/exam/formats';
 import { useNow } from '@/components/games/useNow';
 import { tr, useT } from '@/i18n';
-import { SEAT_COLORS, secondsLeft } from '@/lib/games-api';
+import { SEAT_COLORS, secondsLeft, type GameAction, type TaskAnswer } from '@/lib/games-api';
 import { formatScore, type ScoreUnit } from '@/lib/games-ui';
 import { cn } from '@/lib/utils';
 
@@ -17,6 +19,27 @@ export interface QuestionView {
   to: string[];
   deadline: string;
   answered: string[];
+  /** D104: емтихан форматы (тесттен басқасында `content` — емтихан экранының мазмұны). */
+  format?: string;
+  content?: Record<string, unknown>;
+}
+
+/** D104: ойында код тексеретін емтихан форматтары (тесттен басқа). Экраны — емтиханның дайын компоненті. */
+const TASK_FORMATS = new Set(['matching', 'sequence', 'error_step', 'true_false_fix', 'formula_builder', 'slider', 'priority']);
+
+export function isTask(question: Pick<QuestionView, 'format' | 'content'>): boolean {
+  return Boolean(question.format && TASK_FORMATS.has(question.format) && question.content);
+}
+
+/** Сұрақ панелінің жауабы → ойын әрекеті: тест — `option`, басқа формат — `answer`. */
+export function answerAction(answer: string | TaskAnswer): GameAction {
+  return typeof answer === 'string' ? { type: 'answer', option: answer } : { type: 'answer', answer };
+}
+
+function TaskForm({ question, locked, onChange }: { question: QuestionView; locked: boolean; onChange: (a: Answer | null) => void }) {
+  const Component = FORMAT_COMPONENTS[question.format as keyof typeof FORMAT_COMPONENTS];
+  if (!Component) return null;
+  return <Component content={question.content as never} locked={locked} verdict={null} onChange={onChange} codeOnly />;
 }
 
 
@@ -85,8 +108,9 @@ export function QuestionPanel({
   question: QuestionView;
   canAnswer: boolean;
   busy?: boolean;
-  chosen?: string | null;
-  onAnswer: (option: string) => void;
+  /** Жіберілген жауап: тестте — нұсқаның id-і, басқа форматта — жауаптың пішіні. */
+  chosen?: string | TaskAnswer | null;
+  onAnswer: (answer: string | TaskAnswer) => void;
   note?: ReactNode;
   extra?: ReactNode;
   tag?: ReactNode;
@@ -97,10 +121,21 @@ export function QuestionPanel({
 }) {
   const { t } = useT();
   const [picked, setPicked] = useState<{ qid: string; option: string } | null>(null);
+  const [task, setTask] = useState<{ qid: string; answer: Answer | null } | null>(null);
+  const onTaskChange = useCallback((answer: Answer | null) => setTask({ qid: question.qid, answer }), [question.qid]);
+  const asTask = isTask(question);
   const current = picked?.qid === question.qid ? picked.option : null;
+  const taskAnswer = task?.qid === question.qid ? task.answer : null;
   const locked = !canAnswer || Boolean(busy) || Boolean(chosen);
-  const selected = chosen ?? current;
-  const canConfirm = !locked && current !== null;
+  const selected = typeof chosen === 'string' ? chosen : current;
+  const canConfirm = !locked && (asTask ? taskAnswer !== null : current !== null);
+  const confirm = () => {
+    if (asTask) {
+      if (taskAnswer) onAnswer(taskAnswer as TaskAnswer);
+    } else if (current) {
+      onAnswer(current);
+    }
+  };
 
   const body = (
     <>
@@ -113,7 +148,13 @@ export function QuestionPanel({
         </span>
       </div>
       <p className="m-0 text-[13px] text-bl-ink2">{question.paragraph}</p>
-      <h2 className="m-0 text-[19px] font-semibold leading-[1.4]">{question.stem}</h2>
+      {asTask ? (
+        <div className="flex flex-col gap-3">
+          <TaskForm key={question.qid} question={question} locked={locked} onChange={onTaskChange} />
+        </div>
+      ) : (
+        <h2 className="m-0 text-[19px] font-semibold leading-[1.4]">{question.stem}</h2>
+      )}
       <div className="flex flex-col gap-2">
         {question.options.map((option, index) => {
           const gone = hidden?.includes(option.id);
@@ -157,7 +198,7 @@ export function QuestionPanel({
           <button
             type="button"
             disabled={!canConfirm}
-            onClick={() => current && onAnswer(current)}
+            onClick={confirm}
             className={cn(
               'h-[52px] flex-1 rounded-[14px] border-0 text-base font-semibold',
               canConfirm ? 'bg-bl-btn text-white' : 'bg-bl-handle text-bl-ink3',

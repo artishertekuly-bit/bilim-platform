@@ -78,7 +78,7 @@ describe('Ойын бөлмесі: «Пәндер»', () => {
     api.createRoom.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
     renderPage();
     fireEvent.change(await screen.findByLabelText('Тақырып'), { target: { value: 'Түрік қағанаты' } });
-    expect(await screen.findByText(/Жетпейтін 6 сұрақты ЖИ оқулықтан құрады/)).toBeInTheDocument();
+    expect(await screen.findByText(/ЖИ оқулықтан әр деңгейдегі 6 тапсырма құрады/)).toBeInTheDocument();
     expect(api.preview).toHaveBeenLastCalledWith({ game_type: 'baige', subject_id: 'kz', topic_query: 'Түрік қағанаты' });
 
     fireEvent.click(await screen.findByRole('button', { name: 'Бастау' }));

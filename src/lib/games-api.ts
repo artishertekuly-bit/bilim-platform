@@ -15,7 +15,8 @@ export type GameType =
   | 'conquest' | 'checkers' | 'battleship' | 'debate' | 'baige' | 'auction' | 'fact_check' | 'escape_room'
   | 'tower_defense' | 'spyfall' | 'bunker';
 export type GameMode = 'multi' | 'bot' | 'solo';
-export type RoomStatus = 'lobby' | 'playing' | 'finished' | 'abandoned';
+/** D104: `preparing` — аралас деңгейлі тапсырмалар фонда құрылып жатыр (бөлме ашық, ойын әлі басталмаған). */
+export type RoomStatus = 'preparing' | 'lobby' | 'playing' | 'finished' | 'abandoned';
 
 export interface GameInfo {
   type: GameType;
@@ -86,6 +87,8 @@ export interface RoomSummary {
   players: RoomPlayer[];
   created_at: string | null;
   started_at: string | null;
+  /** D104: фондық дайындау сәтсіз болса (abandoned) — себебі. */
+  error?: { code: string; message: string };
 }
 
 // Ойынның проекциясы ойынға қарай әртүрлі: бетте әр ойынның өз типі қолданылады.
@@ -149,10 +152,23 @@ export const PREVIEW_CAP = 50;
 
 export type TowerType = 'arrow' | 'frost' | 'cannon';
 
+/** D104: емтихан форматындағы жауап (сәйкестендіру, реттілік, қате қадам, дұрыс/бұрыс, басымдық, формула, слайдер). */
+export interface TaskAnswer {
+  option_id?: string;
+  pairs?: { left_id: string; right_id: string }[];
+  order?: string[];
+  step_id?: string;
+  verdict?: boolean;
+  ranking?: string[];
+  placement?: Record<string, string>;
+  value?: number;
+}
+
 export type GameAction =
   | { type: 'pick'; cell: number }
   | { type: 'card'; card: 'fifty' | 'double' | 'second' | 'shield'; cell?: number }
   | { type: 'answer'; option: string }
+  | { type: 'answer'; answer: TaskAnswer }
   | { type: 'move'; path: number[] }
   | { type: 'place'; ships: number[][] }
   | { type: 'auto_place' }
@@ -160,7 +176,7 @@ export type GameAction =
   | { type: 'submit'; text: string }
   | { type: 'decide'; choice: 'stop' | 'continue' }
   | { type: 'bet'; amount: number }
-  | { type: 'verdict'; choice: 'true' } | { type: 'verdict'; choice: 'false'; option: string }
+  | { type: 'verdict'; choice: 'true' } | { type: 'verdict'; choice: 'false'; option?: string }
   | { type: 'next' }
   | { type: 'code'; code: string }
   | { type: 'place'; cell: number; option: TowerType }
