@@ -298,7 +298,8 @@ class GamesService:
         """D104: колоданың бөлме тілінен басқа тілдердегі аудармасы фонда (кэш, бір рет). Сәтсіз болса — бөлме тілі."""
         scope = _json(room["scope"]) or {}
         ids = [str(d["id"]) for d in scope.get("deck") or [] if d.get("src") == "examiner"]
-        wanted = sorted({normalize_lang(lang) for lang in langs} - {self._room_lang(room), "kk"})
+        # D104: kk та керек болуы мүмкін — ru/en-де құрылған тапсырманың қазақшасы (қазақ түпнұсқаға ештеңе жасалмайды).
+        wanted = sorted({normalize_lang(lang) for lang in langs} - {self._room_lang(room)})
         if not ids or not wanted:
             return
 

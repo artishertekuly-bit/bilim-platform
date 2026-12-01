@@ -138,9 +138,10 @@ DEFAULT_TRANSLATION_DAILY = 2000
 TRANSLATE_TIMEOUT_S = 45.0
 
 MISSING_TRANSLATIONS = """
-select q.question_id::text as question_id, q.question_content, q.explanation, q.era, q.subtopic, q.period_label
+select q.question_id::text as question_id, q.question_content, q.explanation, q.era, q.subtopic, q.period_label,
+       q.lang
 from examiner.questions q
-where q.question_id = any($1::text[]::uuid[])
+where q.question_id = any($1::text[]::uuid[]) and q.lang <> $2
   and not exists (select 1 from examiner.question_translations t where t.question_id = q.question_id and t.lang = $2)
 """
 
@@ -1250,6 +1251,7 @@ class ExaminerService:
                 books, plan_level, topics=list(topics), formats=formats, targets=targets, rounds=1,
                 warmup=False, concurrency=ON_DEMAND_CONCURRENCY,
                 max_requests=sum(targets.values()) if deficit is not None else None,
+                lang=normalize_lang(getattr(scope, "lang", "kk")),   # D104: тапсырушының тілінде
             )
             # D94: per format, so a cost or speed audit reads the log instead of a paid rerun.
             logger.info(
@@ -1385,7 +1387,11 @@ class ExaminerService:
         missing = retrieval.deficit(count if fill_to is None else min(count, fill_to), from_bank)
         generated = 0
         if missing and on_demand_enabled():
-            fresh_ids = list(await self._mcq_generator(subject_id, query, missing))
+            # D104: әдепкі генератор тапсырманы сұраушының тілінде құрады (тестте берілген жалғаны — 3 аргумент).
+            generator = self._mcq_generator
+            fresh_ids = list(await (generator(subject_id, query, missing, lang=lang)
+                                    if generator == self._generate_mcq_deficit
+                                    else generator(subject_id, query, missing)))
             if fresh_ids:
                 chosen_ids = [row.question_id for row in chosen]
                 async with self._pool.acquire() as conn:
@@ -1425,11 +1431,12 @@ class ExaminerService:
 
     async def ensure_translations(self, question_ids: Sequence[str], lang: str) -> int:
         """D103: жетпейтін аудармалар (question_id, lang) бір пакетпен жасалып, `question_translations`-ке
-        сақталады; қазақша түпнұсқа өзгермейді. kk, бос тізім, шек, қате не уақыт біту — 0: сұрақ қазақша беріледі,
-        сессия ешқашан тоқтамайды. Қайтарады: жаңа аударма саны."""
+        сақталады; түпнұсқа өзгермейді. D104: түпнұсқа ru/en-де құрылған болса, kk-ге де аударылады; түпнұсқасы сол
+        тілде тұрған тапсырма аударылмайды. Бос тізім, шек, қате не уақыт біту — 0: тапсырма түпнұсқа тілінде
+        беріледі, сессия ешқашан тоқтамайды. Қайтарады: жаңа аударма саны."""
         target = normalize_lang(lang)
         ids = list(dict.fromkeys(str(i) for i in question_ids if i))
-        if target == "kk" or not ids:
+        if not ids:
             return 0
         try:
             rows = await self._pool.fetch(MISSING_TRANSLATIONS, ids, target)
@@ -1443,7 +1450,7 @@ class ExaminerService:
             logger.warning("daily translation limit reached", extra={"lang": target, "missing": len(rows)})
             return 0
         sources = [SourceQuestion(r["question_id"], _loads(r["question_content"]) or {}, r["explanation"], r["era"],
-                                  r["subtopic"], r["period_label"]) for r in rows[:room]]
+                                  r["subtopic"], r["period_label"], r.get("lang") or "kk") for r in rows[:room]]
         try:
             report = await asyncio.wait_for(translate_questions(sources, target, gateway=self._gateway()),
                                             TRANSLATE_TIMEOUT_S)
@@ -1469,8 +1476,7 @@ class ExaminerService:
         return len(items)
 
     async def _translate_session(self, session_id: str, lang: str) -> int:
-        if normalize_lang(lang) == "kk":
-            return 0
+        # D104: kk сессияда да — ru/en-де құрылған тапсырманың қазақшасы керек (қазақ түпнұсқаға ештеңе жасалмайды).
         rows = await self._pool.fetch(
             "select question_id::text as question_id from examiner.session_items where session_id = $1::uuid",
             session_id,
@@ -1478,9 +1484,10 @@ class ExaminerService:
         return await self.ensure_translations([r["question_id"] for r in rows], lang)
 
     async def _serve_translated(self, student_id: str, session: ExamSession, lang: str) -> ExamSession:
-        """Сессия ашылғаннан кейін (транзакция мен байланыстан тыс): ru/en-да жетпейтін аудармалар жасалып,
-        сессия қайта оқылады. kk не дайындалып жатқан сессия — өзгеріссіз."""
-        if normalize_lang(lang) == "kk" or session.status != "active":
+        """Сессия ашылғаннан кейін (транзакция мен байланыстан тыс): тапсырушының тілінде жетпейтін аудармалар
+        жасалып, сессия қайта оқылады. D104: kk-де де (басқа тілде құрылған тапсырма болса). Дайындалып жатқан
+        сессия — өзгеріссіз."""
+        if session.status != "active":
             return session
         if not await self._translate_session(session.session_id, lang):
             return session
@@ -1510,7 +1517,8 @@ class ExaminerService:
         )
         return {row["question_id"]: row["similarity"] for row in rows}
 
-    async def _generate_mcq_deficit(self, subject_id: str, query: retrieval.McqQuery, missing: int) -> list[str]:
+    async def _generate_mcq_deficit(self, subject_id: str, query: retrieval.McqQuery, missing: int,
+                                    lang: str = "kk") -> list[str]:
         """Fast Lane for exactly the missing MCQs on the topic's § (a random § for a broad set). A subject without
         textbooks on the RAG database has nothing to generate from: the set stays bank-only."""
         from ..bank.pipeline import BankPipeline
@@ -1534,7 +1542,7 @@ class ExaminerService:
         report = await BankPipeline(self._gateway(), repo).generate_now(
             [topic_id.split("#", 1)[0]], 1, topics=[topic_id], formats=["mcq"],
             targets={("mcq", "X1"): have + need}, max_requests=need, rounds=1, warmup=False,
-            concurrency=ON_DEMAND_CONCURRENCY,
+            concurrency=ON_DEMAND_CONCURRENCY, lang=normalize_lang(lang),
         )
         logger.info("mcq deficit generation finished",
                     extra={"missing": missing, "requested": need, "accepted": report.accepted,
@@ -1758,7 +1766,7 @@ class ExaminerService:
             -- and the per-item shuffle hold. No translation, or a Kazakh session: the parent's content.
             join examiner.sessions ss on ss.session_id = i.session_id
             left join examiner.question_translations t
-              on t.question_id = q.question_id and t.lang = ss.composition ->> 'lang'
+              on t.question_id = q.question_id and t.lang = coalesce(ss.composition ->> 'lang', 'kk')
             left join examiner.effective_grades g on g.item_id = i.item_id
             left join examiner.answer_log al on al.item_id = i.item_id
             where i.session_id = $1::uuid
@@ -1877,7 +1885,7 @@ class ExaminerService:
             -- D101: a wrong answer in a translated session gets the translation's stored explanation ($0).
             join examiner.sessions ss on ss.session_id = i.session_id
             left join examiner.question_translations t
-              on t.question_id = q.question_id and t.lang = ss.composition ->> 'lang'
+              on t.question_id = q.question_id and t.lang = coalesce(ss.composition ->> 'lang', 'kk')
             where i.item_id = $1::uuid and i.session_id = $2::uuid
             """,
             item_id, session_id,

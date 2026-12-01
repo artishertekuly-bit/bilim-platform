@@ -365,9 +365,9 @@ class PgBankRepository:
                 insert into examiner.questions
                   (subject_id, topic_id, level, format, question_content, ecd_skill, ecd_evidence,
                    reference_context, generator_model, prompt_version, content_embedding, content_embedding_model,
-                   concept_key, rubric_0_4, socratic_checkpoints)
+                   concept_key, rubric_0_4, socratic_checkpoints, lang)
                 values ($1::uuid, $2, $3::smallint, $4::text, $5::jsonb, $6, $7::jsonb, $8::jsonb, $9, $10,
-                        ($11::text)::extensions.vector, $12, $13, $14::jsonb, $15::jsonb)
+                        ($11::text)::extensions.vector, $12, $13, $14::jsonb, $15::jsonb, $16)
                 returning question_id::text
                 """,
                 request.subject_id, request.topic_id, request.level, request.format,
@@ -376,7 +376,7 @@ class PgBankRepository:
                 json.dumps(question.reference_context, ensure_ascii=False),
                 question.generator_model, question.prompt_version,
                 _vector(question.embedding), question.embedding_model, request.concept_key,
-                rubric_json, checkpoints_json,
+                rubric_json, checkpoints_json, request.lang,   # D104: тапсырма құрылған тіл
             )
             await connection.execute(
                 "insert into examiner.question_state (question_id, x_tier, change_reason) values ($1::uuid, $2::text, 'generation')",

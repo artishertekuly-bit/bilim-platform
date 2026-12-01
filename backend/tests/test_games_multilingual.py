@@ -54,11 +54,14 @@ class RoomLanguageCase(unittest.TestCase):
 
 
 class RoomLanguageTests(RoomLanguageCase):
-    def test_kk_room_is_unchanged_and_never_translates(self) -> None:
+    def test_kk_room_of_kazakh_tasks_translates_nothing(self) -> None:
         view = self.create("kk")
         self.assertNotIn("lang", self.scope(view))
         self.assertEqual(view["room"]["lang"], "kk")
-        self.assertEqual(self.examiner.translated, [])
+        # D104: kk бөлме де тексереді (ru/en-де құрылған тапсырманың қазақшасы керек болуы мүмкін), бірақ қазақ
+        # түпнұсқаға ештеңе аударылмайды
+        self.assertEqual({lang for _, lang in self.examiner.translated}, {"kk"})
+        self.assertEqual(self.db.translations, {})
         self.assertNotIn("examiner_items_lang", self.db.calls)
         self.assertNotIn("examiner_meta_lang", self.db.calls)
         self.assertTrue(view["public"]["question"]["stem"].startswith("Емтихан сұрағы"))

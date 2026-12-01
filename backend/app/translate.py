@@ -28,7 +28,7 @@ from .llm_gateway import LLMGatewayError, Message, PromptRef, Task, wrap_untrust
 logger = logging.getLogger("bilim.translate")
 
 QUERY_PROMPT_REF = PromptRef("shared.translate.query_to_kk", "2026-11-30.1")
-QUESTIONS_PROMPT_REF = PromptRef("shared.translate.questions", "2026-11-30.1")
+QUESTIONS_PROMPT_REF = PromptRef("shared.translate.questions", "2026-12-01.1")   # D104: кез келген тілден
 QUERY_VARIANT = "query"
 QUESTIONS_VARIANT = "questions"
 
@@ -123,7 +123,8 @@ async def translate_query_to_kk(query: str, lang: str, *, gateway: Any) -> str:
 
 @dataclass(frozen=True)
 class SourceQuestion:
-    """Қазақша түпнұсқа: `content` — examiner.questions.question_content (кез келген формат)."""
+    """Түпнұсқа: `content` — examiner.questions.question_content (кез келген формат). D104: `lang` — түпнұсқаның
+    тілі (тапсырма құрушының тілінде генерацияланады; бұрынғылары — қазақша)."""
 
     question_id: str
     content: Mapping[str, Any]
@@ -131,6 +132,7 @@ class SourceQuestion:
     era: str | None = None
     subtopic: str | None = None
     period_label: str | None = None
+    lang: str = "kk"
 
 
 @dataclass(frozen=True)
@@ -163,7 +165,7 @@ class _Batch(BaseModel):
     items: list[_Item]
 
 
-QUESTIONS_SYSTEM = """You translate school test questions from Kazakh into {target}.
+QUESTIONS_SYSTEM = """You translate school test questions from {source} into {target}.
 Each item has a key and a list of texts (a question stem, answer options, explanations, labels). Return the same
 items with the same keys and exactly the same number of texts in the same order, each translated into {target}.
 Rules:
@@ -277,30 +279,44 @@ def _batches(planned: Sequence[tuple[SourceQuestion, list, list]]) -> Iterable[l
         yield batch
 
 
-def questions_messages(batch: Sequence[tuple[SourceQuestion, list, list]], lang: str) -> list[Message]:
+def questions_messages(batch: Sequence[tuple[SourceQuestion, list, list]], lang: str,
+                       source: str = "kk") -> list[Message]:
     payload = {"items": [{"key": f"q{index}", "texts": [text for _, text in parts]}
                          for index, (_, parts, _) in enumerate(batch, start=1)]}
     target = LANG_ENGLISH[lang]
-    return [Message("system", QUESTIONS_SYSTEM.format(target=target)),
+    return [Message("system", QUESTIONS_SYSTEM.format(source=LANG_ENGLISH[normalize_lang(source)], target=target)),
             Message("user", wrap_untrusted(json.dumps(payload, ensure_ascii=False), "items"))]
 
 
 async def translate_questions(questions: Sequence[SourceQuestion], lang: str, *, gateway: Any) -> TranslationReport:
-    """kk → ru/en, пакетпен (`translation`/`questions`). Тек өткені қайтарылады; қалғанын шақырушы қазақша береді."""
+    """Түпнұсқаның тілінен `lang`-қа, пакетпен (`translation`/`questions`). D104: түпнұсқа қазақша ғана емес —
+    ru/en-де құрылған тапсырма kk-ге де аударылады. Тілі бірдей тапсырма аударылмайды. Тек өткені қайтарылады;
+    қалғанын шақырушы түпнұсқа тілінде береді."""
     target = normalize_lang(lang)
     report = TranslationReport(requested=len(questions))
-    if target == "kk" or not questions or gateway is None:
+    if not questions or gateway is None:
         return report
     planned = []
     for question in questions:
         parts, tags = _plan(question)
-        if parts:
+        if parts and normalize_lang(question.lang) != target:
             planned.append((question, parts, tags))
         else:
             report.rejected += 1
+    by_source: dict[str, list[tuple[SourceQuestion, list, list]]] = {}
+    for entry in planned:
+        by_source.setdefault(normalize_lang(entry[0].lang), []).append(entry)
+    for source, entries in by_source.items():
+        await _translate_batches(entries, source, target, gateway, report)
+    return report
+
+
+async def _translate_batches(planned: Sequence[tuple[SourceQuestion, list, list]], source: str, target: str,
+                             gateway: Any, report: TranslationReport) -> None:
     for batch in _batches(planned):
         try:
-            result = await gateway.complete(Task.TRANSLATION, QUESTIONS_PROMPT_REF, questions_messages(batch, target),
+            result = await gateway.complete(Task.TRANSLATION, QUESTIONS_PROMPT_REF,
+                                            questions_messages(batch, target, source),
                                             schema=_Batch, variant=QUESTIONS_VARIANT)
         except LLMGatewayError as exc:
             logger.warning("question translation unavailable: %s", type(exc).__name__)
@@ -318,7 +334,6 @@ async def translate_questions(questions: Sequence[SourceQuestion], lang: str, *,
                 report.rejected += 1
             else:
                 report.items.append(accepted)
-    return report
 
 
 def reset_query_cache() -> None:

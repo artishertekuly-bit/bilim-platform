@@ -107,6 +107,7 @@ class RequestRecord:
     x_tier: str
     chunk_ids: tuple[str, ...]
     concept_key: str | None = None
+    lang: str = "kk"     # D104: тапсырманың тілі (Fast Lane-де ғана; batch кезегі — қазақша)
 
 
 @dataclass(frozen=True)
@@ -308,6 +309,7 @@ class BankPipeline:
         rounds: int = FAST_ROUNDS,
         targets: Mapping[tuple[str, str], int] | None = None,
         warmup: bool = True,
+        lang: str = "kk",
     ) -> ProcessReport:
         """Fast Lane (ai_examiner §5.4): берілген §-тердің жетпейтін қорын синхрон шақырумен толтырады.
 
@@ -327,7 +329,7 @@ class BankPipeline:
         processing = asyncio.Lock()
         remaining = max_requests
         for _ in range(max(1, rounds)):
-            planned = await self._plan_requests(books, level, formats, remaining, topics, targets)
+            planned = await self._plan_requests(books, level, formats, remaining, topics, targets, lang=lang)
             if not planned:
                 break
             await self._record_fast_batches(planned)
@@ -433,6 +435,8 @@ class BankPipeline:
         max_requests: int | None,
         topics: Sequence[str] | None,
         targets: Mapping[tuple[str, str], int] | None = None,
+        *,
+        lang: str = "kk",
     ) -> dict[str, list[tuple[RequestRecord, list]]]:
         formats = [name for name in formats if name in ALL_FORMATS and FORMAT_LEVEL.get(name) == level]
         if not formats:
@@ -699,6 +703,7 @@ class BankPipeline:
                     x_tier=slot.tier,
                     chunk_ids=tuple(chunk.chunk_id for chunk in combo),
                     concept_key=concept.key if concept else None,
+                    lang=lang,
                 )
                 task = GenerationTask(
                     format=slot.format,
@@ -712,6 +717,7 @@ class BankPipeline:
                     topic_concepts=() if near else distractors,
                     near_concepts=near,
                     concept_type=concept.kind if near and concept else None,
+                    lang=lang,
                 )
                 planned[slot.format].append((request, generation_messages(task, reference_text(combo))))
                 count += 1

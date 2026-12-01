@@ -41,21 +41,26 @@ def run(coro):
 class TranslationPool:
     """`ensure_translations`-тің үш сұрауы: жетпейтін аударма, бүгінгі сан, сақтау."""
 
-    def __init__(self, missing: list[str], today: int = 0, error: Exception | None = None) -> None:
+    def __init__(self, missing: list[str], today: int = 0, error: Exception | None = None,
+                 langs: dict[str, str] | None = None) -> None:
         self.missing = missing
         self.today = today
         self.error = error
+        self.langs = langs or {}          # D104: түпнұсқаның тілі (әдепкі — kk)
         self.inserted: list[tuple] = []
 
     async def fetch(self, sql, *args):
         if self.error is not None:
             raise self.error
-        assert "from examiner.questions q" in sql and args[1] in ("ru", "en")
+        if "examiner.session_items" in sql:          # _translate_session: сессияның тапсырмалары
+            return [{"question_id": qid} for qid in QID]
+        assert "from examiner.questions q" in sql and "q.lang <> $2" in sql and args[1] in ("kk", "ru", "en")
         return [{"question_id": qid, "question_content": json.dumps({"stem": f"Сұрақ {i}: 1465 жыл?",
                                                                       "options": [{"id": "a", "text": "Иә"},
                                                                                   {"id": "b", "text": "Жоқ"}]}),
-                 "explanation": "Түсіндірме.", "era": "Қазақ хандығы", "subtopic": None, "period_label": None}
-                for i, qid in enumerate(self.missing) if qid in args[0]]
+                 "explanation": "Түсіндірме.", "era": "Қазақ хандығы", "subtopic": None, "period_label": None,
+                 "lang": self.langs.get(qid, "kk")}
+                for i, qid in enumerate(self.missing) if qid in args[0] and self.langs.get(qid, "kk") != args[1]]
 
     async def fetchval(self, sql, *args):
         assert "source = 'llm'" in sql
@@ -68,12 +73,20 @@ class TranslationPool:
 
 
 class EnsureTranslationsTests(unittest.TestCase):
-    def test_kk_and_empty_make_no_call(self) -> None:
+    def test_kazakh_originals_and_empty_make_no_call(self) -> None:
         gateway = FakeGateway(echo("RU"))
         svc = ExaminerService(TranslationPool(QID), gateway=gateway)  # type: ignore[arg-type]
-        self.assertEqual(run(svc.ensure_translations(QID, "kk")), 0)
+        self.assertEqual(run(svc.ensure_translations(QID, "kk")), 0)       # қазақ түпнұсқа kk-ге аударылмайды
         self.assertEqual(run(svc.ensure_translations([], "ru")), 0)
         self.assertEqual(gateway.calls, [])
+
+    def test_task_built_in_russian_is_translated_into_kazakh(self) -> None:
+        """D104: тапсырма құрушының тілінде (ru) — қазақ оқушыға оның kk аудармасы жасалады."""
+        pool, gateway = TranslationPool(QID[:1], langs={QID[0]: "ru"}), FakeGateway(echo("KK"))
+        svc = ExaminerService(pool, gateway=gateway)  # type: ignore[arg-type]
+        self.assertEqual(run(svc.ensure_translations(QID, "kk")), 1)
+        self.assertEqual(pool.inserted[0][0], "kk")
+        self.assertEqual(run(svc.ensure_translations(QID, "ru")), 0)       # түпнұсқасы ru — ru-ге аударылмайды
 
     def test_missing_are_translated_once_and_stored_as_llm(self) -> None:
         pool, gateway = TranslationPool(QID[:2]), FakeGateway(echo("EN"))
@@ -113,10 +126,12 @@ class EnsureTranslationsTests(unittest.TestCase):
 
 
 class ServeTranslatedTests(unittest.TestCase):
-    def test_kk_or_preparing_session_is_returned_as_is(self) -> None:
-        svc = ExaminerService(TranslationPool(QID), gateway=FakeGateway(echo("RU")))  # type: ignore[arg-type]
+    def test_kazakh_only_or_preparing_session_is_returned_as_is(self) -> None:
+        gateway = FakeGateway(echo("RU"))
+        svc = ExaminerService(TranslationPool(QID), gateway=gateway)  # type: ignore[arg-type]
         session = SimpleNamespace(session_id="s1", status="active")
-        self.assertIs(run(svc._serve_translated("u", session, "kk")), session)
+        self.assertIs(run(svc._serve_translated("u", session, "kk")), session)   # бәрі қазақша — аударма жоқ
+        self.assertEqual(gateway.calls, [])
         preparing = SimpleNamespace(session_id="s1", status="preparing")
         self.assertIs(run(svc._serve_translated("u", preparing, "ru")), preparing)
 

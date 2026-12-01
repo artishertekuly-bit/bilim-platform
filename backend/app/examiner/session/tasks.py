@@ -313,6 +313,7 @@ class TaskAssembler:
         report = await BankPipeline(svc._gateway(), repo).generate_now(
             [topic_id.split("#", 1)[0]], level, topics=[topic_id], formats=formats, targets=targets,
             max_requests=sum(asked.values()), rounds=1, warmup=False, concurrency=ON_DEMAND_CONCURRENCY,
+            lang=lang,   # D104: бөлмені ашқан адамның тілінде
         )
         logger.info("game task generation finished", extra={
             "level": level, "requested": sum(asked.values()), "accepted": report.accepted,

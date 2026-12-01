@@ -113,7 +113,8 @@ class FakeExaminer:
         new = 0
         for qid in question_ids:
             row = next((r for r in self.db.exam_pool if r["question_id"] == qid), None)
-            if row is None or (qid, lang) in self.db.translations:
+            # D104: түпнұсқасы сол тілде тұрған тапсырма аударылмайды (MISSING_TRANSLATIONS: q.lang <> $2)
+            if row is None or (qid, lang) in self.db.translations or row.get("lang", "kk") == lang:
                 continue
             tag = lang.upper()
             self.db.translations[(qid, lang)] = {

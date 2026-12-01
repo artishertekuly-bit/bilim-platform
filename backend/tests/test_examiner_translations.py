@@ -235,7 +235,8 @@ class BilingualServiceTests(unittest.IsolatedAsyncioTestCase):
         current_sql = inspect.getsource(ExaminerService._fetch_open_current_item)
         self.assertIn("coalesce(nullif(btrim(t.explanation), ''), q.explanation)", current_sql)
         for source in (items_sql, current_sql):
-            self.assertIn("t.lang = ss.composition ->> 'lang'", source)
+            # D104: kk сессия да аударманы алады (ru/en-де құрылған тапсырманың қазақшасы)
+            self.assertIn("t.lang = coalesce(ss.composition ->> 'lang', 'kk')", source)
 
 
 class KazakhRegressionTests(unittest.TestCase):

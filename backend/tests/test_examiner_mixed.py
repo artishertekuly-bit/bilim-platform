@@ -113,6 +113,12 @@ class FakePool:
             return self.title
         raise AssertionError(f"unexpected fetchval: {sql[:80]}")
 
+    async def fetch(self, sql: str, *args: Any) -> Any:
+        # D104: kk сессия да басқа тілде құрылған тапсырманың аудармасын тексереді (мұнда бәрі қазақша).
+        if "examiner.session_items" in sql:
+            return []
+        raise AssertionError(f"unexpected fetch: {sql[:80]}")
+
 
 class FakeRag:
     """RAG базасы (RAG_DATABASE_URL): § тізімі мен оқулықтар тек осы жерден оқылады."""

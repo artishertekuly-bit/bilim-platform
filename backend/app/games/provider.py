@@ -511,8 +511,8 @@ class QuestionBank:
             if limited:
                 raise GenerationLimit()
             raise BankShort(len(ids), min_bank)
-        if lang != "kk":
-            await examiner.ensure_translations(ids, lang)
+        # D104: kk бөлмеде де — басқа тілде құрылған тапсырманың қазақшасы (қазақ түпнұсқаға ештеңе жасалмайды).
+        await examiner.ensure_translations(ids, lang)
         async with self._pool.acquire() as conn:
             meta = {r["question_id"]: dict(r) for r in await conn.fetch(TASK_ITEMS, ids, lang)}
         rows = [meta[qid] for qid in ids if qid in meta]

@@ -57,6 +57,23 @@ class GenerationTask:
     topic_concepts: tuple[str, ...] = ()
     near_concepts: tuple[str, ...] = ()   # X3 тест: жақын алдағыштар көзі (D80)
     concept_type: str | None = None       # нысананың типі; жақын алдағыштар да сол типті
+    lang: str = "kk"                      # D104: тапсырма құрушының тілі (оқулық қазақша қалады)
+
+
+# D104: генерацияны бастаған адамның тілі. Оқулық қазақша: оқушыға көрінетін өрістер сол тілде жазылады, ал
+# support_quote — оқулықтан өзгертпей көшірілетін дәлел — қазақша қалады (Т7 оны оқулық мәтінімен салыстырады).
+LANGUAGE_RULES: dict[str, str] = {
+    "ru": ("Язык задания — русский. Пиши на русском языке все поля, которые видит ученик (условие, варианты, "
+           "утверждение, шаги, пары, ситуацию, исправление), а также ecd_skill и evidence; используй принятую "
+           "школьную терминологию и обычное русское написание имён и названий. Учебник дан на казахском: поле "
+           "support_quote скопируй из учебника дословно, на казахском, не переводи. Все остальные правила формата "
+           "действуют без изменений."),
+    "en": ("The task language is English. Write in English every field the student sees (stem, options, "
+           "statement, steps, pairs, scenario, correction), and also ecd_skill and evidence; use standard school "
+           "terminology and the usual English spelling of names and places. The textbook is in Kazakh: copy "
+           "support_quote from the textbook word for word, in Kazakh, without translating it. Every other format "
+           "rule still applies."),
+}
 
 
 def generation_messages(task: GenerationTask, reference: str) -> list[Message]:
@@ -80,9 +97,10 @@ def generation_messages(task: GenerationTask, reference: str) -> list[Message]:
         if task.concept_type:
             request["нысана_типі"] = task.concept_type
         request["жақын_алдағыштар"] = near
-    return [
-        Message("system", system),
-        Message("system", rules),
+    messages = [Message("system", system), Message("system", rules)]
+    if task.lang in LANGUAGE_RULES:   # kk-де хабарламалар (және prompt cache префиксі) бұрынғыдай
+        messages.append(Message("system", LANGUAGE_RULES[task.lang]))
+    return messages + [
         Message("user", wrap_untrusted(reference, "textbook")),
         Message("user", "Тапсырма:\n" + json.dumps(request, ensure_ascii=False, indent=1)),
     ]
