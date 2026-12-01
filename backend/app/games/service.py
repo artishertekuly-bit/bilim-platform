@@ -34,6 +34,7 @@ from .provider import (
     DeckQuestions,
     GenerationLimit,
     QuestionBank,
+    clean_query,
     sources_of,
 )
 from .engines.base import BOT_ID, AnswerLog, Ctx, GameRuleError, Outcome, PlayerInfo, Question, remember_request
@@ -49,6 +50,11 @@ JUDGE_LEASE_S = 90
 TEXT_GAMES = frozenset({"debate", "bunker", "spyfall"})  # games whose `submit` carries text to moderate
 SWEEP_INTERVAL_S = 1.0
 SWEEP_BATCH = 20
+# D104: аралас колоданың фондық құрылуы (Fast Lane). Шектен асса не сервер қайта қосылса — бөлме жабылады.
+PREPARE_TIMEOUT_S = 10 * 60
+PREPARE_STALE_MINUTES = 20
+STALE_CHECK_S = 60.0
+PREPARE_FAILED = "Тапсырмаларды дайындау кезінде қате шықты. Бөлмені қайта ашыңыз."
 NAME_WORDS = 2
 # D102: уақытша жабық ойындар. Дебат тезисі § бойынша ойын банкінен алынатын, ал ол бос; тезис оқулықтан емтихан
 # банкі арқылы құрылатын болғанда қайта ашылады. Бұрын ашылған бөлмелер бұрынғыша аяқталады.
@@ -168,7 +174,7 @@ class GamesService:
     def _summary(room: Any, players: Sequence[Any], user_id: str | None) -> dict[str, Any]:
         engine = ENGINES[room["game_type"]]
         scope = _json(room["scope"]) or {}
-        active = room["status"] in ("lobby", "playing")
+        active = room["status"] in ("preparing", "lobby", "playing")
         summary = {
             "room_id": room["room_id"],
             "game_type": room["game_type"],
@@ -190,6 +196,11 @@ class GamesService:
         }
         if user_id is not None:
             summary["is_host"] = room["host_id"] == user_id
+        if room["status"] == "abandoned":     # D104: фондық дайындау сәтсіз болса — себебі (код пен хабар)
+            error = ((_json(room.get("result") if hasattr(room, "get") else room["result"]) or {})
+                     .get("error"))
+            if error:
+                summary["error"] = error
         return summary
 
     def _view(self, room: Any, players: Sequence[Any], user_id: str, state: dict | None, version: int) -> dict:
@@ -348,6 +359,11 @@ class GamesService:
         subject_id = _uuid(req.subject_id)
         # D103: бөлменің тілі — ашқан адамның тілі (сұрақ ортақ арнада бәріне бірдей көрсетіледі).
         lang = normalize_lang(lang)
+        if game not in CARD_GAMES and await self._examiner_call(self._bank.needs_generation(
+                user_id, subject_id, req.topic_query, min_bank=MIN_BANK[game], lang=lang,
+                formats=task_formats(game))):
+            # D104: генерация бір минуттан асуы мүмкін — бөлме бірден ашылады, колода фонда құрылады.
+            return await self._open_preparing(user_id, role, req, options, subject_id, lang)
         if game in CARD_GAMES:
             deck = await self._deck(self._bank.subject_cards(subject_id, req.topic_query, fmt=deck_format(game),
                                                              need=CARD_MIN[game], lang=lang))
@@ -372,6 +388,88 @@ class GamesService:
             players = await conn.fetch(Q.PLAYERS, room_id)
         return self._view(room, players, user_id, None, 0)
 
+    # ------------------------------------------------------------------ D104: фондық дайындау
+
+    async def _open_preparing(self, user_id: str, role: str, req: CreateRoomRequest, options: dict,
+                              subject_id: str, lang: str) -> dict[str, Any]:
+        """Бөлме «preparing» күйінде ашылады (колодасыз), колода фонда құрылады: дайын болса — lobby (сыныптық) не
+        бірден ойын (жеке, ботпен), сәтсіз болса — abandoned (себебімен). Сыныптастар осы кезде де кіре алады."""
+        scope = {"source": SOURCE, "subject_id": subject_id, "book": None, "topic_ids": [], "labels": [],
+                 "deck": [], "topic_query": clean_query(req.topic_query), "preparing": True,
+                 **({"lang": lang} if lang != "kk" else {})}
+        multi = req.mode == "multi"
+        async with self._pool.acquire() as conn:
+            name = _short_name(await conn.fetchval(Q.DISPLAY_NAME, user_id) or "", 0)
+            async with conn.transaction():
+                room_id = await self._insert_room(conn, req.game_type, req.mode, user_id, role, scope, options, multi,
+                                                  status="preparing")
+                if role == "student":
+                    await conn.execute(Q.INSERT_PLAYER, room_id, user_id, 0, name)
+            room = await conn.fetchrow(Q.ROOM, room_id)
+            players = await conn.fetch(Q.PLAYERS, room_id)
+        self._spawn(self._prepare(room_id, user_id, req, subject_id, lang))
+        return self._view(room, players, user_id, None, 0)
+
+    async def _prepare(self, room_id: str, user_id: str, req: CreateRoomRequest, subject_id: str, lang: str) -> None:
+        game = req.game_type
+        try:
+            deck = await asyncio.wait_for(
+                self._deck(self._bank.subject_deck(user_id, subject_id, req.topic_query, min_bank=MIN_BANK[game],
+                                                   lang=lang, formats=task_formats(game))),
+                PREPARE_TIMEOUT_S)
+        except asyncio.CancelledError:
+            raise
+        except GamesError as exc:
+            await self._fail_preparing(room_id, exc.code, exc.message)
+            return
+        except Exception as exc:  # noqa: BLE001 — оқушыға хабар, журналға себебі
+            logger.warning("game room preparation failed: %s", type(exc).__name__)
+            await self._fail_preparing(room_id, "PREPARE_FAILED", PREPARE_FAILED)
+            return
+        scope = deck.scope(SOURCE, subject_id=subject_id, book=None)
+        try:
+            async with self._pool.acquire() as conn:
+                async with conn.transaction():
+                    room, players = await self._locked(conn, room_id)
+                    if room["status"] != "preparing":
+                        return   # бөлме иесі шығып кетті: колода банкте қалады, бөлме жабық
+                    await conn.execute(Q.SET_SCOPE, room_id, json.dumps(scope, ensure_ascii=False))
+                    room = await conn.fetchrow(Q.ROOM_FOR_UPDATE, room_id)
+                    if room["mode"] == "multi":
+                        await conn.execute(Q.SET_STATUS, room_id, "lobby", None)
+                        await self._broadcast(conn, dict(room) | {"status": "lobby"}, players, None, 0, "lobby")
+                    else:
+                        await self._start(conn, room, [p for p in players if p["left_at"] is None])
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("game room could not start after preparation: %s", type(exc).__name__)
+            await self._fail_preparing(room_id, "PREPARE_FAILED", PREPARE_FAILED)
+
+    async def _fail_preparing(self, room_id: str, code: str, message: str) -> None:
+        try:
+            async with self._pool.acquire() as conn:
+                async with conn.transaction():
+                    room, players = await self._locked(conn, room_id)
+                    if room["status"] != "preparing":
+                        return
+                    result = {"error": {"code": code, "message": message}}
+                    await conn.execute(Q.SET_STATUS, room_id, "abandoned", json.dumps(result, ensure_ascii=False))
+                    await self._broadcast(conn, dict(room) | {"status": "abandoned", "result": result}, players,
+                                          None, 0, "abandoned")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("failed room preparation was not recorded: %s", type(exc).__name__)
+
+    async def _abandon_stale_preparing(self) -> None:
+        """Сервер қайта қосылса, фондық құру жоғалады: ұзақ «дайындалып жатқан» бөлме жабылып, хабар таратылады."""
+        async with self._pool.acquire() as conn:
+            rows = await conn.fetch(Q.ABANDON_STALE_PREPARING, PREPARE_STALE_MINUTES)
+            for row in rows or []:
+                room = await conn.fetchrow(Q.ROOM, row["room_id"])
+                players = list(await conn.fetch(Q.PLAYERS, row["room_id"]))
+                if room is not None:
+                    await self._broadcast(conn, room, players, None, 0, "abandoned")
+
     @staticmethod
     async def _examiner_call(call: Any) -> Any:
         """Емтихан сервисінің қатесі (пән жоқ, сервис қолжетімсіз) ойынның API қатесіне айналады."""
@@ -392,8 +490,8 @@ class GamesService:
                              "тақырыпты таңдаңыз не тақырыпты бос қалдырыңыз, ертең қайта көріңіз.") from None
 
     async def _insert_room(self, conn: Any, game: str, mode: str, user_id: str, role: str, scope: dict,
-                           options: dict, multi: bool) -> str:
-        status = "lobby" if multi else "playing"
+                           options: dict, multi: bool, *, status: str | None = None) -> str:
+        status = status or ("lobby" if multi else "playing")
         for _ in range(CODE_ATTEMPTS if multi else 1):
             code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(6)) if multi else None
             try:
@@ -432,7 +530,7 @@ class GamesService:
                 mine = next((p for p in players if p["user_id"] == user_id), None)
                 if mine is not None and mine["left_at"] is None:
                     return self._view(room, players, user_id, _json(room["state"]), room["version"] or 0)
-                if room["status"] != "lobby":
+                if room["status"] not in ("lobby", "preparing"):   # D104: дайындалып жатқанда да кіруге болады
                     raise GamesError(409, "ROOM_STARTED", "Ойын басталып кеткен.")
                 if room["host_id"] != user_id and not await conn.fetchval(Q.CAN_JOIN, room["host_id"], user_id):
                     raise forbidden("Бұл бөлмеге тек бөлме иесімен бір сыныпта оқитын оқушылар кіре алады.")
@@ -445,7 +543,7 @@ class GamesService:
                 name = _short_name(await conn.fetchval(Q.DISPLAY_NAME, user_id) or "", seat)
                 await conn.execute(Q.INSERT_PLAYER, room_id, user_id, seat, name)
                 players = list(await conn.fetch(Q.PLAYERS, room_id))
-                await self._broadcast(conn, room, players, None, 0, "lobby")
+                await self._broadcast(conn, room, players, None, 0, room["status"])
                 return self._view(room, players, user_id, None, 0)
 
     async def room(self, user_id: str, room_id: str) -> dict[str, Any]:
@@ -487,14 +585,14 @@ class GamesService:
                 if me is None and not is_host:
                     raise not_found()
                 status = room["status"]
-                if status == "lobby":
+                if status in ("lobby", "preparing"):
                     if is_host:
                         await conn.execute(Q.SET_STATUS, room_id, "abandoned", None)
                         await self._broadcast(conn, room, players, None, 0, "abandoned")
                     else:
                         await conn.execute(Q.DELETE_PLAYER, room_id, user_id)
                         players = [p for p in players if p["user_id"] != user_id]
-                        await self._broadcast(conn, room, players, None, 0, "lobby")
+                        await self._broadcast(conn, room, players, None, 0, status)
                     return {"left": True}
                 if status == "playing" and me is not None and me["left_at"] is None:
                     await conn.execute(Q.MARK_LEFT, room_id, user_id)
@@ -678,8 +776,13 @@ class GamesService:
                 await self._persist(conn, room, players, outcome)
 
     async def run_sweeper(self, interval: float = SWEEP_INTERVAL_S) -> None:
+        loop = asyncio.get_running_loop()
+        next_stale = loop.time()
         while True:
             try:
+                if loop.time() >= next_stale:
+                    next_stale = loop.time() + STALE_CHECK_S
+                    await self._abandon_stale_preparing()
                 await self.sweep_once()
             except asyncio.CancelledError:
                 raise

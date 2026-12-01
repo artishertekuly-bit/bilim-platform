@@ -37,7 +37,22 @@ ROOM_FOR_UPDATE = ROOM.replace("/* games:room */", "/* games:room_for_update */"
 ROOM_FOR_UPDATE_NOWAIT = ROOM.replace("/* games:room */", "/* games:room_tick */") + "for update of r skip locked\n"
 
 ROOM_BY_CODE = """/* games:room_by_code */
-select room_id::text from games.rooms where join_code = $1 and status in ('lobby', 'playing')
+select room_id::text from games.rooms where join_code = $1 and status in ('preparing', 'lobby', 'playing')
+"""
+
+# D104: тапсырмалар фонда құрылып жатқан бөлме — колодасы дайын болғанда scope жаңарады.
+SET_SCOPE = """/* games:set_scope */
+update games.rooms set scope = $2::jsonb where room_id = $1::uuid and status = 'preparing'
+"""
+
+# Сервер қайта қосылып, фондық құру үзілсе: ұзақ «дайындалып жатқан» бөлме жабылады.
+ABANDON_STALE_PREPARING = """/* games:abandon_stale_preparing */
+update games.rooms
+set status = 'abandoned', finished_at = now(),
+    result = jsonb_build_object('error', jsonb_build_object('code', 'PREPARE_STALE',
+                                'message', 'Тапсырмаларды дайындау үзіліп қалды. Бөлмені қайта ашыңыз.'))
+where status = 'preparing' and created_at < now() - make_interval(mins => $1::int)
+returning room_id::text
 """
 
 PLAYERS = """/* games:players */
@@ -86,7 +101,8 @@ from games.rooms r
 where (r.host_id = $1::uuid
        or exists (select 1 from games.room_players p where p.room_id = r.room_id and p.user_id = $1::uuid
                   and p.left_at is null))
-  and (r.status in ('lobby', 'playing') or (r.status = 'finished' and r.finished_at > now() - interval '7 days'))
+  and (r.status in ('preparing', 'lobby', 'playing')
+       or (r.status = 'finished' and r.finished_at > now() - interval '7 days'))
 order by r.status = 'finished', r.created_at desc
 limit 20
 """

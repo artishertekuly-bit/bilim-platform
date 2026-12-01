@@ -190,6 +190,87 @@ class SubjectDeckTests(SubjectCase):
         self.assertEqual(view["room"]["status"], "playing")
 
 
+class PreparingTests(SubjectCase):
+    """D104: генерация керек болса, бөлме «preparing» күйінде бірден ашылып, колода фонда құрылады."""
+
+    def test_solo_room_prepares_then_starts(self) -> None:
+        self.db.exam_pool = exam_rows(SUBJECT, 4, eras=("Түрік қағанаты",))
+        view = self.create(topic="Түрік қағанаты")
+        self.assertEqual((view["room"]["status"], view["public"]), ("preparing", None))
+        run(self.service.drain())
+        room = self.db.rooms[view["room"]["room_id"]]
+        scope = json.loads(room["scope"])
+        self.assertEqual(room["status"], "playing")
+        self.assertEqual((scope["generated"], len(scope["deck"]) >= MIN_BANK["baige"]), (P.GEN_CAP, True))
+        self.assertIn("playing", [b["public"]["status"] for b in self.db.broadcasts])
+
+    def test_class_room_prepares_into_lobby(self) -> None:
+        self.db.exam_pool = exam_rows(SUBJECT, 4, eras=("Түрік қағанаты",))
+        view = self.create(mode="multi", topic="Түрік қағанаты")
+        self.assertEqual(view["room"]["status"], "preparing")
+        self.assertIsNotNone(view["room"]["join_code"])                     # код бірден беріледі
+        run(self.service.drain())
+        self.assertEqual(self.db.rooms[view["room"]["room_id"]]["status"], "lobby")
+
+    def test_classmates_can_join_while_tasks_are_prepared(self) -> None:
+        from tests.test_games_service import CLASS, MATE
+
+        self.db.exam_pool = exam_rows(SUBJECT, 4, eras=("Түрік қағанаты",))
+        self.db.members.add((CLASS, MATE))
+        self.examiner.assemble_tasks = self._never_finishes(self.examiner.assemble_tasks)
+        view = self.create(mode="multi", topic="Түрік қағанаты")
+        room_id = view["room"]["room_id"]
+        joined = run(self.service.join(MATE, "student", self.db.rooms[room_id]["join_code"]))
+        self.assertEqual(joined["room"]["status"], "preparing")
+        self.assertEqual({p["user_id"] for p in self.db.players[room_id]}, {HOST, MATE})
+        with self.assertRaises(GamesError) as err:                          # дайын болмай бастауға болмайды
+            run(self.service.start(HOST, room_id))
+        self.assertEqual(err.exception.code, "ROOM_STARTED")
+
+    def test_failed_preparation_closes_the_room_with_a_reason(self) -> None:
+        self.db.exam_pool = exam_rows(SUBJECT, 4, eras=("Түрік қағанаты",))
+        real = self.examiner.assemble_tasks
+
+        async def broken(*args, **kwargs):
+            if kwargs.get("bank_only"):
+                return await real(*args, **kwargs)
+            raise RuntimeError("llm down")
+
+        self.examiner.assemble_tasks = broken
+        view = self.create(topic="Түрік қағанаты")
+        run(self.service.drain())
+        room_view = run(self.service.room(HOST, view["room"]["room_id"]))
+        self.assertEqual(room_view["room"]["status"], "abandoned")
+        self.assertEqual(room_view["room"]["error"]["code"], "PREPARE_FAILED")
+
+    def test_full_bank_opens_at_once_without_preparing(self) -> None:
+        self.db.exam_pool = exam_rows(SUBJECT, 80)
+        self.db.textbooks.pop(SUBJECT)                       # генерация мүмкін емес — бірден ашылады
+        self.assertEqual(self.create()["room"]["status"], "playing")
+
+    def test_stale_preparing_rooms_are_closed(self) -> None:
+        self.db.exam_pool = exam_rows(SUBJECT, 4, eras=("Түрік қағанаты",))
+        self.examiner.assemble_tasks = self._never_finishes(self.examiner.assemble_tasks)
+        view = self.create(topic="Түрік қағанаты")
+        room_id = view["room"]["room_id"]
+        self.assertEqual(self.db.rooms[room_id]["status"], "preparing")
+        from datetime import timedelta
+
+        self.now = self.now + timedelta(minutes=30)
+        run(self.service._abandon_stale_preparing())
+        self.assertEqual(self.db.rooms[room_id]["status"], "abandoned")
+
+    @staticmethod
+    def _never_finishes(real):
+        async def hang(*args, **kwargs):
+            if kwargs.get("bank_only"):
+                return await real(*args, **kwargs)
+            import asyncio
+
+            await asyncio.sleep(3600)
+        return hang
+
+
 class PreviewTests(SubjectCase):
     def test_preview_reports_the_gap_without_llm_or_vector(self) -> None:
         self.db.exam_pool = exam_rows(SUBJECT, 4, eras=("Түрік қағанаты",))

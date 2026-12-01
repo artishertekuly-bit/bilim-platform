@@ -288,7 +288,19 @@ class FakeDB:
 
     def q_room_by_code(self, code):
         return next((r["room_id"] for r in self.rooms.values()
-                     if r["join_code"] == code and r["status"] in ("lobby", "playing")), None)
+                     if r["join_code"] == code and r["status"] in ("preparing", "lobby", "playing")), None)
+
+    def q_set_scope(self, room_id, scope):
+        if self.rooms[room_id]["status"] == "preparing":
+            self.rooms[room_id]["scope"] = scope
+
+    def q_abandon_stale_preparing(self, minutes):
+        stale = [r for r in self.rooms.values() if r["status"] == "preparing"
+                 and r["created_at"] < self.clock() - timedelta(minutes=minutes)]
+        for room in stale:
+            room["status"] = "abandoned"
+            room["result"] = json.dumps({"error": {"code": "PREPARE_STALE", "message": "үзілді"}})
+        return [{"room_id": r["room_id"]} for r in stale]
 
     def q_players(self, room_id):
         return sorted((dict(p) for p in self.players.get(room_id, [])), key=lambda p: p["seat"])

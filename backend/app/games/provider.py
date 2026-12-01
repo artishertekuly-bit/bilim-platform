@@ -478,6 +478,20 @@ class QuestionBank:
         return {"available": available, "needed": needed, "deficit": deficit, "generate": bool(deficit),
                 "ready": available >= needed or available + deficit >= needed, "can_generate": can_generate}
 
+    async def needs_generation(self, user_id: str, subject_id: str, topic_query: str | None, *, min_bank: int,
+                               lang: str = "kk", formats: Sequence[str] = TASK_FORMATS) -> bool:
+        """D104: бөлмені фонда дайындау керек пе — генерация мүмкін, шек бітпеген және банктің өзі аралас колодаға
+        жетпейді. Тек метадерек ($0, LLM жоқ)."""
+        if not await self._can_generate(subject_id):
+            return False
+        examiner = await self._examiner()
+        if await self._limit_reached(user_id, examiner):
+            return False
+        found = await examiner.assemble_tasks(user_id, subject_id, clean_query(topic_query), deck_size(min_bank),
+                                              formats=list(formats), lang=lang, generate=True, cap=GEN_CAP,
+                                              bank_only=True)
+        return found.deficit > 0
+
     async def subject_deck(self, user_id: str, subject_id: str, topic_query: str | None, *, min_bank: int,
                            lang: str = "kk", formats: Sequence[str] = TASK_FORMATS) -> Deck:
         """D104: аралас деңгейлі колода — емтихан банкі бірінші, аралас құрамға жетпегені (ең көбі GEN_CAP)
