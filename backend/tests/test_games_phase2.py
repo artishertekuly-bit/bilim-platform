@@ -135,6 +135,41 @@ class FactCheckTests(unittest.TestCase):
         true = next(s for s in statements if s["answer_key"]["truth"])
         self.assertEqual((true["claim"], true["answer_key"]["fix"]), ("A", None))
 
+    def test_truth_plan_is_balanced_and_mixed(self):
+        """2026-12-01: 5 раундтың 4-еуі шын шықты. Енді жартысы шын, жартысы жалған, қатарынан 2-ден көп емес."""
+        c = ctx(seed=3)
+        for rounds in range(fact_check.MIN_ROUNDS, fact_check.MAX_ROUNDS + 1):
+            for _ in range(300):
+                plan = fact_check.truth_plan(rounds, c.rng)
+                self.assertEqual(len(plan), rounds)
+                self.assertIn(sum(plan), {rounds // 2, (rounds + 1) // 2})
+                self.assertLessEqual(fact_check._longest_run(plan), fact_check.MAX_STREAK, plan)
+        firsts = [fact_check.truth_plan(8, c.rng)[0] for _ in range(400)]
+        self.assertTrue(0.35 < sum(firsts) / len(firsts) < 0.65)            # бірінші раунд та болжанбайды
+
+    def test_full_game_follows_the_plan_and_keeps_it_secret(self):
+        state = run(fact_check.start(players(1), ["t1"], ["§1"], fact_check.settings({"rounds": 8}),
+                                     ctx(seed=5))).state
+        plan = state["secret"]["truths"]
+        self.assertNotIn("truths", json.dumps(fact_check.public_view(state), ensure_ascii=False))
+        self.assertNotIn("truths", json.dumps(fact_check.private_view(state, "u0"), ensure_ascii=False))
+        truths = []
+        for _ in range(8):
+            truths.append(state["statement"]["answer_key"]["truth"])
+            state = act(fact_check, state, "u0", {"type": "verdict", "choice": "true"})
+            state = act(fact_check, state, "u0", {"type": "next"})
+        self.assertEqual(state["phase"], "finished")
+        self.assertEqual(truths, plan)
+        self.assertEqual(sum(truths), 4)
+
+    def test_game_without_plan_still_plays(self):
+        """Түзетуге дейін басталған бөлменің күйінде жоспар жоқ: раунд бұрынғыша кездейсоқ."""
+        state = self.start()
+        state.pop("secret")
+        state = act(fact_check, state, "u0", {"type": "verdict", "choice": "true"})
+        state = act(fact_check, state, "u0", {"type": "next"})
+        self.assertEqual((state["phase"], state["round"]), ("question", 2))
+
     def test_question_view_hides_truth_fix_and_explanation(self):
         state = self.start()
         view = fact_check.public_view(state)

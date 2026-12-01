@@ -59,9 +59,11 @@ afterEach(() => {
 });
 
 describe('Ойын бөлмесі: «Пәндер»', () => {
-  it('тақырыпсыз — бүкіл пән, банктен бірден басталады', async () => {
+  it('тақырыпсыз — бүкіл пән; «Дайын: N сұрақ · бірден басталады» жазуы жоқ', async () => {
     renderPage();
-    expect(await screen.findByText(/Дайын: 50\+ сұрақ/)).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Бастау' })).toBeEnabled();
+    expect(screen.queryByText(/Дайын:/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/бірден басталады/)).not.toBeInTheDocument();
     expect(screen.getByText('Пәндер')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Пән'), { target: { value: 'world' } });
     fireEvent.click(await screen.findByRole('button', { name: 'Бастау' }));
@@ -97,7 +99,7 @@ describe('Ойын бөлмесі: «Пәндер»', () => {
 
   it('еркін тақырып, параграфтар және дебат жоқ', async () => {
     renderPage('/games/new?game=debate');
-    expect(await screen.findByText(/Дайын: 50\+ сұрақ/)).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Бөлме ашу|Бастау/ })).toBeEnabled();
     for (const gone of ['Сұрақ көзі', 'Еркін тақырып', 'Параграфтар', 'Дебат аренасы']) {
       expect(screen.queryByText(gone)).not.toBeInTheDocument();
     }

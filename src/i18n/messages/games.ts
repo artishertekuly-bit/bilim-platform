@@ -153,11 +153,9 @@ export const games = defineMessages({
 
     // Бөлме ашу
     'games.avail.cardsShort': 'Элемент жеткіліксіз: {n} / {need}. Тақырыпты кеңірек жазыңыз не бос қалдырыңыз.',
-    'games.avail.cardsReady': 'Дайын: {n} элемент · карталар бірден құрылады.',
     'games.avail.genPartial': 'Банкте {count} сұрақ табылды. Жетпейтін {deficit} сұрақты ЖИ оқулықтан құрады — олар банкте қалады.',
     'games.avail.genAll': 'Бұл тақырыпқа сұрақты ЖИ оқулықтан құрады ({deficit} сұрақ) — олар банкте қалады.',
     'games.avail.short': 'Сұрақ жеткіліксіз: {count} / {need}. Тақырыпты басқаша жазыңыз не бос қалдырыңыз.',
-    'games.avail.ready': 'Дайын: {count} сұрақ · ойын бірден басталады.',
     'games.meta.conquest': '3–6 ойыншы',
     'games.meta.checkers': '1 × 1 немесе ботпен',
     'games.meta.battleship': '1 × 1 немесе ботпен',
@@ -679,11 +677,9 @@ export const games = defineMessages({
     'games.home.botNote': 'В шашках и морском бое можно сыграть с ботом, если соперник не нашёлся.',
 
     'games.avail.cardsShort': 'Не хватает элементов: {n} / {need}. Напишите тему шире или оставьте поле пустым.',
-    'games.avail.cardsReady': 'Готово: элементов — {n} · карты раздаются сразу.',
     'games.avail.genPartial': 'В банке найдено вопросов: {count}. Недостающие ({deficit}) ИИ составит по учебнику — они останутся в банке.',
     'games.avail.genAll': 'Вопросы по этой теме ИИ составит по учебнику ({deficit}) — они останутся в банке.',
     'games.avail.short': 'Не хватает вопросов: {count} / {need}. Сформулируйте тему иначе или оставьте поле пустым.',
-    'games.avail.ready': 'Готово: вопросов — {count} · игра начнётся сразу.',
     'games.meta.conquest': '3–6 игроков',
     'games.meta.checkers': '1 × 1 или с ботом',
     'games.meta.battleship': '1 × 1 или с ботом',
@@ -1193,11 +1189,9 @@ export const games = defineMessages({
     'games.home.botNote': 'In Checkers and Battleship you can play a bot if no opponent is found.',
 
     'games.avail.cardsShort': 'Not enough items: {n} / {need}. Write a broader topic or leave it empty.',
-    'games.avail.cardsReady': 'Ready: {n} items · cards are dealt right away.',
     'games.avail.genPartial': 'Found {count} questions in the bank. The AI will build the missing {deficit} from the textbook — they stay in the bank.',
     'games.avail.genAll': 'The AI will build questions on this topic from the textbook ({deficit}) — they stay in the bank.',
     'games.avail.short': 'Not enough questions: {count} / {need}. Rephrase the topic or leave it empty.',
-    'games.avail.ready': 'Ready: {count} questions · the game starts right away.',
     'games.meta.conquest': '3–6 players',
     'games.meta.checkers': '1 × 1 or vs a bot',
     'games.meta.battleship': '1 × 1 or vs a bot',

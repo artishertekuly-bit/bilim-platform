@@ -30,12 +30,13 @@ function useDebounced<T>(value: T, ms = 400): T {
   return debounced;
 }
 
-/** Банкте қанша сұрақ бар — бөлме ашпай-ақ көрінеді (тек метадерек: нақты бөлмеде одан көп табылуы мүмкін). */
-function availabilityText(p: SourcePreview): string {
+/** Бөлме ашпай-ақ: ЖИ сұрақ құра ма, не сұрақ жетпей ме (тек метадерек: нақты бөлмеде одан көп табылуы мүмкін).
+ *  2026-12-01: «Дайын: N сұрақ · ойын бірден басталады» жазуы алынды — платформа генерация ретінде таныстырылады,
+ *  сондықтан банк жеткілікті болса, ештеңе жазылмайды (null). */
+function availabilityText(p: SourcePreview): string | null {
   if (p.unit === 'cards') {
     // D100: «Шпион» мен «Бункер» — сұрақ емес, элемент (тақырыпша, дәуір, ұғым) саналады; тек банктен.
-    if (!p.ready) return tr('games.avail.cardsShort', { n: p.available, need: p.needed });
-    return tr('games.avail.cardsReady', { n: p.available });
+    return p.ready ? null : tr('games.avail.cardsShort', { n: p.available, need: p.needed });
   }
   const count = p.available >= PREVIEW_CAP ? `${PREVIEW_CAP}+` : String(p.available);
   if (p.generate) {
@@ -43,8 +44,7 @@ function availabilityText(p: SourcePreview): string {
       ? tr('games.avail.genPartial', { count, deficit: p.deficit })
       : tr('games.avail.genAll', { deficit: p.deficit });
   }
-  if (!p.ready) return tr('games.avail.short', { count, need: p.needed });
-  return tr('games.avail.ready', { count });
+  return p.ready ? null : tr('games.avail.short', { count, need: p.needed });
 }
 
 const metaKey = (type: GameType) => `games.meta.${type}` as MessageKey;
@@ -117,6 +117,14 @@ export default function GameCreatePage() {
     enabled: Boolean(subject),
   });
   const generating = busy && Boolean(preview.data?.generate);
+  const previewMatches = query === topic.trim();
+  const availability = preview.isError
+    ? preview.error instanceof GamesApiError
+      ? preview.error.message
+      : t('games.create.previewFailed')
+    : preview.data && previewMatches
+      ? availabilityText(preview.data)
+      : t('games.create.previewing');
 
   const settings: Record<string, number> =
     gameType === 'conquest'
@@ -135,7 +143,6 @@ export default function GameCreatePage() {
                   ? {}
                   : { answer_s: answerS };
 
-  const previewMatches = query === topic.trim();
   const canCreate = Boolean(subject) && previewMatches && Boolean(preview.data?.ready);
 
   const create = async () => {
@@ -276,15 +283,9 @@ export default function GameCreatePage() {
           ) : null}
         </Section>
 
-        {subject ? (
+        {subject && availability !== null ? (
           <p className="m-0 text-sm leading-[1.4] text-bl-ink2" aria-live="polite">
-            {preview.isError
-              ? preview.error instanceof GamesApiError
-                ? preview.error.message
-                : t('games.create.previewFailed')
-              : preview.data && previewMatches
-                ? availabilityText(preview.data)
-                : t('games.create.previewing')}
+            {availability}
           </p>
         ) : null}
         {generating ? (

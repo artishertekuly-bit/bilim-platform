@@ -6,8 +6,12 @@
 
 Тұжырымның көзі:
   true_false_fix — дайын тұжырым (D99; D102-ден бері колодада тек тест бар, пішін болашаққа қалды);
-  mcq            — кез келген колоданың тесті, $0: шамамен 50% раундта сұрақ дұрыс жауабымен (шын тұжырым),
+  mcq            — кез келген колоданың тесті, $0: раундтардың жартысында сұрақ дұрыс жауабымен (шын тұжырым),
                    қалғанында сенімді алдағышпен (жалған) беріледі. Шындық пен түзету тек серверде.
+
+Шын мен жалғанның реті ойын басында бір рет жоспарланады (`truth_plan`): жартысы шын, жартысы жалған (тақ санда
+артығы кездейсоқ), араласқан, қатарынан бірдей түрі `MAX_STREAK`-тен аспайды. Бұрын әр раунд жеке «тиын лақтыру»
+болатын: 5 раундтың 4–5-еуі шын болып шығуы жиі еді (2026-12-01, оқушы «бәрі дұрыс» деп байқады).
 """
 
 from __future__ import annotations
@@ -45,6 +49,8 @@ TRUE_POINTS = 100
 SPOT_POINTS = 50
 FIX_BONUS = 50
 TRUE_SHARE = 0.5
+MAX_STREAK = 2      # қатарынан бірдей шындық (шын-шын не жалған-жалған) ең көбі екі рет
+PLAN_TRIES = 200    # араластыру әрекеттері: 12 раундта бір әрекеттің сәтті болу ықтималдығы ~22%
 MAX_FIXES = 4
 
 
@@ -60,8 +66,40 @@ def difficulty_for(round_no: int, rounds: int) -> int:
     return 1 if share <= 1 / 3 else (2 if share <= 2 / 3 else 3)
 
 
-def make_statement(question: Question, ctx: Ctx, to: Sequence[str]) -> dict[str, Any]:
-    """Сұрақтан раундтың тұжырымы. Шындық, түзету мен түсіндірме `answer_key` ішінде — клиентке бармайды."""
+def _longest_run(plan: Sequence[bool]) -> int:
+    longest = current = 0
+    previous: bool | None = None
+    for value in plan:
+        current = current + 1 if value == previous else 1
+        previous = value
+        longest = max(longest, current)
+    return longest
+
+
+def truth_plan(rounds: int, rng: Any) -> list[bool]:
+    """Раундтардың шындық жоспары: `TRUE_SHARE` үлесі шын (бөлшегі кездейсоқ дөңгелектенеді), қалғаны жалған,
+    араластырылған. Қатарынан бірдей түрі `MAX_STREAK`-тен аспайтын реті ізделеді (мүмкін болмаса — соңғы реті)."""
+    exact = rounds * TRUE_SHARE
+    trues = int(exact) + (1 if rng.random() < exact - int(exact) else 0)
+    plan = [True] * trues + [False] * (rounds - trues)
+    for _ in range(PLAN_TRIES):
+        rng.shuffle(plan)
+        if _longest_run(plan) <= MAX_STREAK:
+            break
+    return plan
+
+
+def planned_truth(state: dict[str, Any]) -> bool | None:
+    """Ағымдағы раундтың жоспарлы шындығы. Жоспары жоқ (түзетуге дейін басталған) ойында — None."""
+    plan = (state.get("secret") or {}).get("truths") or []
+    index = state["round"] - 1
+    return bool(plan[index]) if 0 <= index < len(plan) else None
+
+
+def make_statement(question: Question, ctx: Ctx, to: Sequence[str], truth: bool | None = None) -> dict[str, Any]:
+    """Сұрақтан раундтың тұжырымы. `truth` — жоспардағы шындық (None — кездейсоқ, `TRUE_SHARE` ықтималдықпен).
+    Шындық, түзету мен түсіндірме `answer_key` ішінде — клиентке бармайды."""
+    planned = truth
     options = [dict(o) for o in question.options]
     claim: str | None = None
     shown_id: str | None = None   # D102: тесттен жасалған тұжырымның нұсқасы — «Сенемін» деген оқушының таңдауы
@@ -73,7 +111,7 @@ def make_statement(question: Question, ctx: Ctx, to: Sequence[str]) -> dict[str,
     else:
         right_option = next(o for o in options if o["id"] == question.correct)
         wrong = [o for o in options if o["id"] != question.correct]
-        truth = not wrong or ctx.rng.random() < TRUE_SHARE
+        truth = not wrong or (planned if planned is not None else ctx.rng.random() < TRUE_SHARE)
         shown = right_option if truth else ctx.rng.choice(wrong)
         claim = shown["text"]
         shown_id = shown["id"]
@@ -131,6 +169,8 @@ async def start(players: Sequence[PlayerInfo], topics: Sequence[str], labels: Se
         "ready": [],
         "deadline": None,
         "last": None,
+        # Шын/жалған реті — құпия: проекцияға бармайды ("secret" — SECRET_KEYS ішінде).
+        "secret": {"truths": truth_plan(options["rounds"], ctx.rng)},
     }
     return await _next_round(state, ctx, [])
 
@@ -149,7 +189,7 @@ async def _next_round(state: dict[str, Any], ctx: Ctx, log: list[AnswerLog]) -> 
     state["round"] += 1
     question = await take_question(ctx, state, topic_ids=state["topics"],
                                    difficulty=difficulty_for(state["round"], state["rounds"]), viewers=alive)
-    state["statement"] = make_statement(question, ctx, alive)
+    state["statement"] = make_statement(question, ctx, alive, truth=planned_truth(state))
     state["ready"] = []
     state["phase"] = "question"
     state["deadline"] = state["statement"]["deadline"]
