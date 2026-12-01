@@ -20,6 +20,7 @@ from typing import Any
 
 import asyncpg
 
+from .. import rate_limit
 from . import queries as Q
 from .dto import ActionRequest, CreateRoomRequest, PreviewRequest
 from .engines import CARD_GAMES, CARD_MIN, ENGINES, MIN_BANK, MODES, debate, deck_format
@@ -45,6 +46,7 @@ CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"  # сынып кодымен �
 CODE_ATTEMPTS = 8
 BOT_NAME = "Демо-бот"
 JUDGE_LEASE_S = 90
+TEXT_GAMES = frozenset({"debate", "bunker", "spyfall"})  # games whose `submit` carries text to moderate
 SWEEP_INTERVAL_S = 1.0
 SWEEP_BATCH = 20
 NAME_WORDS = 2
@@ -481,6 +483,9 @@ class GamesService:
         request_id = str(req.client_request_id)
         moderation: str | None = None
         if action["type"] == "submit":
+            # Security audit H4: moderation is a paid model call, so it runs only for a player who is in a
+            # playing text game, within the per-user limit. The locked checks below still decide the move.
+            await self._check_text_submit(room_id, user_id)
             moderation = await self._moderate(room_id, user_id, action.get("text") or "")
         async with self._pool.acquire() as conn:
             async with conn.transaction():
@@ -508,6 +513,25 @@ class GamesService:
                 version = await self._persist(conn, room, players, outcome, alerts)
                 status = "finished" if outcome.finished else room["status"]
                 return self._view(dict(room) | {"status": status}, players, user_id, outcome.state, version)
+
+    async def _check_text_submit(self, room_id: str, user_id: str) -> None:
+        """Cheap unlocked read before a paid moderation call: a stranger's room is 404 (as everywhere), a room
+        that is not playing is 409, a game without text answers is 422, and the user's rate limit applies."""
+        async with self._pool.acquire() as conn:
+            room = await conn.fetchrow(Q.ROOM, room_id)
+            players = list(await conn.fetch(Q.PLAYERS, room_id)) if room is not None else []
+        me = next((p for p in players if p["user_id"] == user_id), None)
+        if room is None or me is None:
+            raise not_found()
+        if room["status"] != "playing" or me["left_at"] is not None:
+            raise GamesError(409, "NOT_PLAYING", "Бұл ойын жүріп жатқан жоқ.")
+        if room["game_type"] not in TEXT_GAMES:
+            raise GamesError(422, "VALIDATION_ERROR", "Бұл ойында мәтін жіберілмейді.")
+        try:
+            rate_limit.limiter.check("games.text", f"user:{user_id}", rate_limit.GAME_TEXT.per_user)
+        except rate_limit.RateLimited as exc:
+            raise GamesError(429, "RATE_LIMITED", "Тым жиі жазып жатырсың. Сәл күте тұр.",
+                             retry_after=exc.retry_after) from None
 
     async def _moderate(self, room_id: str, user_id: str, text: str) -> str:
         """Дебат мәтіні (D52): код сүзгісі — 422, модерация — санат (ережені бұзса, мәтін қарсыласқа көрсетілмейді)."""

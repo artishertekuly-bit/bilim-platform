@@ -17,6 +17,7 @@ from typing import TypeVar
 
 from pydantic import BaseModel, ValidationError
 
+from .budget import DailyBudget, shared_budget
 from .config import GatewayConfig, ModelConfig, Pricing, ProviderConfig, RouteConfig
 from .contracts import (
     TASK_PRIORITY,
@@ -83,6 +84,11 @@ def build_provider(config: ProviderConfig) -> Provider:
     raise ConfigError(f"Белгісіз провайдер түрі: {config.type}")
 
 
+def _dearer_rate(pricing: Pricing) -> float:
+    """USD per 1M tokens at the dearer of the input and output rates: the worst case for a reservation."""
+    return max(pricing.input_per_mtok, pricing.output_per_mtok)
+
+
 class LLMGateway:
     def __init__(
         self,
@@ -93,8 +99,24 @@ class LLMGateway:
         clock: Clock = time.monotonic,
         sleep: Sleep = asyncio.sleep,
         rng: Callable[[], float] = random.random,
+        budget: DailyBudget | None = None,
     ) -> None:
         self._config = config
+        if budget is not None:
+            self._budget = budget
+        elif config.daily_budget_usd is not None:
+            # One cap for the whole process: every gateway and the legacy engine count against it.
+            self._budget = shared_budget()
+            self._budget.configure(config.daily_budget_usd)
+        else:
+            self._budget = DailyBudget(None)
+        priced = [m.pricing for m in config.models.values() if m.pricing is not None]
+        # A model without a price is reserved at the dearest known rate, so it cannot slip past the cap.
+        self._fallback_rate = max((_dearer_rate(p) for p in priced), default=0.0)
+        self._rate = {
+            key: _dearer_rate(m.pricing) if m.pricing is not None else self._fallback_rate
+            for key, m in config.models.items()
+        }
         self._providers: dict[str, Provider] = dict(providers or {})
         self._sink = sink or LoggingSink()
         self._clock = clock
@@ -199,6 +221,9 @@ class LLMGateway:
                     except (GeneratorExit, asyncio.CancelledError):
                         self._settle(key, estimate, usage.total)
                         record("cancelled", attempt, usage, reported, first_token_at)
+                        raise
+                    except BaseException:
+                        self._settle(key, estimate, usage.total)
                         raise
                     else:
                         self._settle(key, estimate, usage.total)
@@ -498,6 +523,9 @@ class LLMGateway:
                 except ProviderError as exc:
                     self._settle(key, estimate, 0)
                     failure = exc
+                except BaseException:
+                    self._settle(key, estimate, 0)  # cancelled or crashed: give the reservation back
+                    raise
                 else:
                     self._settle(key, estimate, used)
                     return result, attempt
@@ -560,7 +588,13 @@ class LLMGateway:
     def _estimate(self, messages: Sequence[Message], route: RouteConfig) -> int:
         return estimate_tokens(messages, self._config.chars_per_token) + (route.max_output_tokens or 0)
 
+    def _reservation(self, key: str, estimate: int) -> float:
+        """Worst case of one attempt in USD: `estimate` already holds input plus `max_output_tokens`."""
+        return max(0, estimate) * self._rate.get(key, self._fallback_rate) / 1_000_000
+
     async def _throttle(self, key: str, estimate: int) -> None:
+        # Budget first: a refused call must not take rpm/tpm units it will never give back.
+        self._budget.reserve(self._reservation(key, estimate))
         rpm = self._rpm.get(key)
         if rpm is not None:
             await rpm.acquire(1, sleep=self._sleep)
@@ -569,6 +603,7 @@ class LLMGateway:
             await tpm.acquire(estimate, sleep=self._sleep)
 
     def _settle(self, key: str, estimate: int, actual: int) -> None:
+        self._budget.release(self._reservation(key, estimate))  # the real cost is counted in `_record`
         tpm = self._tpm.get(key)
         if tpm is not None and estimate > 0:
             tpm.adjust(actual - estimate)
@@ -612,6 +647,8 @@ class LLMGateway:
             fallback_used=fallback_used,
             error=error,
         )
+        spent = log.cost_usd if log.cost_usd is not None else usage.total * self._fallback_rate / 1_000_000
+        self._budget.spend(spent)
         try:
             self._sink.record(log)
         except Exception:  # noqa: BLE001 — телеметрия шақыруды бұзбауы керек

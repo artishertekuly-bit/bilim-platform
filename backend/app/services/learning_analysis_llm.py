@@ -19,6 +19,7 @@ from openai import (
     RateLimitError,
 )
 
+from app.llm_gateway.budget import LLMBudgetExceeded, direct_cost, direct_reservation, shared_budget
 from app.schemas.learning_analysis import LearningAiRequest
 from app.services.learning_analysis_prompt import (
     build_learning_analysis_input,
@@ -322,7 +323,28 @@ async def _create_response(
     if not _is_truthy(os.getenv("OPENAI_DISABLE_TEMPERATURE")):
         request_kwargs["temperature"] = get_openai_temperature()
 
-    return await client.responses.create(**request_kwargs)
+    return await _budgeted(client.responses.create(**request_kwargs), instructions + user_input)
+
+
+async def _budgeted(call, payload: str) -> Any:
+    """One paid call under the process-wide daily cap (security audit H5); this client bypasses the gateway.
+    `call` is the un-awaited request, so nothing is sent when the cap refuses it."""
+    budget = shared_budget()
+    try:
+        reserved = budget.reserve(direct_reservation(
+            payload, max_output_tokens=get_openai_max_output_tokens(), retries=get_openai_max_retries()
+        ))
+    except LLMBudgetExceeded:
+        call.close()
+        raise
+    response = None
+    try:
+        response = await call
+        return response
+    finally:
+        budget.release(reserved)
+        if response is not None:
+            budget.spend(direct_cost(response, reserved))
 
 
 async def _create_chat_completion_fallback(
@@ -332,7 +354,7 @@ async def _create_chat_completion_fallback(
     instructions: str,
     user_input: str,
 ) -> str:
-    response = await client.chat.completions.create(
+    response = await _budgeted(client.chat.completions.create(
         model=model,
         messages=[
             {"role": "system", "content": instructions},
@@ -340,7 +362,7 @@ async def _create_chat_completion_fallback(
         ],
         max_tokens=get_openai_max_output_tokens(),
         temperature=get_openai_temperature(),
-    )
+    ), instructions + user_input)
 
     content = response.choices[0].message.content if response.choices else ""
     return _clean_answer_text(content, MAX_ANSWER_LENGTH)
@@ -408,6 +430,8 @@ async def generate_learning_analysis_with_llm(
             exc.__class__.__name__,
         )
         raise LearningAnalysisLlmError(_map_openai_error(exc)) from exc
+    except LLMBudgetExceeded as exc:
+        raise LearningAnalysisLlmError(str(exc)) from exc
     except Exception as exc:
         logger.exception("Unexpected OpenAI learning analysis request failure")
         raise LearningAnalysisLlmError("AI model сұранысын орындау мүмкін болмады.") from exc

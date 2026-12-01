@@ -16,6 +16,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from .budget import BUDGET_ENV, parse_budget
 from .contracts import EXPECTED_MODE, FALLBACK_ALLOWED, Task, Usage
 from .errors import ConfigError
 from .retry import RetryPolicy
@@ -164,6 +165,7 @@ class GatewayConfig:
     embeddings: Mapping[str, str]
     chars_per_token: float = 2.5
     embedding_timeout_s: float = 30.0
+    daily_budget_usd: float | None = None  # kill switch (budget.py); None — no cap
 
     def route(self, task: Task, variant: str | None = None) -> RouteConfig:
         return self.routes[task].resolve(variant)
@@ -400,7 +402,9 @@ def _parse_variant(
 def parse_config(data: Mapping[str, Any], env: Mapping[str, str] | None = None) -> GatewayConfig:
     env = os.environ if env is None else env
     _unknown_keys(
-        data, {"providers", "models", "routes", "embeddings", "chars_per_token", "embedding_timeout_s"}, "config"
+        data,
+        {"providers", "models", "routes", "embeddings", "chars_per_token", "embedding_timeout_s", "daily_budget_usd"},
+        "config",
     )
     providers = _parse_providers(_require(data, "providers", "config"), env)
     models = _parse_models(_require(data, "models", "config"), providers, env)
@@ -425,6 +429,15 @@ def parse_config(data: Mapping[str, Any], env: Mapping[str, str] | None = None) 
     if chars_per_token <= 0:
         raise ConfigError("chars_per_token оң сан болуы керек")
 
+    raw_budget = env.get(BUDGET_ENV)
+    try:
+        if raw_budget is not None and raw_budget.strip():
+            daily_budget = parse_budget(raw_budget, BUDGET_ENV)
+        else:
+            daily_budget = parse_budget(data.get("daily_budget_usd"))
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from None
+
     return GatewayConfig(
         providers=providers,
         models=models,
@@ -432,6 +445,7 @@ def parse_config(data: Mapping[str, Any], env: Mapping[str, str] | None = None) 
         embeddings=embeddings,
         chars_per_token=chars_per_token,
         embedding_timeout_s=float(data.get("embedding_timeout_s", 30.0)),
+        daily_budget_usd=daily_budget,
     )
 
 

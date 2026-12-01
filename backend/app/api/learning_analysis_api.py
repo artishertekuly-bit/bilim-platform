@@ -3,8 +3,9 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 
+from app import rate_limit
 from app.dependencies.auth import get_current_user_with_role
 from app.schemas.learning_analysis import LearningAiMode, LearningAiRequest, LearningAiResponse
 from app.services.learning_analysis_service import create_learning_analysis
@@ -90,6 +91,7 @@ def _validate_learning_analysis_request(payload: LearningAiRequest) -> None:
 )
 async def learning_analysis(
     payload: LearningAiRequest,
+    request: Request,
     user_with_role: tuple[str, str] = Depends(get_current_user_with_role),
 ) -> LearningAiResponse:
     user_id, actual_role = user_with_role
@@ -102,6 +104,8 @@ async def learning_analysis(
         )
 
     _validate_learning_analysis_request(payload)
+    # Security audit H5: every request is one paid model call.
+    rate_limit.enforce("learning_analysis", rate_limit.LEARNING_ANALYSIS, user_id=user_id, request=request)
 
     try:
         return await create_learning_analysis(

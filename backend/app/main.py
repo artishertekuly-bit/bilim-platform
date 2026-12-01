@@ -34,7 +34,7 @@ from .ai_storage import (
     update_ai_exam_status,
 )
 from concurrent.futures import ThreadPoolExecutor
-from . import rag_db
+from . import rag_db, rate_limit
 from .api.learning_analysis_api import router as learning_analysis_router
 from .examiner.session.api import PREFIX as EXAMINER_PREFIX
 from .examiner.session.api import close_service as close_examiner_service
@@ -290,12 +290,18 @@ async def healthcheck_alias():
     return await healthcheck()
 
 
+# Security audit C3: the legacy /api/ai/* tools call OpenAI directly and the web client does not use them,
+# so generation and free-form evaluation are author (admin) tools, and every paid endpoint has per-user and
+# per-IP limits on top of the daily spend cap.
+
+
 @app.post("/api/ai/generate-questions")
 def api_generate_questions(
     payload: dict[str, Any],
-    user_id: str = Depends(get_current_user_id),
+    request: Request,
+    user_id: str = Depends(require_author_role),
 ):
-    _ = user_id
+    rate_limit.enforce("ai.generate", rate_limit.AI_GENERATE, user_id=user_id, request=request)
 
     try:
         return generate_questions_for_bilimcorp(payload)
@@ -309,9 +315,11 @@ def api_generate_questions(
 @app.post("/api/ai/evaluate-answer")
 def api_evaluate_answer(
     payload: dict[str, Any],
-    user_id: str = Depends(get_current_user_id),
+    request: Request,
+    user_id: str = Depends(require_author_role),
 ):
-    _ = user_id
+    # Admin only: it grades any text against a caller-supplied key and returns an ideal answer.
+    rate_limit.enforce("ai.evaluate", rate_limit.AI_EVALUATE, user_id=user_id, request=request)
 
     try:
         return evaluate_answer_for_bilimcorp(
@@ -327,8 +335,10 @@ def api_evaluate_answer(
 @app.post("/api/ai/exams")
 def api_create_ai_exam(
     payload: dict[str, Any],
+    request: Request,
     user_id: str = Depends(require_author_role),
 ):
+    rate_limit.enforce("ai.generate", rate_limit.AI_GENERATE, user_id=user_id, request=request)
     mapped_payload = {
         "title": payload.get("title"),
         "source_text": payload.get("source_text") or payload.get("sourceText"),
@@ -498,8 +508,10 @@ def api_update_ai_exam_status(
 def api_submit_ai_exam(
     exam_id: str,
     payload: dict[str, Any],
+    request: Request,
     user_id: str = Depends(get_current_user_id),
 ):
+    rate_limit.enforce("ai.submit", rate_limit.AI_SUBMIT, user_id=user_id, request=request)
     stored = get_ai_exam_for_user(
         exam_id=exam_id,
         user_id=user_id,
@@ -518,8 +530,12 @@ def api_submit_ai_exam(
     raw_answers = payload.get("answers") or []
     if not isinstance(raw_answers, list) or not raw_answers:
         raise _http_error("Кемінде бір жауап жіберілуі керек", 400)
+    # Each answer is one paid grading call: no more answers than the exam has questions.
+    if len(raw_answers) > max(len(question_map), 1):
+        raise _http_error("Жауап саны сұрақ санынан көп", 400)
 
     valid_items: list[tuple[str, str, dict[str, Any]]] = []
+    seen_questions: set[str] = set()
     for answer_row in raw_answers:
         if not isinstance(answer_row, dict):
             continue
@@ -532,9 +548,12 @@ def api_submit_ai_exam(
 
         if not question_id or question_id not in question_map:
             continue
+        if question_id in seen_questions:  # one graded answer per question; repeats are dropped
+            continue
         if not user_answer:
             continue
 
+        seen_questions.add(question_id)
         valid_items.append((question_id, user_answer, question_map[question_id]))
 
     if not valid_items:

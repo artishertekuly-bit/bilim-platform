@@ -80,22 +80,6 @@ def _extract_user_id_from_supabase_user(user: object | None) -> str:
     return _clean_text(getattr(user, "id", None), 120)
 
 
-def _extract_metadata_role(user: object | None) -> str:
-    if user is None:
-        return "student"
-
-    metadata = getattr(user, "user_metadata", None)
-    if isinstance(user, dict):
-        metadata = user.get("user_metadata")
-
-    if isinstance(metadata, dict):
-        role_val = _clean_text(metadata.get("role"), 40).lower()
-        if role_val in {"student", "teacher", "parent", "head", "admin"}:
-            return role_val
-
-    return "student"
-
-
 _load_environment()
 
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip()
@@ -214,6 +198,12 @@ def extract_bearer_token(authorization: str | None) -> str:
 
 
 def get_user_role(user_id: str, default_role: str = "student") -> str:
+    """The role from `public.user_roles` — the only trusted source (security audit H7).
+
+    Every account gets a row from the signup trigger. `default_role` is used only when the row is truly
+    missing; a failed lookup is never cached and never falls back to anything the user can edit
+    (`user_metadata`): it raises 503 instead.
+    """
     clean_uid = _clean_text(user_id, 120)
     if not clean_uid:
         return default_role
@@ -223,25 +213,30 @@ def get_user_role(user_id: str, default_role: str = "student") -> str:
     if cached and cached[1] > now:
         return cached[0]
 
-    resolved_role = default_role
     service_client = get_supabase_service_client()
-    if service_client:
-        try:
-            res = (
-                service_client.table("user_roles")
-                .select("role")
-                .eq("user_id", clean_uid)
-                .order("created_at", desc=True)
-                .limit(1)
-                .execute()
-            )
-            rows = getattr(res, "data", [])
-            if rows and isinstance(rows, list) and isinstance(rows[0], dict):
-                r = rows[0].get("role")
-                if r in {"student", "teacher", "parent", "head", "admin"}:
-                    resolved_role = r
-        except Exception:
-            logger.debug("Querying user_roles failed for user=%s", clean_uid, exc_info=True)
+    if service_client is None:
+        logger.error("Role lookup is not configured: SUPABASE_SERVICE_ROLE_KEY is missing.")
+        raise _http_error("Рөлді тексеру уақытша қолжетімсіз.", status.HTTP_503_SERVICE_UNAVAILABLE)
+
+    try:
+        res = (
+            service_client.table("user_roles")
+            .select("role")
+            .eq("user_id", clean_uid)
+            .order("created_at", desc=True)
+            .limit(1)
+            .execute()
+        )
+    except Exception:
+        logger.warning("Querying user_roles failed for user=%s", clean_uid, exc_info=True)
+        raise _http_error("Рөлді тексеру уақытша қолжетімсіз.", status.HTTP_503_SERVICE_UNAVAILABLE) from None
+
+    resolved_role = default_role
+    rows = getattr(res, "data", [])
+    if rows and isinstance(rows, list) and isinstance(rows[0], dict):
+        r = rows[0].get("role")
+        if r in {"student", "teacher", "parent", "head", "admin"}:
+            resolved_role = r
 
     _USER_ROLE_CACHE[clean_uid] = (resolved_role, now + ROLE_CACHE_TTL_SECONDS)
     return resolved_role
@@ -295,8 +290,8 @@ def resolve_user_from_bearer_token(token: str) -> tuple[str, str]:
             status.HTTP_401_UNAUTHORIZED,
         )
 
-    metadata_role = _extract_metadata_role(user)
-    role = get_user_role(user_id, default_role=metadata_role)
+    # Never `user_metadata.role`: the user can write it with `auth.updateUser` (security audit H7).
+    role = get_user_role(user_id, default_role="student")
 
     # Prune cache if it grows too large
     if len(_TOKEN_CACHE) > 1000:

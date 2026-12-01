@@ -1,6 +1,7 @@
 {
   "chars_per_token": 2.5,
   "embedding_timeout_s": 30,
+  "daily_budget_usd": 1.5,
   "providers": {
     "primary": {
       "type": "openai_compat",

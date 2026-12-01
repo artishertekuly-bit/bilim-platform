@@ -12,6 +12,8 @@ from typing import Any
 
 from dotenv import load_dotenv
 
+from .llm_gateway.budget import direct_cost, direct_reservation, shared_budget
+
 ROOT_DIR = Path(__file__).resolve().parents[2]
 BACKEND_DIR = ROOT_DIR / "backend"
 for env_file in (ROOT_DIR / ".env", BACKEND_DIR / ".env"):
@@ -408,6 +410,23 @@ def _openai_client():
         return None
 
 
+def _budgeted(call, payload: Any):
+    """Runs one paid call under the process-wide daily cap (security audit H5): these legacy calls do not go
+    through the LLM gateway. Raises `LLMBudgetExceeded` when the day's budget is used up."""
+    budget = shared_budget()
+    reserved = budget.reserve(direct_reservation(
+        payload, max_output_tokens=_openai_max_output_tokens(), retries=_openai_max_retries()
+    ))
+    response = None
+    try:
+        response = call()
+        return response
+    finally:
+        budget.release(reserved)
+        if response is not None:
+            budget.spend(direct_cost(response, reserved))
+
+
 def _create_response(client, *, model: str, input: Any):
     kwargs: dict[str, Any] = {
         "model": model,
@@ -418,11 +437,14 @@ def _create_response(client, *, model: str, input: Any):
     if temperature is not None:
         kwargs["temperature"] = temperature
 
-    try:
-        return client.responses.create(**kwargs)
-    except TypeError:
-        kwargs.pop("temperature", None)
-        return client.responses.create(**kwargs)
+    def call():
+        try:
+            return client.responses.create(**kwargs)
+        except TypeError:
+            kwargs.pop("temperature", None)
+            return client.responses.create(**kwargs)
+
+    return _budgeted(call, input)
 
 
 def _create_chat_completion(client, *, model: str, messages: list[dict[str, str]]):
@@ -435,11 +457,14 @@ def _create_chat_completion(client, *, model: str, messages: list[dict[str, str]
     if temperature is not None:
         kwargs["temperature"] = temperature
 
-    try:
-        return client.chat.completions.create(**kwargs)
-    except TypeError:
-        kwargs.pop("temperature", None)
-        return client.chat.completions.create(**kwargs)
+    def call():
+        try:
+            return client.chat.completions.create(**kwargs)
+        except TypeError:
+            kwargs.pop("temperature", None)
+            return client.chat.completions.create(**kwargs)
+
+    return _budgeted(call, messages)
 
 
 def _response_output_text(response: Any) -> str:

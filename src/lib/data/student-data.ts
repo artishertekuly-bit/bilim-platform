@@ -1407,10 +1407,10 @@ export async function getTestsCatalog(
   studentId?: string,
   locale: Locale = 'kk'
 ): Promise<TestCatalogItem[]> {
-  const [subjects, rawTests, questions, attempts] = await Promise.all([
+  const [subjects, rawTests, questionCountMap, attempts] = await Promise.all([
     getSubjects(),
     queryOrThrow(supabase.from('tests').select('*').order('created_at', { ascending: false })),
-    queryOrThrow(supabase.from('test_questions').select('id, test_id')),
+    getTestQuestionCounts(),
     studentId
       ? queryOrThrow(supabase.from('test_attempts').select('*').eq('student_id', studentId))
       : Promise.resolve([] as Tables<'test_attempts'>[]),
@@ -1421,14 +1421,6 @@ export async function getTestsCatalog(
     : rawTests;
 
   const subjectMap = buildSubjectMap(subjects);
-  const questionCountMap = new Map<string, number>();
-
-  questions.forEach((question) => {
-    questionCountMap.set(
-      question.test_id,
-      (questionCountMap.get(question.test_id) || 0) + 1
-    );
-  });
 
   return tests.map((test) => {
     const testAttempts = attempts.filter((attempt) => attempt.test_id === test.id);
@@ -1453,11 +1445,35 @@ export async function getTestsCatalog(
   });
 }
 
+/**
+ * Question counts per test without reading the questions themselves (security audit H6: students may not
+ * read `test_questions` rows, which hold the answer key). Falls back to counting rows while the
+ * `test_question_counts` RPC is not deployed yet, so the client works on either side of the migration.
+ */
+async function getTestQuestionCounts(): Promise<Map<string, number>> {
+  const counts = new Map<string, number>();
+  const { data, error } = await supabase.rpc('test_question_counts' as never);
+
+  if (!error) {
+    ((data || []) as { test_id: string; question_count: number }[]).forEach((row) => {
+      counts.set(row.test_id, Number(row.question_count) || 0);
+    });
+    return counts;
+  }
+
+  if (error.code !== 'PGRST202') throw new Error(error.message); // PGRST202: function not deployed yet
+
+  const rows = await queryOrThrow(supabase.from('test_questions').select('id, test_id'));
+  rows.forEach((row) => counts.set(row.test_id, (counts.get(row.test_id) || 0) + 1));
+  return counts;
+}
+
 export async function getTestQuestions(testId: string) {
+  // Never the answer key: grading runs in `submit_test_attempt` on the server.
   return queryOrThrow(
     supabase
       .from('test_questions')
-      .select('*')
+      .select('id, test_id, question_text, question_type, options, difficulty, sort_order, created_at')
       .eq('test_id', testId)
       .order('sort_order', { ascending: true })
   );

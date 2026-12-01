@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
+from app import rate_limit
 from app.examiner.session.input_filter import ModerationSchema
 from app.examiner.session.retrieval import McqAssembly
 from app.games.dto import ActionRequest, CreateRoomRequest
@@ -390,6 +391,7 @@ class FakeGateway:
 
 class ServiceCase(unittest.TestCase):
     def setUp(self) -> None:
+        rate_limit.limiter.reset()  # the text-submit limit is process-wide
         self.now = T0
         self.db = FakeDB(lambda: self.now)
         self.db.add_questions()           # ескі (D98-ге дейінгі) дебат бөлмесі үшін
@@ -613,6 +615,37 @@ class DebateServiceTest(ServiceCase):
         final = run(self.service.room(MATE, room_id))
         self.assertEqual(final["public"]["verdict"]["winner"], "con")
         self.assertIn("game_judge", self.gateway.calls)
+
+    def test_moderation_needs_a_seat_in_a_playing_text_game(self):
+        """Security audit H4: the paid moderation call runs only after the cheap room checks."""
+        room_id = self.start_debate()
+        before = len(self.gateway.calls)
+        for user, room in ((STRANGER, room_id), (HOST, str(uuid.uuid4()))):
+            with self.assertRaises(GamesError) as err:
+                self.act(user, room, type="submit", text="Абылай хан бейбітшілік саясатын жүргізді.")
+            self.assertEqual(err.exception.status, 404)
+        lobby = self.create()["room"]["room_id"]
+        with self.assertRaises(GamesError) as err:
+            self.act(HOST, lobby, type="submit", text="Абылай хан бейбітшілік саясатын жүргізді.")
+        self.assertEqual(err.exception.status, 409)
+        run(self.service.join(MATE, "student", self.db.rooms[lobby]["join_code"]))
+        run(self.service.start(HOST, lobby))
+        with self.assertRaises(GamesError) as err:
+            self.act(HOST, lobby, type="submit", text="Абылай хан бейбітшілік саясатын жүргізді.")
+        self.assertEqual(err.exception.status, 422)
+        self.assertEqual(len(self.gateway.calls), before)
+
+    def test_text_submits_are_rate_limited(self):
+        room_id = self.start_debate()
+        codes = []
+        for _ in range(rate_limit.GAME_TEXT.per_user[0].limit + 1):
+            try:
+                self.act(HOST, room_id, type="submit", text="Абылай хан бейбітшілік саясатын жүргізді.")
+                codes.append("ok")
+            except GamesError as exc:
+                codes.append(exc.code)
+        self.assertEqual(codes[-1], "RATE_LIMITED")
+        self.assertNotIn("RATE_LIMITED", codes[:-1])
 
     def test_client_cannot_set_moderation(self):
         with self.assertRaises(Exception):
