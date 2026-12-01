@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import AuctionView from '@/components/games/AuctionView';
 import FactCheckView from '@/components/games/FactCheckView';
 import { answerAction, isTask } from '@/components/games/GameUi';
-import type { RoomView } from '@/lib/games-api';
+import { mergeOwn, mergeShared, type RoomView } from '@/lib/games-api';
 
 const ME = 'u0';
 const LATER = new Date(Date.now() + 60_000).toISOString();
@@ -60,6 +60,26 @@ describe('Ойындағы емтихан форматтары', () => {
     expect(isTask({ format: 'mcq', content: undefined })).toBe(false);
     expect(isTask({ format: 'socratic', content: {} })).toBe(false);      // ЖИ форматы ойында жоқ
     expect(isTask({ format: 'priority', content: {} })).toBe(true);
+  });
+});
+
+describe('Әр ойыншы өз тілінде (D104)', () => {
+  const base = roomView('baige', { phase: 'question', question: { stem: 'kk?' } }, {});
+
+  it('жеке арнадағы аударылған көріністі ортақ арна қайта жазбайды', () => {
+    const own = mergeOwn(base, { room_id: 'r1', version: 2, private: { riding: true }, public: { game: 'baige', phase: 'question', deadline: null, question: { stem: 'ru?' } } });
+    expect(own?.public?.question).toEqual({ stem: 'ru?' });
+    const shared = mergeShared(own as RoomView, { room_id: 'r1', version: 2, status: 'playing', room: base.room, public: { game: 'baige', phase: 'question', deadline: null, question: { stem: 'kk?' } } });
+    expect(shared?.public?.question).toEqual({ stem: 'ru?' });
+    const next = mergeShared(own as RoomView, { room_id: 'r1', version: 3, status: 'playing', room: base.room, public: { game: 'baige', phase: 'question', deadline: null, question: { stem: 'kk2?' } } });
+    expect(next?.public?.question).toEqual({ stem: 'kk2?' });   // жаңа нұсқа — жеке аударма келгенше
+  });
+
+  it('тілі бірдей ойыншыда ортақ көрініс бұрынғыша', () => {
+    const own = mergeOwn(base, { room_id: 'r1', version: 2, private: { riding: true } });
+    expect(own?.public).toBe(base.public);
+    const shared = mergeShared(own as RoomView, { room_id: 'r1', version: 2, status: 'playing', room: base.room, public: { game: 'baige', phase: 'question', deadline: null, question: { stem: 'kk!' } } });
+    expect(shared?.public?.question).toEqual({ stem: 'kk!' });
   });
 });
 

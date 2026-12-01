@@ -136,6 +136,7 @@ def make_statement(question: Question, ctx: Ctx, to: Sequence[str], truth: bool 
         "difficulty": question.difficulty,
         "stem": question.stem,
         "claim": claim,
+        "claim_id": shown_id,     # D104: тұжырым болған нұсқа — басқа тілдегі ойыншыға аудармасын көрсету үшін
         "options": options[:MAX_FIXES],
         "answer_key": {"truth": truth, "fix": fix, "explanation": explanation, "shown": shown_id, "native": native,
                        "correction": correction if native else None},
@@ -247,7 +248,8 @@ def _close(state: dict[str, Any], ctx: Ctx) -> Outcome:
                                "choice": answer["choice"] if answer else None,
                                "option": answer.get("option") if answer else None}
     state["last"] = {"round": state["round"], "qid": statement["qid"], "stem": statement["stem"],
-                     "claim": statement["claim"], "truth": key["truth"], "fix": key["fix"],
+                     "claim": statement["claim"], "claim_id": statement.get("claim_id"), "truth": key["truth"],
+                     "fix": key["fix"],
                      "fix_text": next((o["text"] for o in statement["options"] if o["id"] == key["fix"]), None)
                      or (key.get("correction") or None if key.get("native") and not key["truth"] else None),
                      "explanation": key["explanation"], "players": by_seat}
@@ -343,6 +345,7 @@ def public_view(state: dict[str, Any]) -> dict[str, Any]:
                     for p in state["players"]],
         "statement": {"qid": statement["qid"], "paragraph": statement["paragraph"],
                       "difficulty": statement["difficulty"], "stem": statement["stem"], "claim": statement["claim"],
+                      "claim_id": statement.get("claim_id"),
                       "options": statement["options"], "to": statement["to"], "deadline": statement["deadline"],
                       "answered": sorted(statement["answers"])}
         if statement and state["phase"] == "question" else None,

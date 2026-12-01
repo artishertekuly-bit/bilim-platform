@@ -276,9 +276,14 @@ class FakeDB:
         self.players[room_id] = []
         return {"room_id": room_id, "created_at": self.clock()}
 
-    def q_insert_player(self, room_id, uid, seat, name):
+    def q_insert_player(self, room_id, uid, seat, name, lang="kk"):
         self.players[room_id].append({"user_id": uid, "seat": seat, "display_name": name,
-                                      "joined_at": self.clock(), "left_at": None})
+                                      "joined_at": self.clock(), "left_at": None, "lang": lang})
+
+    def q_set_player_lang(self, room_id, uid, lang):
+        for p in self.players[room_id]:
+            if p["user_id"] == uid:
+                p["lang"] = lang
 
     def q_room(self, room_id):
         return self._room(room_id)

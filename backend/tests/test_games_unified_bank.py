@@ -271,6 +271,63 @@ class PreparingTests(SubjectCase):
         return hang
 
 
+class PlayerLanguageTests(SubjectCase):
+    """D104: бір бөлмеде әр ойыншы тапсырманы өз тілінде көреді; ортақ арна (проектор) — бөлменің тілінде."""
+
+    def test_each_player_sees_the_same_task_in_their_own_language(self) -> None:
+        from tests.test_games_service import CLASS, MATE
+
+        self.db.textbooks.pop(SUBJECT)                       # банк жетеді, генерация жоқ — бөлме бірден ашылады
+        self.db.exam_pool = exam_rows(SUBJECT, 80)
+        self.db.members.add((CLASS, MATE))
+        view = self.create(game="baige", mode="multi")
+        room_id = view["room"]["room_id"]
+        run(self.service.join(MATE, "student", self.db.rooms[room_id]["join_code"], "ru"))
+        run(self.service.drain())                            # колода орыс тіліне фонда аударылды
+        self.assertTrue(any(lang == "ru" for _, lang in self.examiner.translated))
+        run(self.service.start(HOST, room_id))
+
+        mate = run(self.service.room(MATE, room_id, "ru"))
+        host = run(self.service.room(HOST, room_id, "kk"))
+        self.assertEqual(mate["public"]["question"]["qid"], host["public"]["question"]["qid"])   # бір тапсырма
+        self.assertTrue(mate["public"]["question"]["stem"].startswith("RU"))
+        self.assertTrue(host["public"]["question"]["stem"].startswith("Емтихан сұрағы"))
+        self.assertEqual([o["id"] for o in mate["public"]["question"]["options"]],
+                         [o["id"] for o in host["public"]["question"]["options"]])                 # кілт бірдей
+
+        last = self.db.broadcasts[-1]
+        self.assertTrue(last["public"]["public"]["question"]["stem"].startswith("Емтихан сұрағы"))  # проектор — kk
+        self.assertTrue(last["private"][MATE]["public"]["question"]["stem"].startswith("RU"))
+        self.assertNotIn("public", last["private"][HOST])                                        # тілі бірдей
+
+    def test_changing_the_language_setting_switches_the_next_view(self) -> None:
+        self.db.textbooks.pop(SUBJECT)
+        self.db.exam_pool = exam_rows(SUBJECT, 80)
+        view = self.create()
+        room_id = view["room"]["room_id"]
+        run(self.service.room(HOST, room_id, "en"))
+        run(self.service.drain())
+        self.assertEqual(self.db.players[room_id][0]["lang"], "en")
+        again = run(self.service.room(HOST, room_id, "en"))
+        self.assertTrue(again["public"]["question"]["stem"].startswith("EN"))
+
+    def test_localize_keeps_ids_and_only_swaps_texts(self) -> None:
+        from app.games.localize import localize, qids
+
+        qid = str(uuid.uuid4())
+        view = {"statement": {"qid": qid, "stem": "kk?", "claim": "A", "claim_id": "a",
+                              "options": [{"id": "a", "text": "A"}, {"id": "b", "text": "B"}]},
+                "last": {"qid": qid, "fix": "b", "fix_text": "B", "explanation": "kk"}}
+        rows = {qid: {"content": {"stem": "ru?", "options": [{"id": "a", "text": "А-ru"}, {"id": "b", "text": "Б-ru"}]},
+                      "explanation": "ru"}}
+        out = localize(view, rows)
+        self.assertEqual(qids(view), {qid})
+        self.assertEqual((out["statement"]["stem"], out["statement"]["claim"]), ("ru?", "А-ru"))
+        self.assertEqual([o["id"] for o in out["statement"]["options"]], ["a", "b"])
+        self.assertEqual((out["last"]["fix_text"], out["last"]["explanation"]), ("Б-ru", "ru"))
+        self.assertEqual(view["statement"]["stem"], "kk?")                                     # түпнұсқа өзгермейді
+
+
 class PreviewTests(SubjectCase):
     def test_preview_reports_the_gap_without_llm_or_vector(self) -> None:
         self.db.exam_pool = exam_rows(SUBJECT, 4, eras=("Түрік қағанаты",))

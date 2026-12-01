@@ -265,7 +265,26 @@ export const gamesKeys = {
 };
 
 type BroadcastState = { room_id: string; version: number; status: RoomStatus; room: RoomSummary; public: PublicView | null };
-type BroadcastPrivate = { room_id: string; version: number; private: PrivateView };
+/** D104: тілі бөлменікінен басқа ойыншыға жеке арнамен оның тіліндегі ортақ көрініс те келеді (`public`). */
+type BroadcastPrivate = { room_id: string; version: number; private: PrivateView; public?: PublicView | null };
+
+/** Ортақ арнаның көрінісі ойыншының тіліндегі нұсқасын (сол не жаңа нұсқа) қайта жазбайды. */
+export function mergeShared(current: RoomView & { localized?: number }, message: BroadcastState): RoomView | null {
+  if (message.version < current.version) return null;
+  const keepLocalized = current.localized !== undefined && current.localized >= message.version;
+  return {
+    ...current,
+    version: message.version,
+    room: { ...message.room, is_host: current.room.is_host },
+    public: keepLocalized ? current.public : message.public ?? (message.status === 'lobby' ? null : current.public),
+  };
+}
+
+export function mergeOwn(current: RoomView & { localized?: number }, message: BroadcastPrivate): RoomView | null {
+  if (message.version < current.version) return null;
+  if (message.public === undefined) return { ...current, private: message.private };
+  return { ...current, version: message.version, private: message.private, public: message.public, localized: message.version } as RoomView;
+}
 
 const POLL_MS = 3000;
 const SILENCE_MS = 6000;
@@ -285,7 +304,7 @@ export function useLiveRoom(roomId: string | undefined) {
     staleTime: 0,
     refetchInterval: (q) => {
       const status = q.state.data?.room.status;
-      if (status !== 'lobby' && status !== 'playing') return false;
+      if (status !== 'preparing' && status !== 'lobby' && status !== 'playing') return false;
       return Date.now() - lastMessage.current > SILENCE_MS ? POLL_MS : false;
     },
   });
@@ -304,15 +323,7 @@ export function useLiveRoom(roomId: string | undefined) {
       .channel(`room:${roomId}`, { config: { private: true } })
       .on('broadcast', { event: 'state' }, ({ payload }) => {
         const message = payload as BroadcastState;
-        merge((current) => {
-          if (message.version < current.version) return null;
-          return {
-            ...current,
-            version: message.version,
-            room: { ...message.room, is_host: current.room.is_host },
-            public: message.public ?? (message.status === 'lobby' ? null : current.public),
-          };
-        });
+        merge((current) => mergeShared(current, message));
       })
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') void queryClient.invalidateQueries({ queryKey: key });
@@ -321,7 +332,7 @@ export function useLiveRoom(roomId: string | undefined) {
       .channel(`room:${roomId}:player:${userId}`, { config: { private: true } })
       .on('broadcast', { event: 'private' }, ({ payload }) => {
         const message = payload as BroadcastPrivate;
-        merge((current) => (message.version < current.version ? null : { ...current, private: message.private }));
+        merge((current) => mergeOwn(current, message));
       })
       .subscribe();
     const onVisible = () => {

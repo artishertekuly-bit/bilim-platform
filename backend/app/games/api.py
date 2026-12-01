@@ -134,8 +134,9 @@ async def create_room(body: CreateRoomRequest, user: tuple[str, str] = Depends(c
 
 @router.post("/rooms/join")
 async def join_room(body: JoinRoomRequest, user: tuple[str, str] = Depends(current_user),
-                    service: GamesService = Depends(get_service)):
-    return await _db(lambda: service.join(user[0], user[1], body.code))
+                    service: GamesService = Depends(get_service), lang: Lang = Depends(request_lang)):
+    """D104: кірген ойыншы тапсырманы өз тілінде (X-Lang) көреді."""
+    return await _db(lambda: service.join(user[0], user[1], body.code, lang))
 
 
 @router.get("/rooms/mine")
@@ -145,14 +146,14 @@ async def my_rooms(user: tuple[str, str] = Depends(current_user), service: Games
 
 @router.get("/rooms/{room_id}")
 async def room(room_id: str, user: tuple[str, str] = Depends(current_user),
-               service: GamesService = Depends(get_service)):
-    return await _db(lambda: service.room(user[0], room_id))
+               service: GamesService = Depends(get_service), lang: Lang = Depends(request_lang)):
+    return await _db(lambda: service.room(user[0], room_id, lang))
 
 
 @router.post("/rooms/{room_id}/start")
 async def start_room(room_id: str, user: tuple[str, str] = Depends(current_user),
-                     service: GamesService = Depends(get_service)):
-    return await _db(lambda: service.start(user[0], room_id))
+                     service: GamesService = Depends(get_service), lang: Lang = Depends(request_lang)):
+    return await _db(lambda: service.start(user[0], room_id, lang))
 
 
 @router.post("/rooms/{room_id}/leave")
@@ -163,10 +164,10 @@ async def leave_room(room_id: str, user: tuple[str, str] = Depends(current_user)
 
 @router.post("/rooms/{room_id}/actions")
 async def act(room_id: str, body: ActionRequest, user: tuple[str, str] = Depends(current_user),
-              service: GamesService = Depends(get_service)):
+              service: GamesService = Depends(get_service), lang: Lang = Depends(request_lang)):
     if user[1] != "student":
         raise forbidden("Ойын әрекетін тек ойыншы жасайды.")
-    return await _db(lambda: service.act(user[0], room_id, body))
+    return await _db(lambda: service.act(user[0], room_id, body, lang))
 
 
 @router.get("/practice/record")

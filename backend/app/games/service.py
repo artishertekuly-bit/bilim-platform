@@ -14,7 +14,7 @@ import logging
 import random
 import secrets
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -32,11 +32,13 @@ from .provider import (
     SOURCE,
     BankShort,
     DeckQuestions,
+    TASK_ITEMS,
     GenerationLimit,
     QuestionBank,
     clean_query,
     sources_of,
 )
+from .localize import localize, qids
 from .engines.base import BOT_ID, AnswerLog, Ctx, GameRuleError, Outcome, PlayerInfo, Question, remember_request
 from .errors import GamesError, forbidden, not_found
 from .judge import judge_debate
@@ -82,6 +84,14 @@ def _is_uuid(value: str) -> bool:
         return True
     except ValueError:
         return False
+
+
+def _value(row: Any, key: str) -> Any:
+    """asyncpg.Record пен сөздіктен бірдей оқу (бағаны жоқ ескі жолда — None)."""
+    try:
+        return row[key]
+    except (KeyError, IndexError):
+        return None
 
 
 def _short_name(full_name: str, seat: int) -> str:
@@ -203,29 +213,106 @@ class GamesService:
                 summary["error"] = error
         return summary
 
-    def _view(self, room: Any, players: Sequence[Any], user_id: str, state: dict | None, version: int) -> dict:
+    def _view(self, room: Any, players: Sequence[Any], user_id: str, state: dict | None, version: int,
+              texts: Mapping[str, Mapping[str, Any]] | None = None) -> dict:
         engine = ENGINES[room["game_type"]]
         me = next((p for p in players if p["user_id"] == user_id), None)
+        public = engine.public_view(state) if state else None
+        private = engine.private_view(state, user_id) if state else {}
+        if texts:   # D104: ойыншының тілінде (бөлменің тілінен басқа)
+            public, private = localize(public, texts), localize(private, texts)
         return {
             "room": self._summary(room, players, user_id),
             "version": version,
-            "public": engine.public_view(state) if state else None,
-            "private": engine.private_view(state, user_id) if state else {},
+            "public": public,
+            "private": private,
             "me": {"user_id": user_id, "seat": me["seat"] if me else None,
                    "left": bool(me and me["left_at"] is not None)},
         }
+
+    @staticmethod
+    def _room_lang(room: Any) -> str:
+        return normalize_lang((_json(room["scope"]) or {}).get("lang", "kk"))
+
+    @staticmethod
+    def _player_lang(players: Sequence[Any], user_id: str) -> str | None:
+        me = next((p for p in players if p["user_id"] == user_id), None)
+        return normalize_lang(_value(me, "lang")) if me is not None and _value(me, "lang") else None
+
+    @staticmethod
+    async def _texts(conn: Any, views: Sequence[Any], lang: str) -> dict[str, dict[str, Any]]:
+        """Көріністердегі тапсырмалардың `lang` тіліндегі мәтіндері (көпір; аудармасы жоқ болса — түпнұсқа)."""
+        ids = sorted(set().union(*(qids(view) for view in views))) if views else []
+        if not ids:
+            return {}
+        return {r["question_id"]: dict(r) for r in await conn.fetch(TASK_ITEMS, ids, lang)}
+
+    async def _localized_view(self, room: Any, players: Sequence[Any], user_id: str, state: dict | None,
+                              version: int, lang: str | None = None, conn: Any = None) -> dict:
+        """D104: сұраған ойыншының тілінде. Тілі бөлменікімен бірдей не күй жоқ болса — бұрынғыша."""
+        viewer = normalize_lang(lang) if lang else (self._player_lang(players, user_id) or self._room_lang(room))
+        if not state or viewer == self._room_lang(room):
+            return self._view(room, players, user_id, state, version)
+        engine = ENGINES[room["game_type"]]
+        views = [engine.public_view(state), engine.private_view(state, user_id)]
+        if conn is not None:
+            texts = await self._texts(conn, views, viewer)
+        else:
+            async with self._pool.acquire() as own:
+                texts = await self._texts(own, views, viewer)
+        return self._view(room, players, user_id, state, version, texts)
 
     async def _broadcast(self, conn: Any, room: Any, players: Sequence[Any], state: dict | None, version: int,
                          status: str) -> None:
         engine = ENGINES[room["game_type"]]
         summary = self._summary(dict(room) | {"status": status}, players, None)
+        public_view = engine.public_view(state) if state else None
         public = {"room_id": room["room_id"], "version": version, "status": status, "room": summary,
-                  "public": engine.public_view(state) if state else None}
-        users = [p["user_id"] for p in players if p["left_at"] is None]
-        private = [json.dumps({"room_id": room["room_id"], "version": version,
-                               "private": engine.private_view(state, uid) if state else {}}, ensure_ascii=False)
-                   for uid in users]
+                  "public": public_view}
+        seated = [p for p in players if p["left_at"] is None]
+        users = [p["user_id"] for p in seated]
+        room_lang = self._room_lang(room)
+        # D104: тілі бөлменікінен басқа ойыншыға — жеке арнамен оның тіліндегі ортақ көрініс те (`public`).
+        texts: dict[str, dict[str, dict[str, Any]]] = {}
+        if state:
+            for lang in {normalize_lang(_value(p, "lang") or room_lang) for p in seated} - {room_lang}:
+                views = [public_view] + [engine.private_view(state, p["user_id"]) for p in seated]
+                try:
+                    texts[lang] = await self._texts(conn, views, lang)
+                except Exception as exc:  # noqa: BLE001 — аударма жоқ болса, бөлменің тілінде
+                    logger.warning("room texts in %s unavailable: %s", lang, type(exc).__name__)
+        private = []
+        for p in seated:
+            uid = p["user_id"]
+            mine = engine.private_view(state, uid) if state else {}
+            payload: dict[str, Any] = {"room_id": room["room_id"], "version": version}
+            lang_texts = texts.get(normalize_lang(_value(p, "lang") or room_lang))
+            if lang_texts:
+                payload |= {"private": localize(mine, lang_texts), "public": localize(public_view, lang_texts)}
+            else:
+                payload["private"] = mine
+            private.append(json.dumps(payload, ensure_ascii=False))
         await conn.fetchval(Q.BROADCAST, room["room_id"], json.dumps(public, ensure_ascii=False), users, private)
+
+    def _ensure_langs(self, room: Any, langs: Sequence[str]) -> None:
+        """D104: колоданың бөлме тілінен басқа тілдердегі аудармасы фонда (кэш, бір рет). Сәтсіз болса — бөлме тілі."""
+        scope = _json(room["scope"]) or {}
+        ids = [str(d["id"]) for d in scope.get("deck") or [] if d.get("src") == "examiner"]
+        wanted = sorted({normalize_lang(lang) for lang in langs} - {self._room_lang(room), "kk"})
+        if not ids or not wanted:
+            return
+
+        async def run() -> None:
+            try:
+                examiner = await self._examiner()
+                for lang in wanted:
+                    await examiner.ensure_translations(ids, lang)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("room translations were not prepared: %s", type(exc).__name__)
+
+        self._spawn(run())
 
     async def _persist(self, conn: Any, room: Any, players: Sequence[Any], outcome: Outcome,
                        alerts: dict[int, str] | None = None) -> int:
@@ -378,7 +465,7 @@ class GamesService:
             async with conn.transaction():
                 room_id = await self._insert_room(conn, game, req.mode, user_id, role, scope, options, multi)
                 if role == "student":
-                    await conn.execute(Q.INSERT_PLAYER, room_id, user_id, 0, name)
+                    await conn.execute(Q.INSERT_PLAYER, room_id, user_id, 0, name, lang)
                 if not multi:
                     room, players = await self._locked(conn, room_id)
                     outcome = await self._start(conn, room, players)
@@ -404,7 +491,7 @@ class GamesService:
                 room_id = await self._insert_room(conn, req.game_type, req.mode, user_id, role, scope, options, multi,
                                                   status="preparing")
                 if role == "student":
-                    await conn.execute(Q.INSERT_PLAYER, room_id, user_id, 0, name)
+                    await conn.execute(Q.INSERT_PLAYER, room_id, user_id, 0, name, lang)
             room = await conn.fetchrow(Q.ROOM, room_id)
             players = await conn.fetch(Q.PLAYERS, room_id)
         self._spawn(self._prepare(room_id, user_id, req, subject_id, lang))
@@ -517,10 +604,11 @@ class GamesService:
         await self._broadcast(conn, started, players, outcome.state, 1, "playing")
         return outcome
 
-    async def join(self, user_id: str, role: str, code: str) -> dict[str, Any]:
+    async def join(self, user_id: str, role: str, code: str, lang: str = "kk") -> dict[str, Any]:
         if role != "student":
             raise forbidden("Ойынға тек оқушы қосылады.")
         code = code.strip().upper()
+        lang = normalize_lang(lang)   # D104: ойыншының тілі — тапсырма оған осы тілде көрсетіледі
         async with self._pool.acquire() as conn:
             async with conn.transaction():
                 room_id = await conn.fetchval(Q.ROOM_BY_CODE, code)
@@ -529,7 +617,8 @@ class GamesService:
                 room, players = await self._locked(conn, room_id)
                 mine = next((p for p in players if p["user_id"] == user_id), None)
                 if mine is not None and mine["left_at"] is None:
-                    return self._view(room, players, user_id, _json(room["state"]), room["version"] or 0)
+                    return await self._localized_view(room, players, user_id, _json(room["state"]),
+                                                      room["version"] or 0, lang, conn)
                 if room["status"] not in ("lobby", "preparing"):   # D104: дайындалып жатқанда да кіруге болады
                     raise GamesError(409, "ROOM_STARTED", "Ойын басталып кеткен.")
                 if room["host_id"] != user_id and not await conn.fetchval(Q.CAN_JOIN, room["host_id"], user_id):
@@ -541,23 +630,32 @@ class GamesService:
                 taken = {p["seat"] for p in players}
                 seat = next(s for s in range(6) if s not in taken)
                 name = _short_name(await conn.fetchval(Q.DISPLAY_NAME, user_id) or "", seat)
-                await conn.execute(Q.INSERT_PLAYER, room_id, user_id, seat, name)
+                await conn.execute(Q.INSERT_PLAYER, room_id, user_id, seat, name, lang)
                 players = list(await conn.fetch(Q.PLAYERS, room_id))
                 await self._broadcast(conn, room, players, None, 0, room["status"])
-                return self._view(room, players, user_id, None, 0)
+        self._ensure_langs(room, [lang])
+        return self._view(room, players, user_id, None, 0)
 
-    async def room(self, user_id: str, room_id: str) -> dict[str, Any]:
+    async def room(self, user_id: str, room_id: str, lang: str | None = None) -> dict[str, Any]:
         room_id = _uuid(room_id)
         async with self._pool.acquire() as conn:
             room = await conn.fetchrow(Q.ROOM, room_id)
             if room is None:
                 raise not_found()
             players = list(await conn.fetch(Q.PLAYERS, room_id))
-        if room["host_id"] != user_id and not any(p["user_id"] == user_id for p in players):
-            raise not_found()
-        return self._view(room, players, user_id, _json(room["state"]), room["version"] or 0)
+            if room["host_id"] != user_id and not any(p["user_id"] == user_id for p in players):
+                raise not_found()
+            if lang is not None:
+                lang = normalize_lang(lang)
+                stored = self._player_lang(players, user_id)
+                if stored is not None and stored != lang:   # D104: ойыншы тіл баптауын өзгертті
+                    await conn.execute(Q.SET_PLAYER_LANG, room_id, user_id, lang)
+                    players = list(await conn.fetch(Q.PLAYERS, room_id))
+                    self._ensure_langs(room, [lang])
+            return await self._localized_view(room, players, user_id, _json(room["state"]), room["version"] or 0,
+                                              lang, conn)
 
-    async def start(self, user_id: str, room_id: str) -> dict[str, Any]:
+    async def start(self, user_id: str, room_id: str, lang: str | None = None) -> dict[str, Any]:
         room_id = _uuid(room_id)
         async with self._pool.acquire() as conn:
             async with conn.transaction():
@@ -573,7 +671,7 @@ class GamesService:
                                      f"Бұл ойынға {engine.MIN_PLAYERS}–{engine.MAX_PLAYERS} ойыншы керек.")
                 outcome = await self._start(conn, room, seated)
                 room = await conn.fetchrow(Q.ROOM, room_id)
-                return self._view(room, players, user_id, outcome.state, 1)
+                return await self._localized_view(room, players, user_id, outcome.state, 1, lang, conn)
 
     async def leave(self, user_id: str, room_id: str) -> dict[str, Any]:
         room_id = _uuid(room_id)
@@ -607,7 +705,7 @@ class GamesService:
                     await conn.execute(Q.MARK_LEFT, room_id, user_id)
                 return {"left": True}
 
-    async def act(self, user_id: str, room_id: str, req: ActionRequest) -> dict[str, Any]:
+    async def act(self, user_id: str, room_id: str, req: ActionRequest, lang: str | None = None) -> dict[str, Any]:
         room_id = _uuid(room_id)
         action = req.payload()
         request_id = str(req.client_request_id)
@@ -627,7 +725,8 @@ class GamesService:
                     raise GamesError(409, "NOT_PLAYING", "Бұл ойын жүріп жатқан жоқ.")
                 state = _json(room["state"])
                 if remember_request(state, user_id, request_id):
-                    return self._view(room, players, user_id, _json(room["state"]), room["version"])
+                    return await self._localized_view(room, players, user_id, _json(room["state"]), room["version"],
+                                                      lang, conn)
                 alerts: dict[int, str] = {}
                 if moderation is not None:
                     action["moderation"] = moderation
@@ -642,7 +741,8 @@ class GamesService:
                     raise _rule_error(exc) from None
                 version = await self._persist(conn, room, players, outcome, alerts)
                 status = "finished" if outcome.finished else room["status"]
-                return self._view(dict(room) | {"status": status}, players, user_id, outcome.state, version)
+                return await self._localized_view(dict(room) | {"status": status}, players, user_id, outcome.state,
+                                                  version, lang, conn)
 
     async def _check_text_submit(self, room_id: str, user_id: str) -> None:
         """Cheap unlocked read before a paid moderation call: a stranger's room is 404 (as everywhere), a room

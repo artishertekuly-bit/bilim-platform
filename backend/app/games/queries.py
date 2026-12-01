@@ -22,7 +22,12 @@ returning room_id::text, created_at
 """
 
 INSERT_PLAYER = """/* games:insert_player */
-insert into games.room_players (room_id, user_id, seat, display_name) values ($1::uuid, $2::uuid, $3, $4)
+insert into games.room_players (room_id, user_id, seat, display_name, lang) values ($1::uuid, $2::uuid, $3, $4, $5)
+"""
+
+# D104: ойыншы тіл баптауын өзгертсе — келесі сұраудан бастап тапсырма жаңа тілде.
+SET_PLAYER_LANG = """/* games:set_player_lang */
+update games.room_players set lang = $3 where room_id = $1::uuid and user_id = $2::uuid and lang is distinct from $3
 """
 
 ROOM = """/* games:room */
@@ -56,7 +61,8 @@ returning room_id::text
 """
 
 PLAYERS = """/* games:players */
-select user_id::text, seat, display_name, joined_at, left_at from games.room_players where room_id = $1::uuid order by seat
+select user_id::text, seat, display_name, joined_at, left_at, lang from games.room_players where room_id = $1::uuid
+order by seat
 """
 
 DELETE_PLAYER = """/* games:delete_player */
