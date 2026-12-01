@@ -1,4 +1,4 @@
-"""«Пән бойынша тест» (D97): a subject-wide mixed set of 10, 20 or 50 items from the active bank only.
+"""«Пән бойынша тест» (D97): a subject-wide mixed set of 10, 20, 40 or 50 items from the active bank only.
 
   * 60 % MCQ: `ExaminerService.assemble_mcqs(..., bank_only=True)`, the D96 retrieval (stratified by era and subtopic
     for the whole subject, metadata ranking for a written topic). Generated and imported MCQs together.
@@ -21,8 +21,8 @@ from typing import TypeVar
 
 from . import topics as topic_search
 
-COUNTS: tuple[int, ...] = (10, 20, 50)
-MCQ_SHARE_NUM, MCQ_SHARE_DEN = 3, 5      # 60 % MCQ: 10 → 6 + 4, 20 → 12 + 8, 50 → 30 + 20
+COUNTS: tuple[int, ...] = (10, 20, 40, 50)
+MCQ_SHARE_NUM, MCQ_SHARE_DEN = 3, 5      # 60 % MCQ: 10 → 6 + 4, 20 → 12 + 8, 40 → 24 + 16, 50 → 30 + 20
 TIERS: tuple[str, ...] = ("X1", "X2")    # X3 stays the level boss item
 TOPIC_MIN_SCORE = 0.5                    # share of the written topic's words found in a § title
 

@@ -21,11 +21,12 @@ from dataclasses import dataclass, field
 from .formats import ALL_FORMATS, CODE_FORMATS, CONCEPT_BOUND_FORMATS
 
 # bagalau §2.3: X.1 + X.2 тапсырмаларының саны (3-деңгейдің A блогы 1–2-деңгейден таңдалады).
+# 2026-12-01: 1–4-деңгейде 15 / 10 / 10 / 5 тапсырма (3-деңгейдің A блогы — composition.A_BLOCK_COUNT).
 COMPOSITION: dict[int, dict[str, int]] = {
-    1: {"mcq": 5, "matching": 3, "short_answer": 2},
-    2: {"sequence": 2, "true_false_fix": 2, "error_step": 2, "formula_builder": 1, "slider": 1},
+    1: {"mcq": 8, "matching": 4, "short_answer": 3},
+    2: {"sequence": 3, "true_false_fix": 3, "error_step": 2, "formula_builder": 1, "slider": 1},
     3: {"socratic": 1, "feynman": 1, "teach_ai": 1},
-    4: {"case_study": 1, "priority": 2},
+    4: {"case_study": 2, "priority": 3},
 }
 
 BASELINE_SESSIONS = 2.4       # 2 қатар сессия × 1.2

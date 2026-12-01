@@ -14,15 +14,15 @@ from dataclasses import dataclass
 from ..bank.formats import CODE_FORMATS
 from ..bank.planner import effective_composition
 
-COMPOSITION_VERSION = "2026-11-19.2"
+COMPOSITION_VERSION = "2026-12-01.1"
 
 AVAILABLE_LEVELS: frozenset[int] = frozenset({1, 2, 3, 4})
 
 # «Меңгерілді» шегі (bagalau §4.3).
 THRESHOLDS: dict[int, int] = {1: 80, 2: 85, 3: 75, 4: 75}
 
-LEVEL_MINUTES: dict[int, int] = {1: 10, 2: 12, 3: 15, 4: 15}
-A_BLOCK_COUNT = 6
+LEVEL_MINUTES: dict[int, int] = {1: 15, 2: 15, 3: 16, 4: 25}
+A_BLOCK_COUNT = 8  # + D блогының 2 диалогы = 10 тапсырма
 A_BLOCK_SECONDS = 30
 
 # Е2 коэффициенті λ_q (ai_examiner §5.3).

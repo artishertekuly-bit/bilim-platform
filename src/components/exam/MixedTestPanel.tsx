@@ -1,4 +1,4 @@
-// «Пән бойынша тест» (D97): пән + қалауынша тақырып + 10 / 20 / 50 сұрақ → тест бірден басталады.
+// «Пән бойынша тест» (D97): пән + қалауынша тақырып + 10 / 20 / 40 / 50 сұрақ → тест бірден басталады.
 // Сұрақтар тек дайын банктен алынады (60% тест, 40% аралас тапсырма); басқа формат жетпесе, орнын тест толтырады.
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useEffect, useState, type FormEvent } from 'react';
@@ -120,7 +120,7 @@ export default function MixedTestPanel() {
       </Section>
 
       <Section label={t('exam.mixed.count')}>
-        <div role="radiogroup" aria-label={t('exam.mixed.count')} className="grid grid-cols-3 gap-2">
+        <div role="radiogroup" aria-label={t('exam.mixed.count')} className="grid grid-cols-4 gap-2">
           {MIXED_COUNTS.map((n) => {
             const on = n === count;
             return (

@@ -11,7 +11,7 @@ import { useSyncExternalStore } from 'react';
 const KEY = 'bilim.exam.selection';
 export const MAX_TOPIC_CHARS = 200;
 
-/** levels — 4 деңгейлік емтихан; mixed — пән бойынша аралас тест (10/20/50 сұрақ). */
+/** levels — 4 деңгейлік емтихан; mixed — пән бойынша аралас тест (10/20/40/50 сұрақ). */
 export type ExamMode = 'levels' | 'mixed';
 
 export interface ExamSelection {

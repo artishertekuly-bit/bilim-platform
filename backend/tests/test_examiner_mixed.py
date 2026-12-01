@@ -153,10 +153,10 @@ def service(pool: FakePool, llm: NoLlm, seed: int = 7) -> ExaminerService:
 
 class SplitTests(unittest.TestCase):
     def test_sixty_forty_for_each_count(self) -> None:
-        self.assertEqual([M.split(n) for n in (10, 20, 50)], [(6, 4), (12, 8), (30, 20)])
+        self.assertEqual([M.split(n) for n in (10, 20, 40, 50)], [(6, 4), (12, 8), (24, 16), (30, 20)])
 
     def test_other_counts_are_refused(self) -> None:
-        for bad in (0, 15, 51):
+        for bad in (0, 15, 30, 51):
             with self.assertRaises(ValueError):
                 M.split(bad)
 

@@ -137,13 +137,16 @@ describe('Емтихан: пән + тақырып → деңгей', () => {
   });
 });
 
-describe('Емтихан: пән бойынша тест (10 / 20 / 50)', () => {
+describe('Емтихан: пән бойынша тест (10 / 20 / 40 / 50)', () => {
   it('60/40 құрамын көрсетіп, таңдалған санмен бірден бастайды', async () => {
     renderAt('/exam');
     fireEvent.click(await screen.findByRole('radio', { name: 'Пән бойынша тест' }));
 
     expect(await screen.findByRole('radio', { name: 'Қазақстан тарихы' })).toHaveAttribute('aria-checked', 'true');
     expect(screen.getByText(/12 тест · 8 аралас тапсырма/)).toBeInTheDocument();
+    expect(screen.getAllByRole('radio').map((r) => r.textContent)).toEqual(expect.arrayContaining(['10', '20', '40', '50']));
+    fireEvent.click(screen.getByRole('radio', { name: '40' }));
+    expect(screen.getByText(/24 тест · 16 аралас тапсырма/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('radio', { name: '10' }));
     expect(screen.getByText(/6 тест · 4 аралас тапсырма/)).toBeInTheDocument();
 

@@ -35,32 +35,39 @@ def package(model, **data):
 class CompositionTests(unittest.TestCase):
     def test_level1_includes_short_answer(self) -> None:
         composition = build_composition(1, {})
-        self.assertEqual(composition.formats, {"mcq": 5, "matching": 3, "short_answer": 2})
+        self.assertEqual(composition.formats, {"mcq": 8, "matching": 4, "short_answer": 3})
         self.assertEqual(composition.excluded, ())
         tiers = [(slot.tier, slot.format) for slot in composition.slots]
         self.assertEqual(
             tiers,
-            [("X1", "mcq")] * 2 + [("X1", "matching"), ("X1", "short_answer")]
-            + [("X2", "mcq")] * 3 + [("X2", "matching")] * 2 + [("X2", "short_answer")],
+            [("X1", "mcq")] * 3 + [("X1", "matching")] * 2 + [("X1", "short_answer")]
+            + [("X2", "mcq")] * 5 + [("X2", "matching")] * 2 + [("X2", "short_answer")] * 2,
         )
-        self.assertEqual(composition.n, 10)
+        self.assertEqual(composition.n, 15)
 
     def test_level2_history_substitutes_formula_and_slider(self) -> None:
         composition = build_composition(2, HISTORY)
-        self.assertEqual(composition.formats, {"sequence": 3, "error_step": 3, "true_false_fix": 2})
+        self.assertEqual(composition.formats, {"sequence": 4, "error_step": 3, "true_false_fix": 3})
+        self.assertEqual(composition.n, 10)
         self.assertEqual(composition.excluded, ())
         self.assertEqual(set(level_formats(2, HISTORY)), {"sequence", "error_step", "true_false_fix"})
+        self.assertEqual(build_composition(2, {}).n, 10)
 
     def test_levels_3_and_4_open(self) -> None:
         l3 = build_composition(3, {})
-        self.assertEqual(l3.n, 8)
-        self.assertEqual(sum(1 for s in l3.slots if s.block == "A"), 6)
+        self.assertEqual(l3.n, 10)
+        self.assertEqual(sum(1 for s in l3.slots if s.block == "A"), 8)
         self.assertEqual(sum(1 for s in l3.slots if s.block == "D"), 2)
         l4 = build_composition(4, {})
-        self.assertEqual(l4.formats, {"case_study": 1, "priority": 2})
-        self.assertEqual(l4.n, 3)
+        self.assertEqual(l4.formats, {"case_study": 2, "priority": 3})
+        self.assertEqual(l4.n, 5)
         with self.assertRaises(ValueError):
             build_composition(5, {})
+
+    def test_level_cards_show_15_10_10_5_tasks(self) -> None:
+        cards = {level: build_composition(level, {}) for level in (1, 2, 3, 4)}
+        self.assertEqual({level: c.n for level, c in cards.items()}, {1: 15, 2: 10, 3: 10, 4: 5})
+        self.assertEqual({level: c.minutes for level, c in cards.items()}, {1: 15, 2: 15, 3: 16, 4: 25})
 
     def test_x1_share(self) -> None:
         self.assertEqual([x1_count(n) for n in (1, 2, 3, 5)], [0, 1, 1, 2])
@@ -272,13 +279,13 @@ class SelectionTests(unittest.TestCase):
         self.assertIsNone(picker.take(slot))
 
     def test_level_availability(self) -> None:
-        slots = build_composition(1, {}).slots  # X1: code=3, short_answer=1; X2: code=5, short_answer=1
+        slots = build_composition(1, {}).slots  # X1: code=5, short_answer=1; X2: code=7, short_answer=2
         ready = {
-            ("X1", POOL_CODE): (3, 3), ("X1", "short_answer"): (1, 1),
-            ("X2", POOL_CODE): (6, 5), ("X2", "short_answer"): (1, 1),
+            ("X1", POOL_CODE): (5, 5), ("X1", "short_answer"): (1, 1),
+            ("X2", POOL_CODE): (8, 7), ("X2", "short_answer"): (2, 2),
         }
         self.assertEqual(level_availability(slots, ready), "ready")
-        low = {**ready, ("X1", POOL_CODE): (3, 1)}
+        low = {**ready, ("X1", POOL_CODE): (5, 1)}
         self.assertEqual(level_availability(slots, low), "low_stock")
         missing_sa = {**ready, ("X2", "short_answer"): (0, 0), ("X2", POOL_CODE): (20, 20)}
         self.assertEqual(level_availability(slots, missing_sa), "unavailable")

@@ -19,14 +19,14 @@ export interface Book { book: string; title: string; grade: number; has_chapters
 export interface SubjectCatalogItem { subject_id: string; title: string; books: Book[] }
 /** D97: «Пән бойынша тест» — сессия түрі. level — 4 деңгейлік емтихан, mixed — пән бойынша аралас тест. */
 export type SessionMode = 'level' | 'mixed';
-export const MIXED_COUNTS = [10, 20, 50] as const;
+export const MIXED_COUNTS = [10, 20, 40, 50] as const;
 export type MixedCount = (typeof MIXED_COUNTS)[number];
 /** Банкте белсенді сұрағы бар пән (оқулығы жоқ «Дүниежүзі тарихы» да). levels — 4 деңгейлік емтихан да ашық. */
 export interface MixedSubject { subject_id: string; title: string; mcq: number; other: number; levels: boolean }
 /** Аралас тесттің нақты құрамы: банкте басқа формат жетпесе, орнын тест сұрақтары толтырады. */
 export interface Mix { requested: number; mcq: number; other: number; topic?: string | null }
 
-/** «12 тест · 8 аралас тапсырма» — 60/40 межесі: 10 → 6 + 4, 20 → 12 + 8, 50 → 30 + 20. */
+/** «12 тест · 8 аралас тапсырма» — 60/40 межесі: 10 → 6 + 4, 20 → 12 + 8, 40 → 24 + 16, 50 → 30 + 20. */
 export function mixTarget(count: number): Mix {
   const mcq = Math.floor((count * 3) / 5);
   return { requested: count, mcq, other: count - mcq };
@@ -510,7 +510,7 @@ export function createExaminerApi(token: string | undefined) {
       }),
     /** D97: subjects with active bank questions for «Пән бойынша тест». */
     mixedSubjects: () => request<MixedSubject[]>(token, '/mixed-subjects'),
-    /** D97: a 10 / 20 / 50 item mixed test from the bank only; an empty topic takes the whole subject. */
+    /** D97: a 10 / 20 / 40 / 50 item mixed test from the bank only; an empty topic takes the whole subject. */
     startMixed: (subjectId: string, count: MixedCount, topicQuery: string, clientRequestId = newRequestId()) =>
       post<ExamSession>(token, '/mixed-sessions', {
         client_request_id: clientRequestId,

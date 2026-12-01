@@ -455,14 +455,15 @@ class ContextTests(unittest.TestCase):
 class PlannerTests(unittest.TestCase):
     def test_history_substitutes_formula_and_slider(self) -> None:
         composition = effective_composition(2, {"formula_builder": False, "slider": False})
-        self.assertEqual(composition, {"sequence": 3, "true_false_fix": 2, "error_step": 3})
-        self.assertEqual(sum(composition.values()), 8)
+        self.assertEqual(composition, {"sequence": 4, "true_false_fix": 3, "error_step": 3})
+        self.assertEqual(sum(composition.values()), 10)
 
     def test_targets(self) -> None:
         targets = stock_targets(1, {}, StockPolicy(), formats=CODE_FORMATS)
-        # mcq: 5 × 0.4 × 2.4 = 4.8 → 5; 5 × 0.6 × 2.4 = 7.2 → 8; X3: ceil(2.4) = 3 → mcq 2, matching 1
-        self.assertEqual(targets, {("mcq", "X1"): 5, ("mcq", "X2"): 8, ("matching", "X1"): 3,
-                                   ("matching", "X2"): 5, ("mcq", "X3"): 2, ("matching", "X3"): 1})
+        # mcq: 8 × 0.4 × 2.4 = 7.68 → 8; 8 × 0.6 × 2.4 = 11.52 → 12; matching: 3.84 → 4, 5.76 → 6;
+        # X3: ceil(2.4) = 3 → mcq 2, matching 1
+        self.assertEqual(targets, {("mcq", "X1"): 8, ("mcq", "X2"): 12, ("matching", "X1"): 4,
+                                   ("matching", "X2"): 6, ("mcq", "X3"): 2, ("matching", "X3"): 1})
         l4_targets = stock_targets(4, {}, StockPolicy())
         self.assertIn(("case_study", "X2"), l4_targets)
         self.assertIn(("priority", "X2"), l4_targets)
@@ -470,7 +471,8 @@ class PlannerTests(unittest.TestCase):
     def test_plan_counts_existing_stock(self) -> None:
         have = {("t1", "mcq", "X1"): 5, ("t1", "mcq", "X2"): 3}
         slots = {(s.topic_id, s.format, s.tier): s.missing for s in plan(["t1"], 1, {}, have, formats=["mcq"])}
-        self.assertEqual(slots, {("t1", "mcq", "X2"): 5, ("t1", "mcq", "X3"): 3})
+        # Мақсат: X1 8, X2 12, X3 3 (8 тест × 2.4 сессия).
+        self.assertEqual(slots, {("t1", "mcq", "X1"): 3, ("t1", "mcq", "X2"): 9, ("t1", "mcq", "X3"): 3})
 
     def test_plan_moves_x3_beyond_limit_to_x2(self) -> None:
         # X3-ке нысана бола алатын ұғым тобы аз болса, норманың артығы X2-ге (D80); жалпы қор сол күйі.
@@ -987,7 +989,7 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_tiers_of_one_topic_get_different_chunks(self) -> None:
         # Бір § пен форматтың X1, X2, X3 сұраныстары чанк кезегін бөліседі: X1 мен X2 бір мәтінді алмайды.
-        pipeline = BankPipeline(self.gateway, self.repo, policy=StockPolicy(concurrent_sessions_per_topic=1, safety=0.25),
+        pipeline = BankPipeline(self.gateway, self.repo, policy=StockPolicy(concurrent_sessions_per_topic=1, safety=0.2),
                                 rng=random.Random(1))
         await pipeline.submit(["kazakh6.md"], 1, formats=["mcq"])
         by_tier = {row["record"].x_tier: row["record"].chunk_ids for row in self.repo.requests.values()}
@@ -1110,8 +1112,8 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.repo.requests), 5)
 
     def small_policy_pipeline(self) -> BankPipeline:
-        # Бір § пен форматқа X1, X2, X3 бір-бірден.
-        return BankPipeline(self.gateway, self.repo, policy=StockPolicy(concurrent_sessions_per_topic=1, safety=0.25),
+        # Бір § пен форматқа X1, X2, X3 бір-бірден (1-деңгейде 8 тест: 8 × 0.6 × 0.2 = 0.96 → 1).
+        return BankPipeline(self.gateway, self.repo, policy=StockPolicy(concurrent_sessions_per_topic=1, safety=0.2),
                             rng=random.Random(1))
 
     def distinct_mcqs(self, count: int) -> list[str]:

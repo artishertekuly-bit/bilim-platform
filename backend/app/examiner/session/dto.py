@@ -44,7 +44,7 @@ class StartSessionRequest(BaseModel):
 
 
 SessionMode = Literal["level", "mixed"]
-MixedCount = Literal[10, 20, 50]
+MixedCount = Literal[10, 20, 40, 50]
 
 
 class StartMixedRequest(BaseModel):
