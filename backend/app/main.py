@@ -47,7 +47,8 @@ from .games.api import PREFIX as GAMES_PREFIX
 from .games.api import close_service as close_games_service
 from .games.api import install as install_games_api
 from .games.api import start_background as start_games_background
-from .dependencies.auth import get_current_user_id, require_author_role
+from .dependencies.auth import get_current_user_id, require_admin_role, require_author_role
+from .llm_gateway.budget import shared_budget
 from .i18n_messages import localize_body
 from .lang import lang_of
 
@@ -152,6 +153,9 @@ async def lifespan(app: FastAPI):
     await rag_db.close_pool()
 
 
+# Security audit M1: no public API map in production; the docs stay on for local development.
+_DOCS_ENABLED = _is_development_env()
+
 app = FastAPI(
     title="Bilimcorp AI Bridge",
     version="1.6.1",
@@ -160,7 +164,27 @@ app = FastAPI(
         "scoped learning-analysis endpoints for AI Tracker and AI Assistant."
     ),
     lifespan=lifespan,
+    docs_url="/docs" if _DOCS_ENABLED else None,
+    redoc_url="/redoc" if _DOCS_ENABLED else None,
+    openapi_url="/openapi.json" if _DOCS_ENABLED else None,
 )
+
+# Security audit M5: browser hardening headers on every response outside local development.
+_SECURITY_HEADERS = {
+    "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+}
+
+
+@app.middleware("http")
+async def _security_headers(request: Request, call_next):
+    response = await call_next(request)
+    if not _is_development_env():
+        for name, value in _SECURITY_HEADERS.items():
+            response.headers.setdefault(name, value)
+    return response
 
 app.add_middleware(
     CORSMiddleware,
@@ -255,18 +279,24 @@ def _extract_answer_value(answer_row: dict[str, Any]) -> str:
 
 @app.get("/")
 def root():
-    return {
-        "ok": True,
-        "service": "bilimcorp-ai-bridge",
-        "version": app.version,
-        "docs": "/docs",
-        "health": "/health",
-        "learning_analysis_endpoint": "/api/learning-analysis",
-    }
+    return {"ok": True, "service": "bilimcorp-ai-bridge"}
 
 
+# Security audit M2: the public health check says only "up"; it runs no database query and shows no
+# configuration. The full status (env, CORS, flags, RAG database) is for admins at /api/admin/health.
 @app.get("/health")
 async def healthcheck():
+    return {"ok": True}
+
+
+@app.get("/healthz")
+async def healthcheck_alias():
+    return await healthcheck()
+
+
+@app.get("/api/admin/health")
+async def admin_healthcheck(user_id: str = Depends(require_admin_role)):
+    _ = user_id
     return {
         "ok": True,
         "service": "bilimcorp-ai-bridge",
@@ -282,12 +312,8 @@ async def healthcheck():
         "debug_user_id_fallback": DEBUG_USER_ID_FALLBACK_ENABLED,
         "debug_user_id_fallback_configured": ALLOW_DEBUG_USER_ID_FALLBACK,
         "rag_db": await rag_db.health(),
+        "llm_budget": shared_budget().snapshot(),
     }
-
-
-@app.get("/healthz")
-async def healthcheck_alias():
-    return await healthcheck()
 
 
 # Security audit C3: the legacy /api/ai/* tools call OpenAI directly and the web client does not use them,

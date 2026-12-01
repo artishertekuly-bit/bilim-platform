@@ -230,5 +230,32 @@ class RoleLookupTests(unittest.TestCase):
         self.assertEqual(role, "student")
 
 
+class PublicSurfaceTests(unittest.TestCase):
+    """M1, M2, M5: in production there is no API map, the open health check says only "up", and every
+    response carries the browser hardening headers."""
+
+    def test_production_surface(self) -> None:
+        import importlib
+        import os
+
+        from fastapi.testclient import TestClient
+
+        import app.main as main_module
+
+        try:
+            with mock.patch.dict(os.environ, {"APP_ENV": "production"}):
+                main = importlib.reload(main_module)
+                client = TestClient(main.app)
+                health = client.get("/health")
+                self.assertEqual(health.json(), {"ok": True})
+                self.assertIn("max-age=", health.headers.get("strict-transport-security", ""))
+                self.assertEqual(health.headers.get("x-frame-options"), "DENY")
+                for path in ("/docs", "/redoc", "/openapi.json"):
+                    self.assertEqual(client.get(path).status_code, 404, path)
+                self.assertEqual(client.get("/api/admin/health").status_code, 401)
+        finally:
+            importlib.reload(main_module)  # back to the developer environment for the other tests
+
+
 if __name__ == "__main__":
     unittest.main()
