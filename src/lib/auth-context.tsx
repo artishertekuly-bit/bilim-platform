@@ -9,8 +9,6 @@ import {
   type ReactNode,
 } from 'react';
 import type { Session, User as SupabaseUser } from '@supabase/supabase-js';
-import { Capacitor } from '@capacitor/core';
-import { Browser } from '@capacitor/browser';
 
 import { tr } from '@/i18n';
 import { supabase } from '@/integrations/supabase/client';
@@ -512,10 +510,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const normalizedFullName = requireFullName(fullName);
       const normalizedRole: PublicRole = role === 'parent' ? 'parent' : 'student';
 
-      const isMobileApp = Capacitor.isNativePlatform();
-      const redirectUrl = isMobileApp
-        ? 'kz.sana.bilim://verify-email'
-        : `${window.location.origin}/verify-email`;
+      const redirectUrl = `${window.location.origin}/verify-email`;
 
       const { data, error } = await supabase.auth.signUp({
         email: normalizedEmail,
@@ -567,21 +562,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const loginWithGoogle = useCallback(async (role?: UserRole) => {
-    const isMobileApp = Capacitor.isNativePlatform();
-    const callbackUrl = isMobileApp
-      ? 'kz.sana.bilim://auth/callback'
-      : `${window.location.origin}/auth/callback`;
+    const callbackUrl = `${window.location.origin}/auth/callback`;
 
     if (role) {
       const normalizedRole = normalizePublicRegistrationRole(role);
       setPendingOAuthRole(normalizedRole);
     }
 
-    const { data, error } = await supabase.auth.signInWithOAuth({
+    const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: {
         redirectTo: callbackUrl,
-        skipBrowserRedirect: isMobileApp,
       },
     });
 
@@ -591,10 +582,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       throw new Error(error.message);
-    }
-
-    if (isMobileApp && data?.url) {
-      await Browser.open({ url: data.url, windowName: '_system' });
     }
   }, []);
 

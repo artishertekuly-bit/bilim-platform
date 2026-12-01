@@ -1,15 +1,9 @@
 import { createClient } from '@supabase/supabase-js';
 import type { Database } from './types';
 
-function getRequiredEnv(name: 'VITE_SUPABASE_URL'): string;
-function getRequiredEnv(
-  name: 'VITE_SUPABASE_PUBLISHABLE_KEY' | 'VITE_SUPABASE_ANON_KEY'
-): string | undefined;
-function getRequiredEnv(
-  name: 'VITE_SUPABASE_URL' | 'VITE_SUPABASE_PUBLISHABLE_KEY' | 'VITE_SUPABASE_ANON_KEY'
-) {
+function readEnv(name: 'VITE_SUPABASE_URL' | 'VITE_SUPABASE_PUBLISHABLE_KEY'): string | undefined {
   const value = import.meta.env[name];
-  return typeof value === 'string' ? value.trim() : undefined;
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
 }
 
 function getBrowserStorage(): Storage | undefined {
@@ -25,16 +19,17 @@ function getBrowserStorage(): Storage | undefined {
 }
 
 const DEFAULT_SUPABASE_URL = 'https://xhkrvkwyvwvncywglrnv.supabase.co';
-// Used when VITE_SUPABASE_PUBLISHABLE_KEY is not set — the Android APK build relies on it. Replace it with
-// the new `sb_publishable_…` key before the legacy keys are disabled: docs/security/c1-supabase-key-rotation.md.
-const DEFAULT_SUPABASE_ANON_KEY =
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inhoa3J2a3d5dnd2bmN5d2dscm52Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYwODgyNDQsImV4cCI6MjA5MTY2NDI0NH0.5n0f_fEgGdeR5-Da3dE1TNTektTMih8fGINJ4RzhMdE';
 
-const SUPABASE_URL = getRequiredEnv('VITE_SUPABASE_URL') || DEFAULT_SUPABASE_URL;
-const SUPABASE_PUBLISHABLE_KEY =
-  getRequiredEnv('VITE_SUPABASE_PUBLISHABLE_KEY') ||
-  getRequiredEnv('VITE_SUPABASE_ANON_KEY') ||
-  DEFAULT_SUPABASE_ANON_KEY;
+const SUPABASE_URL = readEnv('VITE_SUPABASE_URL') || DEFAULT_SUPABASE_URL;
+// No key is built into the code (security audit C1): it comes only from the environment, so rotating it is
+// an env change. `vite build` refuses to build without it (vite.config.ts); this guards dev and tests.
+const SUPABASE_PUBLISHABLE_KEY = readEnv('VITE_SUPABASE_PUBLISHABLE_KEY');
+if (!SUPABASE_PUBLISHABLE_KEY) {
+  throw new Error(
+    'VITE_SUPABASE_PUBLISHABLE_KEY is not set. Put the Supabase publishable key (sb_publishable_…) into ' +
+      '.env.local for local runs, or into the hosting environment variables for builds.'
+  );
+}
 
 export const supabase = createClient<Database>(
   SUPABASE_URL,

@@ -16,7 +16,6 @@ import { AuthProvider, useAuth, type UserRole } from '@/lib/auth-context';
 import ProtectedRoute from '@/components/ProtectedRoute';
 import { OfflineBanner } from '@/components/bl/SystemScreens';
 import { LogoMark } from '@/components/bl/icons';
-import { useAppDeepLink } from '@/lib/useAppDeepLink';
 import { tr } from '@/i18n';
 
 const AuthCallbackPage = lazy(() => import('./pages/AuthCallbackPage'));
@@ -485,18 +484,12 @@ function renderRoutes(routes: AppRouteConfig[], guarded = false) {
   ));
 }
 
-function DeepLinkHandler() {
-  useAppDeepLink();
-  return null;
-}
-
 export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
         <BrowserRouter>
           <AuthProvider>
-            <DeepLinkHandler />
             <Toaster />
             <Sonner />
             <OfflineBanner />
