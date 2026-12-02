@@ -7,6 +7,9 @@ import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { useT, type MessageKey } from '@/i18n';
 import { visualSrc, type TutorVisual } from '@/lib/tutor-api';
 
+const IMAGE_MAX_HEIGHT = 260;
+const MIN_CARD_WIDTH = 200;
+
 const TYPE_KEYS: Record<string, MessageKey> = {
   map: 'tutor.visual.map',
   table: 'tutor.visual.table',
@@ -24,15 +27,21 @@ export default function TutorVisualCard({ visual }: { visual: TutorVisual }) {
   const src = visualSrc(visual.url);
   const badge = TYPE_KEYS[visual.asset_type] ? t(TYPE_KEYS[visual.asset_type]) : visual.asset_type;
   const ratio = visual.width && visual.height ? `${visual.width} / ${visual.height}` : '4 / 3';
+  // Card width follows the image: a portrait stays narrow, a map can use the whole bubble (no empty side bars).
+  const maxWidth =
+    visual.width && visual.height ? Math.max(MIN_CARD_WIDTH, Math.round((IMAGE_MAX_HEIGHT * visual.width) / visual.height)) : undefined;
 
   return (
-    <figure className="mt-3 overflow-hidden rounded-xl border border-bl-line bg-white whitespace-normal">
+    <figure
+      className="mt-3 w-full overflow-hidden rounded-xl border border-bl-line bg-white whitespace-normal"
+      style={{ maxWidth }}
+    >
       <button
         type="button"
         onClick={() => setOpen(true)}
         aria-label={t('tutor.visual.zoom')}
         className="relative block w-full cursor-zoom-in border-0 bg-bl-bg p-0"
-        style={{ aspectRatio: ratio, maxHeight: 260 }}
+        style={{ aspectRatio: ratio, maxHeight: IMAGE_MAX_HEIGHT }}
       >
         <img
           src={src}

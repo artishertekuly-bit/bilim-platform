@@ -260,6 +260,38 @@ class RuntimeUnitTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(V.informative(cand(asset_type="scene", entities=["абылай хан"]), ["n1"], ["абылай хан"]))
         self.assertFalse(V.informative(cand(chunk_id="n9"), ["n1"], []))                     # промптағы чанк емес
 
+    def test_tag_on_its_own_line_leaves_no_blank_line(self) -> None:
+        f = V.VisualTagFilter()
+        out = f.feed("Мәтін.\n") + f.feed("[[VISUAL:a]]") + f.feed("\nСоңы") + f.finish()
+        self.assertEqual(out, "Мәтін.\nСоңы")
+        g = V.VisualTagFilter()
+        self.assertEqual(g.feed("Кіріспе:\n\n[[VISUAL:a]]\n\nБұл") + g.finish(), "Кіріспе:\n\nБұл")
+
+    def test_prompt_line_context_names_the_period_without_paragraph_numbers(self) -> None:
+        cand = V.VisualCandidate.from_row(dict(
+            row("kazakh7_p017_h01", asset_type="portrait", entities=("әбілқайыр хан",)), book="b",
+            title="Әбілқайыр хан", context="§7–8. XVIII ҒАСЫРДЫҢ БАСЫНДАҒЫ ҚАЗАҚ-ОРЫС ҚАРЫМ-ҚАТЫНАСЫ"))
+        line = cand.prompt_line()
+        self.assertIn('context="XVIII ғасырдың басындағы қазақ-орыс', line)
+        self.assertNotIn("§", line)
+        self.assertLess(len(line) / 2.5, 70)
+
+    def test_reply_prompt_has_no_grade_or_paragraph_references(self) -> None:
+        from app.tutor.prompts import SYSTEM, NodeLine, build_reply_messages
+
+        self.assertIn("10. Сыныпты, параграф (§)", SYSTEM)
+        self.assertIn("жауаптың ең соңына [[VISUAL:<id>]]", SYSTEM)
+        messages = build_reply_messages(
+            scenario="2", style="CLEAR_EXPLAINER", episodic=[], student_text="Әбілқайыр кім?",
+            nodes=[NodeLine("n1", "Әбілқайыр хан", "U", "focal", "Кіші жүз ханы", grade=7, paragraph_no="7–8")],
+            chunks=["[Оқулық: Қазақстан тарихы, 7-сынып | Тақырып: §7–8. XVIII ғасырдың басы | Тармақ: 1. Ант] "
+                    "Әбілқайыр хан 1731 жылы..."],
+        )
+        context = messages[1].content
+        self.assertNotIn("сынып", context)
+        self.assertNotIn("§", context)
+        self.assertIn("[Тақырып: XVIII ғасырдың басы | Тармақ: 1. Ант] Әбілқайыр хан 1731", context)
+
     def test_pick_only_whitelisted_and_at_most_one(self) -> None:
         cands = [V.VisualCandidate.from_row(dict(r, book="b")) for r in ASSETS[:2]]
         self.assertIsNone(V.pick(["fake", "w1"], cands))

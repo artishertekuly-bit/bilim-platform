@@ -290,7 +290,7 @@ export default function TutorPage() {
                 key={line.key}
                 className="max-w-[88%] self-start whitespace-pre-wrap rounded-[16px_16px_16px_4px] border border-bl-line bg-white p-3.5 text-[15px] leading-normal lg:max-w-[78%] lg:bg-bl-bg"
               >
-                {line.text}
+                {line.visuals?.length ? line.text.trimEnd() : line.text}
                 {line.visuals?.length ? <TutorVisualCard visual={line.visuals[0]} /> : null}
               </div>
             ),

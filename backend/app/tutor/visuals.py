@@ -21,6 +21,7 @@ REQUEST_POOL = 4         # оқушы сурет сұрағанда: 4 үміт�
 MAX_SHOWN = 40
 MAX_QUERY_TERMS = 24
 MAX_TITLE_CHARS = 60
+MAX_CONTEXT_CHARS = 50   # байланған чанктың тақырыбы: кім/қай кезең екенін ажыратуға (~10 токен)
 MAX_LINE_ENTITIES = 4
 CLARIFYING_TYPES = ("map", "diagram", "portrait", "artifact", "table")
 INFORMATIVE_TYPES = frozenset({*CLARIFYING_TYPES, "chart"})
@@ -54,9 +55,10 @@ fallback as (
     and not (v.id = any($4::text[]))
 )
 select x.id, x.asset_type, x.title, x.entities, coalesce(t.title, x.book) as book, x.page, x.webp_rel_path,
-       x.width, x.height, x.chunk_id, x.pedagogical_value
+       x.width, x.height, x.chunk_id, x.pedagogical_value, coalesce(m.paragraph_title, x.chapter) as context
 from (select * from hits union all select * from fallback) x
 left join corpus.textbooks t on t.book = x.book
+left join corpus.chunk_meta m on m.chunk_id = x.chunk_id
 order by (x.pedagogical_value = 'essential') desc, x.rank nulls last, x.overlap desc,
          (x.asset_type = any($6::text[])) desc, x.id
 limit $5
@@ -66,6 +68,13 @@ _TAG_PREFIX = "[[VISUAL:"
 _TAG_RE = re.compile(r"\[\[VISUAL:([A-Za-z0-9_.\-]{1,100})\]\]", re.IGNORECASE)
 _TAG_TAIL_RE = re.compile(r"[A-Za-z0-9_.\-]{0,100}\]?")
 _UNSAFE = re.compile(r'["\[\]\r\n]+')
+_PARA_MARK = re.compile(r"§\s*\d+(?:\s*[-–—]\s*\d+)?\.?\s*")   # context-те § нөмірі болмайды (10-ереже)
+
+
+def _sentence_case(text: str) -> str:
+    words = [w if re.fullmatch(r"[IVXLCDM]+[–-]?[IVXLCDM]*", w) else w.lower() for w in text.split()]
+    out = " ".join(words)
+    return out[:1].upper() + out[1:]
 
 
 def _clean(text: Any, limit: int) -> str:
@@ -85,6 +94,7 @@ class VisualCandidate:
     height: int | None = None
     chunk_id: str | None = None
     pedagogical_value: str = "essential"
+    context: str | None = None
 
     @classmethod
     def from_row(cls, row: Any) -> VisualCandidate:
@@ -93,12 +103,17 @@ class VisualCandidate:
             entities=tuple(row["entities"] or ()), book=row["book"], page=row["page"],
             webp_rel_path=str(row["webp_rel_path"]), width=row["width"], height=row["height"],
             chunk_id=row.get("chunk_id"), pedagogical_value=str(row.get("pedagogical_value") or "essential"),
+            context=row.get("context"),
         )
 
     def prompt_line(self) -> str:
         entities = ", ".join(_clean(e, 40) for e in self.entities[:MAX_LINE_ENTITIES])
+        context = _clean(_PARA_MARK.sub("", self.context or ""), MAX_CONTEXT_CHARS)
+        if context.isupper():
+            context = _sentence_case(context)   # «БІРТҰТАС ХАЛЫҚ ЖАСАҒЫ…» → қалыпты жазу (XVIII қалады)
         return (f'[VISUAL_CANDIDATE id={self.id} type={self.asset_type} '
-                f'title="{_clean(self.title, MAX_TITLE_CHARS)}" entities="{entities}"]')
+                f'title="{_clean(self.title, MAX_TITLE_CHARS)}" entities="{entities}"'
+                + (f' context="{context}"' if context else "") + "]")
 
     def meta(self) -> dict[str, Any]:
         """Хабарламаның meta-сына (URL оқу кезінде құрылады: base URL ауысса да ескірмейді)."""
@@ -187,7 +202,7 @@ class VisualTagFilter:
         self.ids: list[str] = []
         self._buf = ""
         self._out: list[str] = []
-        self._strip = False   # белгіден кейінгі бос орын (келесі бөлікте келуі мүмкін) екі еселенбейді
+        self._strip = ""      # белгіден кейін алынатын бос таңбалар (келесі бөлікте келуі мүмкін)
 
     @property
     def text(self) -> str:
@@ -202,6 +217,10 @@ class VisualTagFilter:
         tail = self._out[-1] if self._out else ""
         return not tail or tail[-1].isspace()
 
+    def _ends_with_newline(self) -> bool:
+        tail = self._out[-1] if self._out else ""
+        return not tail or tail[-1] == "\n"
+
     @staticmethod
     def _maybe_tag(s: str) -> bool:
         upper = s.upper()
@@ -214,10 +233,10 @@ class VisualTagFilter:
         emitted: list[str] = []
         while self._buf:
             if self._strip:
-                self._buf = self._buf.lstrip(" \t")
+                self._buf = self._buf.lstrip(self._strip)
                 if not self._buf:
                     break
-                self._strip = False
+                self._strip = ""
             i = self._buf.find("[")
             if i < 0:
                 emitted.append(self._emit(self._buf))
@@ -229,7 +248,8 @@ class VisualTagFilter:
             if match:
                 self.ids.append(match.group(1))
                 self._buf = rest[match.end():]
-                self._strip = self._ends_with_space()
+                # Белгі өз жолында тұрса — жолымен бірге алынады (артық бос жол қалмайды); сөз арасында — бір бос орын.
+                self._strip = " \t\r\n" if self._ends_with_newline() else (" \t" if self._ends_with_space() else "")
                 continue
             if self._maybe_tag(rest):
                 self._buf = rest

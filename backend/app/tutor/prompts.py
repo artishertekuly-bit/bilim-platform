@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -15,7 +16,7 @@ from ..i18n_messages import register
 from ..lang import LANG_ENGLISH, normalize_lang
 from ..llm_gateway import Message, PromptRef, wrap_untrusted
 
-REPLY_PROMPT_REF = PromptRef("tutor.reply", "2026-12-02.1")
+REPLY_PROMPT_REF = PromptRef("tutor.reply", "2026-12-02.2")
 # D93: the tutor serves every subject in the corpus; a question the corpus cannot answer gets this sentence.
 NOT_IN_DATABASE = "Бұл сұрақ бойынша платформаның дерекқорында мәлімет жоқ"
 # D103: сол сөйлем оқушының тілінде (жауап тек сол тілде жазылады).
@@ -81,8 +82,9 @@ _RULES = f"""Сен — «Sana» платформасындағы AI-тьюто�
 6. Сұрақтың жауабы <textbook> пен <nodes> ішінде мүлде болмаса (дерекқорда жоқ пән не тақырып), өз біліміңнен жауап берме: «{NOT_IN_DATABASE}» деп ашық айт та, басқа сұрақ қоюын сұра.
 7. Тест, бақылау не үй тапсырмасының жауаптарын дайын күйде тізіп жазба. <textbook> ішіндегі тапсырма мен тест сұрақтарын өзің шешіп берме: оқушымен бірге ойланып, жетелеуші сұрақ қой.
 8. <nodes> ішіндегі код оқушының сол тақырыпты қаншалық білетінін көрсетеді: U — әлі танымайды, M.00–M.30 — жаңа танысты, GAP — білімінде бос орын бар, MISC — қате түсінігі бар. Жаңа тақырыпты қарапайым түсіндір, білетінін қайталама, қате түсінікті сыпайы түзет.
-9. [VISUAL_CANDIDATE …] жолдары берілсе: үміткер ұғымды тікелей түсіндірсе ғана (карта, сызба, портрет, жәдігер, кесте) жауапқа [[VISUAL:<id>]] белгісін ең көбі БІР рет қос (3-ереженің жалғыз ерекшелігі).
-   Сәйкес үміткер болмаса, сурет қоспа. Суретте не барын сипаттама: тек <textbook>, title мен entities ішіндегі дерек."""
+9. [VISUAL_CANDIDATE …] жолдары берілсе: үміткер ұғымды тікелей түсіндірсе ғана (карта, сызба, портрет, жәдігер, кесте) жауаптың ең соңына [[VISUAL:<id>]] белгісін БІР рет қос (3-ереженің жалғыз ерекшелігі). Сәйкес үміткер болмаса, сурет қоспа.
+   Суретті «міне, суреті» деп хабарлама және сипаттама: оқушы оны жауаптың астынан өзі көреді. Суреттегі кім не не екенін title, context пен <textbook> бойынша нақты ата (мысалы, қай ғасырдағы қай хан).
+10. Сыныпты, параграф (§) не бет нөмірін, оқулықтың не тақырыптың атауын атама («6-сыныпта», «оқулықта айтылғандай» деме): тек деректің өзін айт."""
 
 
 def _table(title: str, rows: dict[str, str]) -> str:
@@ -236,11 +238,27 @@ def _node_block(nodes: Sequence[NodeLine]) -> str:
             candidates += 1
             if candidates > MAX_CANDIDATE_LINES:
                 continue
-        where = f" [{n.grade}-сынып §{n.paragraph_no}]" if n.grade and n.paragraph_no else ""
+        # Сынып пен § модельге берілмейді (10-ереже): жауапта «6-сыныпта» деген сілтеме шықпауы үшін.
         prereq = f" prereq:{','.join(n.prerequisites)}" if main and n.prerequisites else ""
         desc = " ".join(n.description.split())[:MAX_DESCRIPTION_CHARS] if main else ""
-        lines.append(f"{n.alias} {n.role.upper()} {n.name}{where} <{n.code}>{prereq}" + (f" — {desc}" if desc else ""))
+        lines.append(f"{n.alias} {n.role.upper()} {n.name} <{n.code}>{prereq}" + (f" — {desc}" if desc else ""))
     return "\n".join(lines) or "(жоқ)"
+
+
+_SOURCE_BOOK = re.compile(r"Оқулық:\s*[^|\]]*(?:\|\s*|$)")
+_SOURCE_PARA = re.compile(r"§\s*\d+(?:\s*[-–—]\s*\d+)?\.?\s*")
+_EMPTY_FIELD = re.compile(r"\b(?:Тақырып|Тармақ):\s*(?:\||$)\s*")
+
+
+def strip_source(chunk: str) -> str:
+    """Чанк басындағы «[Оқулық: …, 7-сынып | Тақырып: §3-4. …]» ішінен кітап, сынып пен § алынады; тақырып сөздері
+    (кезең, оқиға) контекст ретінде қалады. Модель сынып пен параграфқа сілтеме жасамайды (10-ереже)."""
+    text = chunk.strip()
+    if not text.startswith("["):
+        return text
+    head, sep, rest = text.partition("]")
+    head = _EMPTY_FIELD.sub("", _SOURCE_PARA.sub("", _SOURCE_BOOK.sub("", head))).rstrip(" |")
+    return (head + sep + rest) if head.strip("[ ") else rest.lstrip()
 
 
 def _clip(text: str, limit: int, *, tail: bool) -> str:
@@ -280,7 +298,7 @@ def build_reply_messages(
         # Сервис бұл жерге чанк бермейді; бұл — екінші қорғаныс қабаты.
         nodes, textbook = (), NO_TEXTBOOK_TEXT
     else:
-        textbook = "\n\n---\n\n".join(chunk.strip()[:MAX_CHUNK_CHARS] for chunk in chunks if chunk.strip())
+        textbook = "\n\n---\n\n".join(strip_source(chunk)[:MAX_CHUNK_CHARS] for chunk in chunks if chunk.strip())
         textbook = textbook or f"(дерекқордан бұл сұраққа үзінді табылмады: «{NOT_IN_DATABASE}» деп айт)"
 
     context = [f"<route>scenario={scenario}; style={style}</route>"]
