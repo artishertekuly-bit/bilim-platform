@@ -221,6 +221,31 @@ class RuntimeUnitTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(tail.feed("Соңы [[VISUAL:kz"), "Соңы ")
         self.assertEqual(tail.finish(), "")          # аяқталмаған белгі клиентке шықпайды
 
+    def test_visual_request_detection(self) -> None:
+        for text in ("Картасын көрсетші", "Абылайдың суреті бар ма?", "Покажи карту", "Есть картинка?",
+                     "Show me a map", "any pictures?"):
+            self.assertTrue(V.wants_visual(text), text)
+        for text in ("Абылай хан кім?", "Шайқасты суреттеп берші", "Тарих қалай басталды?"):
+            self.assertFalse(V.wants_visual(text), text)
+
+    def test_pacing_counter(self) -> None:
+        self.assertEqual([V.pace_allows(s) for s in (None, 0, 1, 2, 5)], [True, False, False, True, True])
+        self.assertEqual([V.next_since(None, False), V.next_since(None, True), V.next_since(0, False),
+                          V.next_since(3, True)], [None, 0, 1, 0])
+
+    def test_informative_check(self) -> None:
+        def cand(**kw: Any) -> V.VisualCandidate:
+            base = dict(row("c", chunk_id="n1", entities=("басқа",)), book="b", title="Т")
+            base.update(kw)
+            return V.VisualCandidate.from_row(base)
+
+        self.assertTrue(V.informative(cand(), ["n1"], []))                                   # байланған essential карта
+        self.assertFalse(V.informative(cand(pedagogical_value="supporting"), ["n1"], []))
+        self.assertTrue(V.informative(cand(asset_type="portrait", pedagogical_value="supporting", chunk_id=None,
+                                           entities=["абылай хан"]), [], ["абылай хан"]))    # оқушы атаған
+        self.assertFalse(V.informative(cand(asset_type="scene", entities=["абылай хан"]), ["n1"], ["абылай хан"]))
+        self.assertFalse(V.informative(cand(chunk_id="n9"), ["n1"], []))                     # промптағы чанк емес
+
     def test_pick_only_whitelisted_and_at_most_one(self) -> None:
         cands = [V.VisualCandidate.from_row(dict(r, book="b")) for r in ASSETS[:2]]
         self.assertIsNone(V.pick(["fake", "w1"], cands))
@@ -270,16 +295,67 @@ class ServiceVisualTests(unittest.IsolatedAsyncioTestCase):
         env.start()
         self.addCleanup(env.stop)
 
-    async def send(self, pieces: list[str]) -> tuple[list[tuple[str, dict]], FakeGateway]:
+    async def send(self, pieces: list[str], text: str = "Қазақ хандығы туралы айтшы"
+                   ) -> tuple[list[tuple[str, dict]], FakeGateway]:
         gw = FakeGateway(tags(), pieces)
         svc = TutorService(self.db, gateway=gw, clock=lambda: NOW, visuals=V.VisualFinder(self.rag))  # type: ignore
-        req = SendMessageRequest(client_request_id=uuid.uuid4(), text="Қазақ хандығы туралы айтшы")
+        req = SendMessageRequest(client_request_id=uuid.uuid4(), text=text)
         events = await collect(await svc.send(STUDENT, self.conv, req))
         await svc.close()
         return events, gw
 
     def last_reply(self) -> dict[str, Any]:
         return [m for m in self.db.messages if m["role"] == "tutor"][-1]
+
+    def state(self) -> dict[str, Any]:
+        return json.loads(self.db.conversations[self.conv]["state"])
+
+    def set_state(self, **kw: Any) -> None:
+        self.db.conversations[self.conv]["state"] = json.dumps({**self.state(), **kw})
+
+    @staticmethod
+    def prompt(gw: FakeGateway) -> str:
+        return "\n".join(m.content for m in gw.reply_messages)
+
+    async def test_pacing_skips_the_two_replies_after_a_visual(self) -> None:
+        # 70/30 (мәнерлердегідей): сурет шыққан соң 2 жауапта үміткер мүлде берілмейді, сұрау да жіберілмейді.
+        await self.send(["Карта [[VISUAL:kz1]]."])
+        self.assertEqual(self.state()["since_visual"], 0)
+        calls = len(self.rag.calls)
+        for expected in (1, 2):
+            events, gw = await self.send(["Жалғасы [[VISUAL:kz3]]."])
+            self.assertEqual(len(self.rag.calls), calls)
+            self.assertNotIn("[VISUAL_CANDIDATE id=", self.prompt(gw))
+            self.assertEqual(events[-1][1]["visuals"], [])
+            self.assertTrue(json.loads(self.last_reply()["meta"])["visual_paced"])
+            self.assertEqual(self.state()["since_visual"], expected)
+        events, _ = await self.send(["Тағы [[VISUAL:kz3]]."])
+        self.assertEqual(len(self.rag.calls), calls + 1)
+        self.assertEqual([v["id"] for v in events[-1][1]["visuals"]], ["kz3"])
+        self.assertEqual(self.state()["since_visual"], 0)
+
+    async def test_request_bypasses_pacing_but_only_with_informative_visuals(self) -> None:
+        # Оқушы суретті өзі сұрады: ырғақ шетке қойылады, бірақ алдымен сурет нақты дерек бере ме тексеріледі.
+        self.rag.assets = [*ASSETS, row("sc1", asset_type="scene")]           # сахна — безендіру, өтпейді
+        await self.send(["Карта [[VISUAL:kz1]]."])
+        events, gw = await self.send(["Міне [[VISUAL:kz3]]."], text="Қазақ хандығының картасын көрсетші")
+        self.assertEqual(self.rag.calls[-1][4], V.REQUEST_POOL)
+        prompt = self.prompt(gw)
+        self.assertIn(V.REQUEST_NOTE, prompt)
+        self.assertNotIn("id=sc1 ", prompt)
+        self.assertLessEqual(prompt.count("[VISUAL_CANDIDATE id="), 2)
+        self.assertEqual([v["id"] for v in events[-1][1]["visuals"]], ["kz3"])
+        self.assertTrue(json.loads(self.last_reply()["meta"])["visual_request"])
+        self.assertEqual(self.state()["since_visual"], 0)
+
+    async def test_request_without_informative_visual_says_so(self) -> None:
+        self.rag.assets = [row("s1", asset_type="scene"), row("p1", asset_type="photo"),
+                           row("m1", value="supporting", entities=("басқа",))]  # байланған, бірақ supporting әрі аталмаған
+        events, gw = await self.send(["Сурет [[VISUAL:m1]] жоқ."], text="Суреті бар ма?")
+        prompt = self.prompt(gw)
+        self.assertIn(V.NO_VISUAL_NOTE, prompt)
+        self.assertNotIn("[VISUAL_CANDIDATE id=", prompt)
+        self.assertEqual(events[-1][1]["visuals"], [])                        # m1 тізімде жоқ — өшеді
 
     async def test_one_valid_visual_then_session_dedup(self) -> None:
         events, gw = await self.send(["Міне карта ", "[[VISUAL:kz1]]", " және [[VISUAL:kz3]]", " соңы."])
@@ -301,6 +377,7 @@ class ServiceVisualTests(unittest.IsolatedAsyncioTestCase):
         meta = json.loads(self.last_reply()["meta"])
         self.assertEqual((meta["visual_candidates"], meta["visuals"][0]["id"]), (["kz1", "kz3"], "kz1"))
 
+        self.set_state(since_visual=2)                                        # ырғақ: 2 жауап өтті
         events, gw = await self.send(["Тағы бір сурет [[VISUAL:kz1]] бар."])
         self.assertEqual(self.rag.calls[-1][3], ["kz1"])                      # көрсетілгені шығарылады
         prompt = "\n".join(m.content for m in gw.reply_messages)

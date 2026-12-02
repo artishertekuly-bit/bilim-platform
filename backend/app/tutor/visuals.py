@@ -17,11 +17,26 @@ from typing import Any
 from ..visual_assets import SUBJECT_BY_SLUG, asset_url, normalize
 
 MAX_CANDIDATES = 2
+REQUEST_POOL = 4         # оқушы сурет сұрағанда: 4 үміткер оқылып, нақты дерек беретіндері ғана қалады
 MAX_SHOWN = 40
 MAX_QUERY_TERMS = 24
 MAX_TITLE_CHARS = 60
 MAX_LINE_ENTITIES = 4
 CLARIFYING_TYPES = ("map", "diagram", "portrait", "artifact", "table")
+INFORMATIVE_TYPES = frozenset({*CLARIFYING_TYPES, "chart"})
+# Ырғақ (70/30, мәнерлердегідей): сурет шыққан соң келесі 2 жауапта үміткер берілмейді → әр 3 жауаптың ≤ 1-і.
+VISUAL_GAP = 2
+
+# Оқушы суретті өзі сұрады ма (kk/ru/en). «суреттеп бер» (сипатта) — сұрау емес.
+_VISUAL_REQUEST_RE = re.compile(
+    r"сурет(?!те[пуйгн])|карт[аыуе]|фото|портрет|схема|сызба|кесте|диаграмма|иллюстрац|картин|изображ"
+    r"|\b(?:pictures?|images?|photos?|maps?|diagrams?|illustrations?|portraits?)\b",
+    re.IGNORECASE,
+)
+REQUEST_NOTE = ("Оқушы сурет сұрады: төмендегі [VISUAL_CANDIDATE] тізімінен сұраққа нақты дерек беретінін "
+                "[[VISUAL:<id>]] белгісімен қос.")
+NO_VISUAL_NOTE = ("Оқушы сурет сұрады, бірақ дерекқорда бұл сұраққа нақты мәлімет беретін сурет жоқ: мұны қысқа "
+                  "әрі ашық айт, суретті ойдан сипаттама.")
 
 VISUAL_SUBJECTS = "/* tutor:visual_subjects */ select id::text as id, slug from corpus.subjects"
 
@@ -39,7 +54,7 @@ fallback as (
     and not (v.id = any($4::text[]))
 )
 select x.id, x.asset_type, x.title, x.entities, coalesce(t.title, x.book) as book, x.page, x.webp_rel_path,
-       x.width, x.height
+       x.width, x.height, x.chunk_id, x.pedagogical_value
 from (select * from hits union all select * from fallback) x
 left join corpus.textbooks t on t.book = x.book
 order by (x.pedagogical_value = 'essential') desc, x.rank nulls last, x.overlap desc,
@@ -68,6 +83,8 @@ class VisualCandidate:
     webp_rel_path: str
     width: int | None = None
     height: int | None = None
+    chunk_id: str | None = None
+    pedagogical_value: str = "essential"
 
     @classmethod
     def from_row(cls, row: Any) -> VisualCandidate:
@@ -75,6 +92,7 @@ class VisualCandidate:
             id=str(row["id"]), asset_type=str(row["asset_type"]), title=str(row["title"]),
             entities=tuple(row["entities"] or ()), book=row["book"], page=row["page"],
             webp_rel_path=str(row["webp_rel_path"]), width=row["width"], height=row["height"],
+            chunk_id=row.get("chunk_id"), pedagogical_value=str(row.get("pedagogical_value") or "essential"),
         )
 
     def prompt_line(self) -> str:
@@ -113,6 +131,38 @@ def query_terms(keywords: Iterable[str], text: str) -> list[str]:
         if len(term) >= 4 and term not in out:
             out.append(term)
     return out[:MAX_QUERY_TERMS]
+
+
+def wants_visual(*texts: str) -> bool:
+    return any(_VISUAL_REQUEST_RE.search(t or "") for t in texts)
+
+
+def since_visual(state: dict[str, Any]) -> int | None:
+    """Соңғы суреттен бері өткен жауап саны; сурет әлі болмаса — None."""
+    value = state.get("since_visual")
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def pace_allows(since: int | None) -> bool:
+    return since is None or since >= VISUAL_GAP
+
+
+def next_since(since: int | None, shown: bool) -> int | None:
+    if shown:
+        return 0
+    return None if since is None else min(since + 1, 99)
+
+
+def informative(candidate: VisualCandidate, prompt_chunk_ids: Iterable[str], terms: Sequence[str]) -> bool:
+    """Оқушы сурет сұрағандағы алғашқы тексеріс ($0): сурет сұраққа нақты дерек бере ме.
+    Түрі мазмұнды (карта, сызба, кесте, диаграмма, портрет, жәдігер) және не оқушы атаған нәрсенің суреті
+    (entity/title сұрауда бар), не промптағы чанкқа байланған `essential` сурет. Сахна мен фото — безендіру."""
+    if candidate.asset_type not in INFORMATIVE_TYPES:
+        return False
+    words = set(terms)
+    named = normalize(candidate.title) in words or any(e in words for e in candidate.entities)
+    linked = candidate.chunk_id is not None and candidate.chunk_id in set(prompt_chunk_ids)
+    return named or (linked and candidate.pedagogical_value == "essential")
 
 
 def shown_ids(state: dict[str, Any]) -> list[str]:
@@ -211,15 +261,18 @@ class VisualFinder:
         return self._keys.get(str(subject_id))
 
     async def find(
-        self, subject_id: str | None, chunk_ids: Sequence[str], terms: Sequence[str], shown: Sequence[str]
+        self, subject_id: str | None, chunk_ids: Sequence[str], terms: Sequence[str], shown: Sequence[str],
+        *, pool: int | None = None,
     ) -> list[VisualCandidate]:
-        if not self._limit or not (chunk_ids or terms):
+        """`pool` — сүзгіге дейін оқылатын үміткер (≤ REQUEST_POOL); әдепкіде ≤ 2, шақырушы соңында 2-ге қысқартады."""
+        limit = self._limit if pool is None else max(self._limit, min(pool, REQUEST_POOL))
+        if not limit or not (chunk_ids or terms):
             return []
         key = await self.subject_key(subject_id)
         if key is None:
             return []
         rows = await self._rag.fetch(
-            VISUAL_CANDIDATES, key, list(chunk_ids), list(terms)[:MAX_QUERY_TERMS], list(shown), self._limit,
+            VISUAL_CANDIDATES, key, list(chunk_ids), list(terms)[:MAX_QUERY_TERMS], list(shown), limit,
             list(CLARIFYING_TYPES),
         )
-        return [VisualCandidate.from_row(r) for r in rows][: self._limit]
+        return [VisualCandidate.from_row(r) for r in rows][:limit]

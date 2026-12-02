@@ -701,7 +701,12 @@ class TutorService:
         # 3-қадам: контекст. 1-қадамның кілт сөздері — сүзгі емес, басымдық (D87).
         chunks: list[str] = []
         shown_visuals = V.shown_ids(state)
+        since_visual = V.since_visual(state)
+        # Оқушы суретті өзі сұраса, ырғақ (70/30) шетке қойылады, бірақ алдымен сурет нақты дерек бере ме тексеріледі.
+        visual_request = self._visuals is not None and V.wants_visual(text, search)
+        visual_paced = not visual_request and not V.pace_allows(since_visual)
         visual_candidates: list[V.VisualCandidate] = []
+        visual_notes: list[str] = []
         if plan.scenario not in NO_TEXTBOOK_SCENARIOS:
             terms = R.keyword_terms(parsed.hl_keywords, parsed.ll_keywords)
             # Аты аталған ұғымдар мен алдыңғы фокустың чанктары да кілт сөз бойынша таңдалады (D87).
@@ -713,20 +718,26 @@ class TutorService:
                 )
             chunk_rows = R.compose_chunk_rows(node_chunk_rows, cdata.chunks, terms)
             chunks = [content for _, content in chunk_rows]
-            if self._visuals is not None and chunks:
+            if self._visuals is not None and chunks and not visual_paced:
                 # Промптағы чанктар бірінші, қалған табылғандары кейін (сурет рейтингі осы ретпен).
+                prompt_ids = [cid for cid, _ in chunk_rows]
                 chunk_ids = list(dict.fromkeys(
-                    [cid for cid, _ in chunk_rows] + [r[0] for r in node_chunk_rows] + [c[0] for c in cdata.chunks]
+                    prompt_ids + [r[0] for r in node_chunk_rows] + [c[0] for c in cdata.chunks]
                 ))
+                vterms = V.query_terms([t for t, _ in terms], search)
                 visual_candidates = await self._find_visuals(
-                    subject_id, chunk_ids, V.query_terms([t for t, _ in terms], search), shown_visuals
+                    subject_id, chunk_ids, vterms, shown_visuals, pool=V.REQUEST_POOL if visual_request else None
                 )
+                if visual_request:
+                    visual_candidates = [c for c in visual_candidates if V.informative(c, prompt_ids, vterms)]
+                    visual_notes = [V.REQUEST_NOTE if visual_candidates else V.NO_VISUAL_NOTE]
+                visual_candidates = visual_candidates[: V.MAX_CANDIDATES]
 
         # 4-қадам: жауап ағыны. Жеңіл сценарийлер — арзан модель (D88).
         variant = reply_variant(plan.scenario)
         messages = build_reply_messages(
             scenario=plan.scenario, style=plan.style, nodes=plan.nodes, chunks=chunks, episodic=episodic,
-            student_text=text, digest=plan.digest, notes=plan.notes, lang=turn.lang,
+            student_text=text, digest=plan.digest, notes=[*plan.notes, *visual_notes], lang=turn.lang,
             visuals=[c.prompt_line() for c in visual_candidates],
         )
         tag_filter = V.VisualTagFilter()   # [[VISUAL:…]] клиентке де, сақталатын мәтінге де бармайды
@@ -755,6 +766,9 @@ class TutorService:
         next_state["candidates"] = ordered
         if visual is not None or shown_visuals:
             next_state["shown_visuals"] = V.remember(shown_visuals, visual.id) if visual else shown_visuals
+        since_next = V.next_since(since_visual, visual is not None)
+        if since_next is not None:
+            next_state["since_visual"] = since_next
         visual_meta = [visual.meta()] if visual is not None else []
         suggestions = suggestions_for(plan.scenario, turn.lang)
         rows, report = self._compute_updates(tags, plan, graph.states, now)
@@ -772,6 +786,10 @@ class TutorService:
         if visual_candidates:  # D105
             meta["visual_candidates"] = [c.id for c in visual_candidates]
             meta["visuals"] = visual_meta
+        if visual_request:
+            meta["visual_request"] = True
+        elif visual_paced:
+            meta["visual_paced"] = True
         async with self._pool.acquire() as conn:
             ok = await self._finalize(conn, turn, rows, next_state, reply_text, meta, now.date(), usage.tokens)
         usage.recorded = True
@@ -781,12 +799,13 @@ class TutorService:
                                   "visuals": V.visuals_from_meta(visual_meta)}))
 
     async def _find_visuals(
-        self, subject_id: str | None, chunk_ids: list[str], terms: list[str], shown: list[str]
+        self, subject_id: str | None, chunk_ids: list[str], terms: list[str], shown: list[str],
+        *, pool: int | None = None,
     ) -> list[V.VisualCandidate]:
         """Сурет — қосымша: кесте жоқ не база баяу болса да, жауап суретсіз жалғасады."""
         assert self._visuals is not None
         try:
-            return await self._visuals.find(subject_id, chunk_ids, terms, shown)
+            return await self._visuals.find(subject_id, chunk_ids, terms, shown, pool=pool)
         except Exception as exc:  # noqa: BLE001
             logger.warning("tutor visual lookup failed: %s", type(exc).__name__)
             return []
