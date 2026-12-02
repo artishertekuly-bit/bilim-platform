@@ -15,6 +15,8 @@ from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 
+from .aliases import is_generic_name
+
 LEARNABLE_TYPES = frozenset({
     "concept", "term", "person", "organization", "historical_event", "period", "location", "artifact",
     "definition", "rule", "law", "document", "algorithm", "title", "institution", "program", "material",
@@ -107,6 +109,7 @@ def build_drafts(entities: Iterable[Entity], positions: Mapping[str, ChunkPositi
         learnable = (
             any((e.entity_type or "") in LEARNABLE_TYPES for e in members)
             and not is_date_like(rep.name)
+            and not is_generic_name(rep.name)   # D105: «Тарих», «Хан», «Сурет» — оқушы ағашының түйіні емес
             and home is not None
             and len(key) >= 2
         )

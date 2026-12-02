@@ -48,6 +48,12 @@ TITLE_WORDS = ("хан", "сұлтан", "батыр", "би")
 SPLIT_TITLES = ("хан",)          # бір сөзді атаудан бөлінетін атақ (қысқа «би» бөлінбейді: «араби» т.б.)
 
 
+def is_generic_name(name: str) -> bool:
+    """Бір сөзді жалпы атау («Тарих», «Хан», «Сурет»): оқу түйіні бола алмайды (nodes.build_drafts, tree_audit)."""
+    words = tokens(name)
+    return len(words) == 1 and words[0] in GENERIC_WORDS
+
+
 def alias_variants(words: tuple[str, ...]) -> list[tuple[str, ...]]:
     out = [words]
     if len(words) == 2 and words[1] in TITLE_WORDS:
