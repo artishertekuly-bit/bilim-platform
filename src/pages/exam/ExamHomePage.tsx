@@ -107,9 +107,7 @@ export default function ExamHomePage() {
         <div className="flex flex-col gap-[22px] lg:flex-row lg:flex-wrap lg:items-end lg:justify-between lg:gap-6">
           <div className="flex min-w-0 flex-col gap-1">
             <h1 className="m-0 text-[28px] font-bold leading-[1.15] tracking-[-0.02em]">{t('nav.exam')}</h1>
-            {mixedMode ? (
-              <p className="m-0 flex min-h-8 items-center text-[15px] text-bl-ink2">{t('exam.mixed.sub')}</p>
-            ) : (
+            {mixedMode ? null : (
               <Link
                 to="/exam/picker"
                 aria-label={chosen ? t('exam.changeScope', { scope: scopeLabel }) : t('exam.pickScope')}
@@ -168,10 +166,7 @@ export default function ExamHomePage() {
 
         {mixedMode ? (
           <section className="flex flex-col gap-2.5 lg:max-w-[560px]">
-            <div className="flex flex-col gap-0.5">
-              <h2 className="m-0 text-xl font-bold tracking-[-0.01em]">{t('exam.mixed.title')}</h2>
-              <p className="m-0 text-sm text-bl-ink2">{t('exam.mixed.hint')}</p>
-            </div>
+            <h2 className="m-0 text-xl font-bold tracking-[-0.01em]">{t('exam.mixed.title')}</h2>
             <MixedTestPanel />
           </section>
         ) : chosen ? (

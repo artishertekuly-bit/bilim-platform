@@ -1,5 +1,5 @@
-// «Пән бойынша тест» (D97): пән + қалауынша тақырып + 10 / 20 / 40 / 50 сұрақ → тест бірден басталады.
-// Сұрақтар тек дайын банктен алынады (60% тест, 40% аралас тапсырма); басқа формат жетпесе, орнын тест толтырады.
+// «Пән бойынша тест» (D97): пән + қалауынша тақырып + 10 / 20 / 40 / 50 сұрақ.
+// 2026-12-02: «Құрамы: 12 тест · 8 аралас тапсырма» жазуы алынды — платформа генерация ретінде таныстырылады.
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -7,14 +7,7 @@ import { useNavigate } from 'react-router-dom';
 import { Banner, Button, ErrorNote, LoadingBlock, Section, TextInput } from '@/components/bl/ui';
 import { useT } from '@/i18n';
 import { MAX_TOPIC_CHARS } from '@/lib/exam-selection';
-import {
-  ExaminerApiError,
-  MIXED_COUNTS,
-  type MixedCount,
-  mixSummary,
-  mixTarget,
-  useExaminerApi,
-} from '@/lib/examiner-api';
+import { ExaminerApiError, MIXED_COUNTS, type MixedCount, useExaminerApi } from '@/lib/examiner-api';
 import { cn } from '@/lib/utils';
 
 function RadioDot({ on }: { on: boolean }) {
@@ -41,10 +34,7 @@ export default function MixedTestPanel() {
     if (list?.length && (!subjectId || !list.some((s) => s.subject_id === subjectId))) setSubjectId(list[0].subject_id);
   }, [subjects.data, subjectId]);
 
-  const subject = subjects.data?.find((s) => s.subject_id === subjectId) ?? null;
   const clean = topic.trim().replace(/\s+/g, ' ');
-  // Басқа формат банкте жоқ болса (мысалы, «Дүниежүзі тарихы»), тест түгел тест сұрақтарынан құрылады.
-  const expected = subject && subject.other === 0 ? { mcq: count, other: 0 } : mixTarget(count);
 
   const start = useMutation({
     mutationFn: () => api.startMixed(subjectId as string, count, clean),
@@ -140,10 +130,6 @@ export default function MixedTestPanel() {
             );
           })}
         </div>
-        <p className="m-0 text-sm leading-[1.4] text-bl-ink2" aria-live="polite">
-          {t('exam.mixed.composition', { mix: mixSummary(expected) })}
-          {expected.other === 0 ? t('exam.mixed.onlyMcq') : t('exam.mixed.random')}
-        </p>
       </Section>
 
       {error ? <Banner tone="warn">{error}</Banner> : null}

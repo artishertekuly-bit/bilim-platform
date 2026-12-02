@@ -26,12 +26,7 @@ export interface MixedSubject { subject_id: string; title: string; mcq: number; 
 /** Аралас тесттің нақты құрамы: банкте басқа формат жетпесе, орнын тест сұрақтары толтырады. */
 export interface Mix { requested: number; mcq: number; other: number; topic?: string | null }
 
-/** «12 тест · 8 аралас тапсырма» — 60/40 межесі: 10 → 6 + 4, 20 → 12 + 8, 40 → 24 + 16, 50 → 30 + 20. */
-export function mixTarget(count: number): Mix {
-  const mcq = Math.floor((count * 3) / 5);
-  return { requested: count, mcq, other: count - mcq };
-}
-
+/** «12 тест · 8 аралас тапсырма» — сессия мен нәтиже бетінде нақты құрамы. */
 export function mixSummary(mix: Pick<Mix, 'mcq' | 'other'>): string {
   return mix.other > 0 ? tr('exam.mix.both', { mcq: mix.mcq, other: mix.other }) : tr('exam.mix.mcq', { mcq: mix.mcq });
 }
