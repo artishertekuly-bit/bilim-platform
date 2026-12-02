@@ -1,0 +1,22 @@
+# D105: Tutor textbook visuals. Separate from Dokploy's generated bilim-backend-r9orby.yml (do not merge).
+http:
+  routers:
+    bilim-visuals-websecure:
+      rule: Host(`bilim-backend.duckdns.org`) && PathPrefix(`/visuals/`)
+      service: bilim-visuals-service
+      middlewares:
+        - bilim-visuals-strip
+      entryPoints:
+        - websecure
+      tls:
+        certResolver: letsencrypt
+  middlewares:
+    bilim-visuals-strip:
+      stripPrefix:
+        prefixes:
+          - /visuals
+  services:
+    bilim-visuals-service:
+      loadBalancer:
+        servers:
+          - url: http://bilim-visuals:80
