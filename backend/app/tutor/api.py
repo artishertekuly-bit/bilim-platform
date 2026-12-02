@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, FastAPI, Header, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from .. import rag_db
-from ..visual_assets import mount_static
+from ..visual_assets import assets_configured, mount_static
 from ..dependencies.auth import get_current_user_with_role
 from ..i18n_messages import localize_body
 from ..lang import Lang, lang_of, request_lang
@@ -59,7 +59,7 @@ async def get_service() -> TutorService:
 
 
 def visuals_enabled() -> bool:
-    return os.getenv("TUTOR_VISUALS", "1").strip() != "0"
+    return os.getenv("TUTOR_VISUALS", "1").strip() != "0" and assets_configured()
 
 
 async def warm_service() -> None:

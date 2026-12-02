@@ -221,6 +221,20 @@ class RuntimeUnitTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(tail.feed("Соңы [[VISUAL:kz"), "Соңы ")
         self.assertEqual(tail.finish(), "")          # аяқталмаған белгі клиентке шықпайды
 
+    def test_visuals_enabled_only_when_assets_are_served(self) -> None:
+        from app.tutor import api as tutor_api
+
+        with tempfile.TemporaryDirectory() as folder:
+            cases = [
+                ({"VISUAL_ASSETS_DIR": "", "VISUAL_ASSETS_BASE_URL": ""}, False),          # прод: 404 карточка болмасын
+                ({"VISUAL_ASSETS_DIR": folder, "VISUAL_ASSETS_BASE_URL": ""}, True),
+                ({"VISUAL_ASSETS_DIR": "", "VISUAL_ASSETS_BASE_URL": "https://cdn.example.test/v"}, True),
+                ({"VISUAL_ASSETS_DIR": folder, "VISUAL_ASSETS_BASE_URL": "", "TUTOR_VISUALS": "0"}, False),
+            ]
+            for env, expected in cases:
+                with mock.patch.dict(os.environ, {"TUTOR_VISUALS": "1", **env}):
+                    self.assertEqual(tutor_api.visuals_enabled(), expected, env)
+
     def test_visual_request_detection(self) -> None:
         for text in ("Картасын көрсетші", "Абылайдың суреті бар ма?", "Покажи карту", "Есть картинка?",
                      "Show me a map", "any pictures?"):

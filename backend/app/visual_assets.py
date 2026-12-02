@@ -50,6 +50,15 @@ def base_url() -> str:
     return (os.getenv(BASE_URL_ENV, "").strip() or DEFAULT_BASE_URL).rstrip("/")
 
 
+def assets_configured() -> bool:
+    """Суреттер шынымен беріле ме: толық https base URL (Nginx/CDN) не бар `VISUAL_ASSETS_DIR`.
+    Берілмесе, Tutor сурет ұсынбайды (клиентте 404 карточка болмауы үшін)."""
+    if re.match(r"https?://", base_url()):
+        return True
+    directory = os.getenv(DIR_ENV, "").strip()
+    return bool(directory) and Path(directory).is_dir()
+
+
 def asset_url(rel_path: str) -> str:
     return f"{base_url()}/{quote(rel_path.lstrip('/'))}"
 
