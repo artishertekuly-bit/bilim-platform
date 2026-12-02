@@ -341,18 +341,30 @@ def compose_chunks(
     """Жауап контексі (≤ limit). Кілт сөз сәйкескен түйін чанктары бірінші; ондай чанк болмаса — таза
     векторлық реттілік, түйін чанктары тек бос орынды толтырады. Векторлық чанктар да кілт сөзбен қайта реттеледі.
     `max_chars` берілсе, әр чанктан тек кілт сөзі бар бөлігі алынады."""
+    return [text for _, text in compose_chunk_rows(node_rows, vector_rows, terms, limit=limit, max_chars=max_chars)]
+
+
+def compose_chunk_rows(
+    node_rows: Sequence[tuple[str, str, int]],
+    vector_rows: Sequence[tuple[str, str]],
+    terms: Sequence[tuple[str, int]],
+    *,
+    limit: int = MAX_CHUNKS,
+    max_chars: int | None = CHUNK_EXCERPT_CHARS,
+) -> list[tuple[str, str]]:
+    """compose_chunks-тың өзі, бірақ (chunk_id, мәтін): сурет үміткерлері чанк id-і бойынша ізделеді (D105)."""
     ranked_vector = sorted(vector_rows, key=lambda row: -keyword_score(row[1], terms))  # тұрақты сұрыптау
     boosted = [(cid, content) for cid, content, score in node_rows if score > 0]
     rest = [(cid, content) for cid, content, score in node_rows if score <= 0]
     groups = [boosted, ranked_vector, rest] if boosted else [ranked_vector, rest]
     seen: set[str] = set()
-    out: list[str] = []
+    out: list[tuple[str, str]] = []
     for group in groups:
         for chunk_id, content in group:
             if chunk_id in seen or not (content or "").strip():
                 continue
             seen.add(chunk_id)
-            out.append(excerpt(content, terms, max_chars) if max_chars else content)
+            out.append((chunk_id, excerpt(content, terms, max_chars) if max_chars else content))
             if len(out) >= limit:
                 return out
     return out

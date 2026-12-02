@@ -1,0 +1,297 @@
+"""D105: Tutor-дың мәтіндік сурет үміткерлері (0 vision token) және $0 импорт/байлау.
+
+Тексерілетіні: md_anchor мен entity_overlap байлауы, жоқ .webp өткізілуі, kz_history / world_history оқшаулауы,
+≤ 2 үміткер және ≤ 1 сурет, диалог ішіндегі қайталанбау (shown_visuals), ойдан шыққан [[VISUAL:…]] өшірілуі,
+LLM-ге image_url / base64 мүлде бармауы. База мен gateway жалған, OpenAI шақырылмайды.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import tempfile
+import unittest
+import uuid
+from pathlib import Path
+from typing import Any
+from unittest import mock
+
+from app import visual_assets as VA
+from app.tutor import visuals as V
+from app.tutor.service import TutorService, _message
+from tests.test_tutor_service import NOW, STUDENT, SUBJECT, FakeDB, FakeGateway, collect, tags
+from app.tutor.dto import SendMessageRequest
+
+ROOT = Path(__file__).resolve().parents[2]
+WORLD = str(uuid.uuid4())
+
+
+def load_ingest_script():
+    spec = importlib.util.spec_from_file_location("ingest_visual_assets", ROOT / "scripts" / "ingest_visual_assets.py")
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+def asset(**kw: Any) -> VA.Asset:
+    base = dict(id="a1", subject="kz_history", book="kazakh6.md", page=10, chapter=None, paragraph="12",
+                asset_type="map", pedagogical_value="essential", title="Қазақ хандығы", md_anchor=None,
+                entities=[], webp_rel_path="kz_history/kazakh6/a1.webp", width=800, height=600)
+    base.update(kw)
+    return VA.Asset(**base)
+
+
+# ------------------------------------------------------------------ $0 байлау
+
+class LinkerTests(unittest.TestCase):
+    def test_paragraph_normalization(self) -> None:
+        self.assertEqual(VA.paragraph_no("§53. Қазақстанның ежелгі тарихы"), "53")
+        self.assertEqual(VA.paragraph_no("§12-13."), "12–13")
+        self.assertIsNone(VA.paragraph_no(""))
+        self.assertTrue(VA.para_match("12", "12–13"))
+        self.assertFalse(VA.para_match("14", "12–13"))
+
+    def test_anchor_exact_prefers_same_paragraph(self) -> None:
+        text = "Геродоттың бізге жеткен «Тарих» атты еңбегінде сақтар туралы айтылады."
+        chunks = [
+            VA.make_chunk("c_other", "kazakh6.md", "3", 0, "Кіріспе. " + text),
+            VA.make_chunk("c_para", "kazakh6.md", "12", 1, "§12 мәтіні. Геродоттың бізге жет-\nкен «Тарих» атты еңбегі."),
+        ]
+        a = asset(md_anchor="Геродоттың бізге жеткен «Тарих» атты")
+        self.assertEqual(VA.link(a, chunks), ("c_para", "anchor_exact"))
+        # § сәйкес келмесе — сол кітаптың кез келген чанкы.
+        self.assertEqual(VA.link(asset(md_anchor=a.md_anchor, paragraph="40"), chunks), ("c_other", "anchor_exact"))
+
+    def test_entity_overlap_when_anchor_absent(self) -> None:
+        chunks = [
+            VA.make_chunk("c1", "kazakh6.md", "12", 0, "Жалпы шолу: көшпелі мал шаруашылығы."),
+            VA.make_chunk("c2", "kazakh6.md", "12", 1, "Абылай хан жоңғар шапқыншылығына қарсы күресті басқарды."),
+        ]
+        a = asset(title="Абылай хан", md_anchor="Мүлде басқа сөйлем мұнда жоқ", entities=["абылай хан", "жоңғар"])
+        self.assertEqual(VA.link(a, chunks), ("c2", "entity_overlap"))
+        weak = asset(title="Ою-өрнек", md_anchor="Жоқ мәтін тұр", entities=["кілем"])
+        self.assertEqual(VA.link(weak, chunks), (None, None))
+
+
+class ImportTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        (self.root / "kazakh6").mkdir()
+        (self.root / "kazakh6" / "kazakh6_p010_h01.webp").write_bytes(b"RIFF0000WEBP")
+        self.script = load_ingest_script()
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def record(self, **kw: Any) -> dict[str, Any]:
+        base = {"id": "kazakh6_p010_h01", "subject": "kz_history", "book": "kazakh6.pdf", "page": "10",
+                "chapter": "ХАНДЫҚ", "paragraph": "§12. Қазақ хандығының құрылуы", "type": "map",
+                "pedagogical_value": "essential", "title": "Қазақ хандығы", "md_anchor": "Керей мен Жәнібек",
+                "entities": "['Керей', 'Жәнібек', 'Қазақ хандығы']", "width": "800", "height": "600",
+                "webp_path": "hybrid_images/kazakh6/kazakh6_p010_h01.webp"}
+        base.update(kw)
+        return base
+
+    def test_missing_webp_is_skipped(self) -> None:
+        records = [self.record(), self.record(id="kazakh6_p011_h01", webp_path="hybrid_images/kazakh6/nope.webp")]
+        assets, stats = self.script.build_assets(records, "kz_history", self.root)
+        self.assertEqual((stats["total"], stats["disk_verified"], stats["missing_webp"]), (2, 1, 1))
+        only = assets[0]
+        self.assertEqual(only.webp_rel_path, "kz_history/kazakh6/kazakh6_p010_h01.webp")
+        self.assertEqual((only.paragraph, only.page, only.book), ("12", 10, "kazakh6"))
+        self.assertEqual(only.entities, ["керей", "жәнібек", "қазақ хандығы"])
+
+    def test_subject_isolation_on_import(self) -> None:
+        records = [self.record(), self.record(id="Dynia5_p003_h01", subject="world_history")]
+        assets, stats = self.script.build_assets(records, "kz_history", self.root)
+        self.assertEqual(([a.id for a in assets], stats["subject_mismatch"]), (["kazakh6_p010_h01"], 1))
+        self.assertIn("s.slug = $1", self.script.CHUNKS_SQL)      # чанктар тек сол пәннен оқылады
+        self.assertIn("where corpus.visual_assets.subject = excluded.subject", self.script.UPSERT_SQL)
+        rows = [{"chunk_id": "k1", "book": "kazakh6.md", "paragraph_no": "12",
+                 "content": "Керей мен Жәнібек хандықты құрды."}]
+        self.script.link_assets(assets, rows, stats)
+        self.assertEqual((assets[0].book, assets[0].chunk_id, assets[0].match_method),
+                         ("kazakh6.md", "k1", "anchor_exact"))
+        self.assertEqual(stats["linked_anchor"], 1)
+
+    def test_embed_fallback_is_opt_in_with_estimate(self) -> None:
+        args = self.script.parse_args(["--manifest", "m.json", "--assets-root", ".", "--subject", "kz_history"])
+        self.assertFalse(args.embed_fallback)
+        self.assertEqual(args.max_usd, 0.0)
+        tokens, usd = self.script.embed_estimate([asset(title="x" * 250)])
+        self.assertGreater(tokens, 0)
+        self.assertLess(usd, 0.001)
+
+
+# ------------------------------------------------------------------ runtime
+
+class FakeVisualRag:
+    """corpus.subjects + corpus.visual_assets: VISUAL_CANDIDATES семантикасы Python-да."""
+
+    def __init__(self, assets: list[dict[str, Any]]) -> None:
+        self.assets = assets
+        self.calls: list[tuple] = []
+        self.fail = False
+
+    async def fetch(self, sql: str, *args: Any) -> list[dict[str, Any]]:
+        if "tutor:visual_subjects" in sql:
+            return [{"id": SUBJECT, "slug": "history"}, {"id": WORLD, "slug": "world_history"}]
+        assert "tutor:visual_candidates" in sql, sql[:60]
+        if self.fail:
+            raise RuntimeError("relation corpus.visual_assets does not exist")
+        self.calls.append(args)
+        key, chunk_ids, terms, shown, limit, _types = args
+        pool = [a for a in self.assets if a["subject"] == key and a["id"] not in shown]
+        hits = [a for a in pool if a["chunk_id"] in chunk_ids]
+        rows = hits or [a for a in pool if set(a["entities"]) & set(terms)]
+        rank = {cid: i for i, cid in enumerate(chunk_ids)}
+        rows.sort(key=lambda a: (a["pedagogical_value"] != "essential", rank.get(a["chunk_id"], 99), a["id"]))
+        return [dict(a, book="Қазақстан тарихы 6") for a in rows[:limit]]
+
+
+def row(id_: str, subject: str = "kz_history", chunk_id: str | None = "n1", value: str = "essential",
+        asset_type: str = "map", entities: tuple[str, ...] = ("қазақ хандығы",)) -> dict[str, Any]:
+    folder = "kazakh6" if subject == "kz_history" else "Dynia6"
+    return {"id": id_, "subject": subject, "chunk_id": chunk_id, "pedagogical_value": value, "asset_type": asset_type,
+            "title": f"Сурет {id_}", "entities": list(entities), "page": 10, "width": 800, "height": 600,
+            "webp_rel_path": f"{subject}/{folder}/{id_}.webp"}
+
+
+ASSETS = [
+    row("kz1"), row("kz3", asset_type="artifact"), row("kz2", chunk_id="v1", value="supporting", asset_type="portrait"),
+    row("kz4", chunk_id="n9"), row("kz5", chunk_id="n1", value="supporting"),
+    row("w1", subject="world_history"),
+]
+
+
+class RuntimeUnitTests(unittest.IsolatedAsyncioTestCase):
+    def test_tag_filter_strips_tags_split_across_pieces(self) -> None:
+        f = V.VisualTagFilter()
+        out = "".join(f.feed(p) for p in ["Карта: [[VIS", "UAL:kz1]] міне ", "[[VISUAL:fake]]", ". [сілтеме]"])
+        out += f.finish()
+        self.assertEqual(out, "Карта: міне . [сілтеме]")
+        self.assertEqual(f.text, out)
+        self.assertEqual(f.ids, ["kz1", "fake"])
+        tail = V.VisualTagFilter()
+        self.assertEqual(tail.feed("Соңы [[VISUAL:kz"), "Соңы ")
+        self.assertEqual(tail.finish(), "")          # аяқталмаған белгі клиентке шықпайды
+
+    def test_pick_only_whitelisted_and_at_most_one(self) -> None:
+        cands = [V.VisualCandidate.from_row(dict(r, book="b")) for r in ASSETS[:2]]
+        self.assertIsNone(V.pick(["fake", "w1"], cands))
+        self.assertEqual(V.pick(["fake", "kz3", "kz1"], cands).id, "kz3")
+
+    def test_prompt_line_is_compact_text(self) -> None:
+        cand = V.VisualCandidate.from_row(dict(row("kz1", entities=("а1", "б2", "в3", "г4", "д5")), book="b",
+                                               title='Карта "]] [[VISUAL:x]]\n ұзын ' + "ата" * 40))
+        line = cand.prompt_line()
+        self.assertTrue(line.startswith("[VISUAL_CANDIDATE id=kz1 type=map title=\""))
+        self.assertNotIn("\n", line)
+        self.assertNotIn("д5", line)                 # ≤ 4 entity
+        self.assertNotIn("[[", line[1:])              # тақырыптан белгі не жақша кірмейді
+        self.assertLess(len(line) / 2.5, 70)          # ~≤ 70 токен
+
+    async def test_finder_caps_and_isolates_subjects(self) -> None:
+        rag = FakeVisualRag(ASSETS)
+        finder = V.VisualFinder(rag, limit=5)        # шек 2-ден аспайды
+        kz = await finder.find(SUBJECT, ["n1", "v1"], [], [])
+        self.assertEqual([c.id for c in kz], ["kz1", "kz3"])
+        self.assertEqual(rag.calls[-1][0], "kz_history")
+        self.assertEqual(rag.calls[-1][4], 2)
+        world = await finder.find(WORLD, ["n1"], [], [])
+        self.assertEqual([c.id for c in world], ["w1"])
+        self.assertEqual(await finder.find(str(uuid.uuid4()), ["n1"], [], []), [])
+        self.assertEqual(len(rag.calls), 2)          # белгісіз пәнге сұрау жіберілмейді
+        fallback = await finder.find(SUBJECT, ["zz"], ["қазақ хандығы"], ["kz1", "kz3", "kz4"])
+        self.assertEqual([c.id for c in fallback], ["kz2", "kz5"])
+
+    def test_history_message_carries_visuals(self) -> None:
+        meta = [{"id": "kz1", "rel": "kz_history/kazakh6/kz1.webp", "title": "Карта", "asset_type": "map",
+                 "book": "Қазақстан тарихы 6", "page": 10}]
+        with mock.patch.dict(os.environ, {"VISUAL_ASSETS_BASE_URL": "https://cdn.example.test/v/"}):
+            msg = _message({"message_id": "m", "role": "tutor", "text": "x", "created_at": NOW,
+                            "visuals": json.dumps(meta)})
+        self.assertEqual(msg.visuals[0].url, "https://cdn.example.test/v/kz_history/kazakh6/kz1.webp")
+        self.assertEqual(_message({"message_id": "m", "role": "tutor", "text": "x", "created_at": NOW}).visuals, [])
+
+
+class ServiceVisualTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self.db = FakeDB()
+        self.conv = str(uuid.uuid4())
+        self.db.conversations[self.conv] = dict(student_id=STUDENT, subject_id=SUBJECT, state="{}")
+        self.rag = FakeVisualRag(ASSETS)
+        env = mock.patch.dict(os.environ, {"VISUAL_ASSETS_BASE_URL": ""})
+        env.start()
+        self.addCleanup(env.stop)
+
+    async def send(self, pieces: list[str]) -> tuple[list[tuple[str, dict]], FakeGateway]:
+        gw = FakeGateway(tags(), pieces)
+        svc = TutorService(self.db, gateway=gw, clock=lambda: NOW, visuals=V.VisualFinder(self.rag))  # type: ignore
+        req = SendMessageRequest(client_request_id=uuid.uuid4(), text="Қазақ хандығы туралы айтшы")
+        events = await collect(await svc.send(STUDENT, self.conv, req))
+        await svc.close()
+        return events, gw
+
+    def last_reply(self) -> dict[str, Any]:
+        return [m for m in self.db.messages if m["role"] == "tutor"][-1]
+
+    async def test_one_valid_visual_then_session_dedup(self) -> None:
+        events, gw = await self.send(["Міне карта ", "[[VISUAL:kz1]]", " және [[VISUAL:kz3]]", " соңы."])
+        tokens = "".join(p["text"] for e, p in events if e == "token")
+        self.assertNotIn("[[", tokens)
+        done = events[-1][1]
+        self.assertEqual([v["id"] for v in done["visuals"]], ["kz1"])          # ≤ 1 сурет
+        self.assertEqual(done["visuals"][0]["url"], "/static/visuals/kz_history/kazakh6/kz1.webp")
+        self.assertEqual(done["visuals"][0]["book"], "Қазақстан тарихы 6")
+        self.assertNotIn("[[", self.last_reply()["text"])
+        prompt = "\n".join(m.content for m in gw.reply_messages)
+        self.assertEqual(prompt.count("[VISUAL_CANDIDATE id="), 2)              # ≤ 2 үміткер
+        self.assertIn('[VISUAL_CANDIDATE id=kz1 type=map title="Сурет kz1" entities="қазақ хандығы"]', prompt)
+        self.assertNotIn("w1", prompt)                                        # басқа пән кірмейді
+        self.assertEqual(self.rag.calls[-1][0], "kz_history")
+        self.assertEqual(self.rag.calls[-1][1][:2], ["n1", "v1"])             # промптағы чанктар бірінші
+        state = json.loads(self.db.conversations[self.conv]["state"])
+        self.assertEqual(state["shown_visuals"], ["kz1"])
+        meta = json.loads(self.last_reply()["meta"])
+        self.assertEqual((meta["visual_candidates"], meta["visuals"][0]["id"]), (["kz1", "kz3"], "kz1"))
+
+        events, gw = await self.send(["Тағы бір сурет [[VISUAL:kz1]] бар."])
+        self.assertEqual(self.rag.calls[-1][3], ["kz1"])                      # көрсетілгені шығарылады
+        prompt = "\n".join(m.content for m in gw.reply_messages)
+        self.assertNotIn("id=kz1 ", prompt)
+        self.assertEqual(events[-1][1]["visuals"], [])                        # ескі id енді жарамсыз
+        self.assertEqual(json.loads(self.db.conversations[self.conv]["state"])["shown_visuals"], ["kz1"])
+
+    async def test_hallucinated_tag_is_stripped(self) -> None:
+        events, _ = await self.send(["Жауап ", "[[VISUAL:fake_99]]", " осы."])
+        self.assertEqual("".join(p["text"] for e, p in events if e == "token"), "Жауап осы.")
+        self.assertEqual(events[-1][1]["visuals"], [])
+        self.assertEqual(self.last_reply()["text"], "Жауап осы.")
+        self.assertNotIn("shown_visuals", json.loads(self.db.conversations[self.conv]["state"]))
+
+    async def test_no_image_payload_reaches_the_llm(self) -> None:
+        _, gw = await self.send(["Иә [[VISUAL:kz1]]."])
+        for message in [*gw.reply_messages, *gw.tag_messages]:
+            self.assertIsInstance(message.content, str)
+            self.assertFalse({k for k in vars(message) if k not in {"role", "content"}} if hasattr(message, "__dict__")
+                             else set())
+        dumped = json.dumps([m.content for m in [*gw.reply_messages, *gw.tag_messages]], ensure_ascii=False)
+        for needle in ("image_url", "base64", "data:image", ".webp"):
+            self.assertNotIn(needle, dumped)
+
+    async def test_no_candidates_means_no_block_and_lookup_errors_are_silent(self) -> None:
+        self.rag.assets = []
+        events, gw = await self.send(["Жай жауап."])
+        self.assertNotIn("[VISUAL_CANDIDATE id=", "\n".join(m.content for m in gw.reply_messages))
+        self.assertEqual(events[-1][1]["visuals"], [])
+        self.rag.fail = True
+        events, _ = await self.send(["Тағы жауап."])
+        self.assertEqual(events[-1][0], "done")
+
+
+if __name__ == "__main__":
+    unittest.main()

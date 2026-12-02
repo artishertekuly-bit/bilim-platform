@@ -15,7 +15,7 @@ from ..i18n_messages import register
 from ..lang import LANG_ENGLISH, normalize_lang
 from ..llm_gateway import Message, PromptRef, wrap_untrusted
 
-REPLY_PROMPT_REF = PromptRef("tutor.reply", "2026-11-24.4")
+REPLY_PROMPT_REF = PromptRef("tutor.reply", "2026-12-02.1")
 # D93: the tutor serves every subject in the corpus; a question the corpus cannot answer gets this sentence.
 NOT_IN_DATABASE = "Бұл сұрақ бойынша платформаның дерекқорында мәлімет жоқ"
 # D103: сол сөйлем оқушының тілінде (жауап тек сол тілде жазылады).
@@ -80,7 +80,9 @@ _RULES = f"""Сен — «Sana» платформасындағы AI-тьюто�
 5. Әдетте 2–5 сөйлем (90 сөзге дейін). Markdown тақырыптарын, кестені, эмодзиді қолданба.
 6. Сұрақтың жауабы <textbook> пен <nodes> ішінде мүлде болмаса (дерекқорда жоқ пән не тақырып), өз біліміңнен жауап берме: «{NOT_IN_DATABASE}» деп ашық айт та, басқа сұрақ қоюын сұра.
 7. Тест, бақылау не үй тапсырмасының жауаптарын дайын күйде тізіп жазба. <textbook> ішіндегі тапсырма мен тест сұрақтарын өзің шешіп берме: оқушымен бірге ойланып, жетелеуші сұрақ қой.
-8. <nodes> ішіндегі код оқушының сол тақырыпты қаншалық білетінін көрсетеді: U — әлі танымайды, M.00–M.30 — жаңа танысты, GAP — білімінде бос орын бар, MISC — қате түсінігі бар. Жаңа тақырыпты қарапайым түсіндір, білетінін қайталама, қате түсінікті сыпайы түзет."""
+8. <nodes> ішіндегі код оқушының сол тақырыпты қаншалық білетінін көрсетеді: U — әлі танымайды, M.00–M.30 — жаңа танысты, GAP — білімінде бос орын бар, MISC — қате түсінігі бар. Жаңа тақырыпты қарапайым түсіндір, білетінін қайталама, қате түсінікті сыпайы түзет.
+9. [VISUAL_CANDIDATE …] жолдары берілсе: үміткер ұғымды тікелей түсіндірсе ғана (карта, сызба, портрет, жәдігер, кесте) жауапқа [[VISUAL:<id>]] белгісін ең көбі БІР рет қос (3-ереженің жалғыз ерекшелігі).
+   Сәйкес үміткер болмаса, сурет қоспа. Суретте не барын сипаттама: тек <textbook>, title мен entities ішіндегі дерек."""
 
 
 def _table(title: str, rows: dict[str, str]) -> str:
@@ -269,7 +271,9 @@ def build_reply_messages(
     digest: str | None = None,
     notes: Sequence[str] = (),
     lang: str = "kk",
+    visuals: Sequence[str] = (),
 ) -> list[Message]:
+    """`visuals` — ≤ 2 мәтіндік `[VISUAL_CANDIDATE …]` жолы (0 vision token); бос болса, блок мүлде жоқ."""
     if scenario not in SCENARIO_GUIDE or style not in STYLE_GUIDE:
         raise KeyError(f"белгісіз сценарий не мәнер: {scenario}/{style}")
     if scenario in NO_TEXTBOOK_SCENARIOS:
@@ -285,8 +289,10 @@ def build_reply_messages(
     context += [
         wrap_untrusted(_node_block(nodes), "nodes"),
         wrap_untrusted(textbook, "textbook"),
-        wrap_untrusted(_episodic_block(episodic) or "(әңгіме енді басталды)", "episodic"),
     ]
+    if visuals and scenario not in NO_TEXTBOOK_SCENARIOS:
+        context.append("\n".join(visuals))
+    context.append(wrap_untrusted(_episodic_block(episodic) or "(әңгіме енді басталды)", "episodic"))
     if digest is not None:
         context.append(wrap_untrusted(digest or "(әзірге ештеңе жоқ)", "digest"))
     note = language_note(lang)

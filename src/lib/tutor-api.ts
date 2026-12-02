@@ -14,7 +14,25 @@ export const MAX_TUTOR_MESSAGE_CHARS = 2000;
 export type BlockedReason = 'cooldown' | 'teacher';
 
 export interface TutorSubject { id: string; title: string; grade: number }
-export interface TutorMessage { message_id: string; role: 'student' | 'tutor'; text: string; created_at: string }
+// D105: a textbook image picked by the tutor. The model only ever sees a text tag, never the pixels.
+export type TutorVisualType = 'map' | 'table' | 'diagram' | 'chart' | 'portrait' | 'artifact' | 'scene' | 'photo';
+export interface TutorVisual {
+  id: string;
+  url: string;
+  title: string;
+  asset_type: TutorVisualType | string;
+  book: string | null;
+  page: number | null;
+  width?: number | null;
+  height?: number | null;
+}
+export interface TutorMessage {
+  message_id: string;
+  role: 'student' | 'tutor';
+  text: string;
+  created_at: string;
+  visuals?: TutorVisual[];
+}
 export interface Conversation {
   conversation_id: string;
   // One conversation across all subjects (D93); the subject only labels the stored row.
@@ -25,7 +43,12 @@ export interface Conversation {
 }
 export interface MessagesPage { messages: TutorMessage[]; has_more: boolean }
 export interface BlockState { student_id: string; blocked_until: string | null; blocked_reason: BlockedReason | null }
-export interface StreamDone { message_id: string; suggestions: string[] }
+export interface StreamDone { message_id: string; suggestions: string[]; visuals?: TutorVisual[] }
+
+// Relative URLs (`/static/visuals/...`) are served by the AI backend; absolute ones (CDN / Nginx) pass through.
+export function visualSrc(url: string): string {
+  return url.startsWith('/') ? `${getAiApiBaseUrl()}${url}` : url;
+}
 export interface StreamBlocked { blocked_until: string | null; blocked_reason: BlockedReason; message: string }
 
 export class TutorApiError extends Error {

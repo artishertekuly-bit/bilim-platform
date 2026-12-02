@@ -46,6 +46,7 @@ from ..llm_gateway import (
 from . import engine as E
 from . import queries as Q
 from . import retrieval as R
+from . import visuals as V
 from .aliases import AliasCache, is_short_reply, mentions
 from .dto import BlockState, Conversation, MessagesPage, SendMessageRequest, TutorMessage, TutorSubject
 from .errors import TutorError, not_found
@@ -121,7 +122,8 @@ def daily_token_limit() -> int:
 
 def _message(row: Any) -> TutorMessage:
     return TutorMessage(
-        message_id=str(row["message_id"]), role=row["role"], text=row["text"], created_at=row["created_at"]
+        message_id=str(row["message_id"]), role=row["role"], text=row["text"], created_at=row["created_at"],
+        visuals=V.visuals_from_meta(row.get("visuals")),
     )
 
 
@@ -179,8 +181,10 @@ class TutorService:
         gateway: LLMGateway | None = None,
         clock=None,
         aliases: AliasCache | None = None,
+        visuals: V.VisualFinder | None = None,
     ) -> None:
         self._pool = pool
+        self._visuals = visuals  # D105: мәтіндік сурет үміткерлері (RAG пулы); None — өшірулі
         # Векторлық іздеу мен чанк мәтіні (RAG_DATABASE_URL); берілмесе — tutor_svc пулының өзі.
         self._rag = rag_pool or pool
         self._gateway_instance = gateway
@@ -268,7 +272,7 @@ class TutorService:
                 )
             rows = await conn.fetch(
                 """
-                select message_id, role, text, created_at from tutor.messages
+                select message_id, role, text, created_at, meta -> 'visuals' as visuals from tutor.messages
                 where conversation_id = $1::uuid and status = 'complete'
                 order by created_at desc, role desc limit $2
                 """,
@@ -296,7 +300,7 @@ class TutorService:
                     raise not_found()
             rows = await conn.fetch(
                 """
-                select message_id, role, text, created_at from tutor.messages
+                select message_id, role, text, created_at, meta -> 'visuals' as visuals from tutor.messages
                 where conversation_id = $1::uuid and status = 'complete'
                   and ($2::timestamptz is null or created_at < $2::timestamptz)
                 order by created_at desc, role desc limit $3
@@ -544,7 +548,8 @@ class TutorService:
                 return
             if reply["text"]:
                 yield _sse("token", {"text": reply["text"]})
-            yield _sse("done", {"message_id": reply["message_id"], "suggestions": meta.get("suggestions", [])})
+            yield _sse("done", {"message_id": reply["message_id"], "suggestions": meta.get("suggestions", []),
+                                "visuals": V.visuals_from_meta(meta.get("visuals"))})
 
         return _gen()
 
@@ -695,6 +700,8 @@ class TutorService:
 
         # 3-қадам: контекст. 1-қадамның кілт сөздері — сүзгі емес, басымдық (D87).
         chunks: list[str] = []
+        shown_visuals = V.shown_ids(state)
+        visual_candidates: list[V.VisualCandidate] = []
         if plan.scenario not in NO_TEXTBOOK_SCENARIOS:
             terms = R.keyword_terms(parsed.hl_keywords, parsed.ll_keywords)
             # Аты аталған ұғымдар мен алдыңғы фокустың чанктары да кілт сөз бойынша таңдалады (D87).
@@ -704,15 +711,25 @@ class TutorService:
                 node_chunk_rows = await R.node_chunks(
                     self._rag, plan.chunk_entities, terms, subject_id=subject_id, extra_entity_ids=extra_entities[:40]
                 )
-            chunks = R.compose_chunks(node_chunk_rows, cdata.chunks, terms)
+            chunk_rows = R.compose_chunk_rows(node_chunk_rows, cdata.chunks, terms)
+            chunks = [content for _, content in chunk_rows]
+            if self._visuals is not None and chunks:
+                # Промптағы чанктар бірінші, қалған табылғандары кейін (сурет рейтингі осы ретпен).
+                chunk_ids = list(dict.fromkeys(
+                    [cid for cid, _ in chunk_rows] + [r[0] for r in node_chunk_rows] + [c[0] for c in cdata.chunks]
+                ))
+                visual_candidates = await self._find_visuals(
+                    subject_id, chunk_ids, V.query_terms([t for t, _ in terms], search), shown_visuals
+                )
 
         # 4-қадам: жауап ағыны. Жеңіл сценарийлер — арзан модель (D88).
         variant = reply_variant(plan.scenario)
         messages = build_reply_messages(
             scenario=plan.scenario, style=plan.style, nodes=plan.nodes, chunks=chunks, episodic=episodic,
             student_text=text, digest=plan.digest, notes=plan.notes, lang=turn.lang,
+            visuals=[c.prompt_line() for c in visual_candidates],
         )
-        parts: list[str] = []
+        tag_filter = V.VisualTagFilter()   # [[VISUAL:…]] клиентке де, сақталатын мәтінге де бармайды
         started = False
         async for piece in gw.stream(Task.TUTOR_REPLY, REPLY_PROMPT_REF, messages, variant=variant):
             if not piece:
@@ -722,15 +739,23 @@ class TutorService:
                 if not piece:
                     continue
                 started = True
-            parts.append(piece)
-            await queue.put(("token", {"text": piece}))
-        reply_text = "".join(parts).rstrip() or "…"
+            clean = tag_filter.feed(piece)
+            if clean:
+                await queue.put(("token", {"text": clean}))
+        tail = tag_filter.finish()
+        if tail:
+            await queue.put(("token", {"text": tail}))
+        reply_text = tag_filter.text.rstrip() or "…"
+        visual = V.pick(tag_filter.ids, visual_candidates)
         # Жүйелік промпт тұрақты әрі кэштен өтеді: лимитке тек өзгеретін бөлігі мен жауап жазылады.
         dynamic_chars = sum(len(m.content) for m in messages if m.role != "system")
         usage.tokens += math.ceil((dynamic_chars + len(reply_text)) / CHARS_PER_TOKEN)
 
         next_state = self._settle_focus(plan, info, reply_text)
         next_state["candidates"] = ordered
+        if visual is not None or shown_visuals:
+            next_state["shown_visuals"] = V.remember(shown_visuals, visual.id) if visual else shown_visuals
+        visual_meta = [visual.meta()] if visual is not None else []
         suggestions = suggestions_for(plan.scenario, turn.lang)
         rows, report = self._compute_updates(tags, plan, graph.states, now)
         meta = {
@@ -744,12 +769,27 @@ class TutorService:
         if turn.lang != "kk":  # D103: kk жазбасы бұрынғыдай; ru/en-да тіл мен іздеудің қазақша сұрауы
             meta["lang"] = turn.lang
             meta["search_kk"] = search[:500]
+        if visual_candidates:  # D105
+            meta["visual_candidates"] = [c.id for c in visual_candidates]
+            meta["visuals"] = visual_meta
         async with self._pool.acquire() as conn:
             ok = await self._finalize(conn, turn, rows, next_state, reply_text, meta, now.date(), usage.tokens)
         usage.recorded = True
         if not ok:
             await self._slow_finalize(turn, tags, plan, next_state, reply_text, meta, now)
-        await queue.put(("done", {"message_id": turn.tutor_message_id, "suggestions": suggestions}))
+        await queue.put(("done", {"message_id": turn.tutor_message_id, "suggestions": suggestions,
+                                  "visuals": V.visuals_from_meta(visual_meta)}))
+
+    async def _find_visuals(
+        self, subject_id: str | None, chunk_ids: list[str], terms: list[str], shown: list[str]
+    ) -> list[V.VisualCandidate]:
+        """Сурет — қосымша: кесте жоқ не база баяу болса да, жауап суретсіз жалғасады."""
+        assert self._visuals is not None
+        try:
+            return await self._visuals.find(subject_id, chunk_ids, terms, shown)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("tutor visual lookup failed: %s", type(exc).__name__)
+            return []
 
     async def _vectors(
         self, gw: LLMGateway, text: str, tutor_last: str, mode: str

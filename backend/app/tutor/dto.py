@@ -20,11 +20,25 @@ class TutorSubject(BaseModel):
     grade: int  # пән кітаптарының ең кіші сыныбы; граф сыныппен шектелмейді (personarag §1)
 
 
+class TutorVisual(BaseModel):
+    """D105: оқулық суреті (тек URL пен мәтіндік метадерек; модель суретті көрмейді)."""
+
+    id: str
+    url: str
+    title: str
+    asset_type: str
+    book: str | None = None
+    page: int | None = None
+    width: int | None = None
+    height: int | None = None
+
+
 class TutorMessage(BaseModel):
     message_id: str
     role: Literal["student", "tutor"]
     text: str
     created_at: datetime
+    visuals: list[TutorVisual] = Field(default_factory=list)
 
 
 class Conversation(BaseModel):

@@ -18,7 +18,9 @@ import {
   useTutorApi,
   type BlockedReason,
   type TutorMessage,
+  type TutorVisual,
 } from '@/lib/tutor-api';
+import TutorVisualCard from '@/components/bl/TutorVisualCard';
 import { readTutorDraft } from '@/modules/simulation-lab/services/tutor-bridge';
 
 interface ChatLine {
@@ -26,6 +28,7 @@ interface ChatLine {
   role: 'student' | 'tutor';
   text: string;
   pending?: boolean;
+  visuals?: TutorVisual[];
 }
 
 interface FailedSend {
@@ -35,7 +38,7 @@ interface FailedSend {
 }
 
 function toLine(message: TutorMessage): ChatLine {
-  return { key: message.message_id, role: message.role, text: message.text };
+  return { key: message.message_id, role: message.role, text: message.text, visuals: message.visuals };
 }
 
 function ClockMark() {
@@ -146,7 +149,9 @@ export default function TutorPage() {
               setLines((current) => current.map((line) => (line.key === tutorKey ? { ...line, text: line.text + chunk } : line))),
             onDone: (payload) => {
               setLines((current) =>
-                current.map((line) => (line.key === tutorKey ? { ...line, key: payload.message_id, pending: false } : line)),
+                current.map((line) =>
+                  line.key === tutorKey ? { ...line, key: payload.message_id, pending: false, visuals: payload.visuals } : line,
+                ),
               );
             },
             onBlocked: (payload) => {
@@ -286,6 +291,7 @@ export default function TutorPage() {
                 className="max-w-[88%] self-start whitespace-pre-wrap rounded-[16px_16px_16px_4px] border border-bl-line bg-white p-3.5 text-[15px] leading-normal lg:max-w-[78%] lg:bg-bl-bg"
               >
                 {line.text}
+                {line.visuals?.length ? <TutorVisualCard visual={line.visuals[0]} /> : null}
               </div>
             ),
           )}

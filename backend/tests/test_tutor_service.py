@@ -248,7 +248,7 @@ class FakeDB:
         if "char_length(text) as n" in sql:
             return [dict(n=len(m["text"])) for m in self.messages if m["role"] == "student"
                     and m["message_id"] != args[1]][:10]
-        if "select message_id, role, text, created_at from tutor.messages" in sql:
+        if "select message_id, role, text, created_at, meta -> 'visuals' as visuals from tutor.messages" in sql:
             rows = [m for m in self.messages if m["conversation_id"] == args[0] and m["status"] == "complete"]
             return list(reversed(rows))[: args[-1]]
         if "/* subjects:names */" in sql:  # D103: пән атауы сұраныстың тілінде (app/subject_names.py)

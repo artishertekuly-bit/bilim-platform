@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import TypeVar
@@ -17,6 +18,7 @@ from fastapi import APIRouter, Depends, FastAPI, Header, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from .. import rag_db
+from ..visual_assets import mount_static
 from ..dependencies.auth import get_current_user_with_role
 from ..i18n_messages import localize_body
 from ..lang import Lang, lang_of, request_lang
@@ -24,6 +26,7 @@ from .db import create_pool
 from .dto import BlockState, Conversation, MessagesPage, SendMessageRequest, TeacherBlockRequest, TutorSubject
 from .errors import TutorError, not_found, unavailable
 from .service import TutorService
+from .visuals import VisualFinder
 
 PREFIX = "/api/tutor/v1"
 logger = logging.getLogger("bilim.tutor.api")
@@ -49,8 +52,14 @@ async def get_service() -> TutorService:
             except Exception as exc:  # noqa: BLE001 — env жоқ немесе база қолжетімсіз
                 logger.error("tutor pool unavailable: %s", type(exc).__name__)
                 raise unavailable(30) from exc
-            _service = TutorService(_pool, rag_pool=rag_pool)
+            # D105: сурет үміткерлері тек Contabo-дағы corpus.visual_assets-тен (TUTOR_VISUALS=0 — өшіреді).
+            visuals = VisualFinder(rag_pool) if rag_pool is not None and visuals_enabled() else None
+            _service = TutorService(_pool, rag_pool=rag_pool, visuals=visuals)
     return _service
+
+
+def visuals_enabled() -> bool:
+    return os.getenv("TUTOR_VISUALS", "1").strip() != "0"
 
 
 async def warm_service() -> None:
@@ -197,6 +206,8 @@ async def lock(
 
 def install(app: FastAPI) -> None:
     app.include_router(router)
+    if mount_static(app):  # D105: VISUAL_ASSETS_DIR → VISUAL_ASSETS_BASE_URL (Cache-Control: 7 күн)
+        logger.info("tutor visual assets served from VISUAL_ASSETS_DIR")
 
     @app.exception_handler(TutorError)
     async def _tutor_error(request: Request, exc: TutorError) -> JSONResponse:
