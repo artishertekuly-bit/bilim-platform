@@ -35,6 +35,13 @@ ALIAS_RETRY_S = 30.0
 ALIAS_FIRST_WAIT_S = 3.0
 
 _TOKEN_RE = re.compile(r"[^\W_]+")
+# Бір сөзді жалпы атаулар (корпустан шыққан «Тарих», «Хан», «Сурет» түйіндері): мәтіндегі «тарихтағы», «Шыңғыс хан»
+# оларды аталған ұғым қылмауы керек, әйтпесе олардың чанктары контекстегі орынды алады. Векторлық іздеуде қалады.
+GENERIC_WORDS = frozenset({
+    "тарих", "хан", "сұлтан", "тұлға", "билеуші", "мемлекет", "халық", "ел", "ғасыр", "кезең",
+    "сурет", "карта", "кесте", "сызба", "диаграмма", "инфографика", "мәтін", "оқулық", "сабақ", "тақырып",
+    "параграф", "тапсырма", "сұрақ", "жауап", "мысал",
+})
 _VOICING = {"қ": "ғ", "к": "г", "п": "б"}
 
 
@@ -80,7 +87,7 @@ class AliasIndex:
         seen: set[tuple[tuple[str, ...], int]] = set()
         for alias, node_id in rows:
             words = tuple(tokens(alias))
-            if not words or (words, int(node_id)) in seen:
+            if not words or (words, int(node_id)) in seen or (len(words) == 1 and words[0] in GENERIC_WORDS):
                 continue
             seen.add((words, int(node_id)))
             chars = sum(len(w) for w in words)

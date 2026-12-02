@@ -18,6 +18,7 @@ from datetime import datetime
 from typing import Any
 
 from . import queries as Q
+from .aliases import GENERIC_WORDS
 from .db import vector_literal
 from .engine import NodeState
 
@@ -28,6 +29,8 @@ VECTOR_CHUNK_LIMIT = 4   # кілт сөз бойынша қайта ретте�
 NODE_CHUNK_LIMIT = 2
 MAX_CHUNKS = 2           # жауапқа 1–2 дәл чанк (D88)
 CHUNK_EXCERPT_CHARS = 900
+RICH_CHUNKS = 3          # түсіндіру сценарийлері («... туралы айтып берші»): толығырақ контекст (D105)
+RICH_EXCERPT_CHARS = 1200
 CHUNK_HEAD_CHARS = 160
 DEPENDENTS_LIMIT = 8
 MAX_KEYWORDS = 10
@@ -231,7 +234,7 @@ def keyword_terms(hl_keywords: Sequence[str], ll_keywords: Sequence[str]) -> lis
     out: dict[str, int] = {}
     for raw in [*ll_keywords, *hl_keywords]:
         for term in _expand_term(" ".join((raw or "").lower().split())):
-            if len(term) < MIN_KEYWORD_CHARS and not term.isdigit() or term in out:
+            if len(term) < MIN_KEYWORD_CHARS and not term.isdigit() or term in out or term in GENERIC_WORDS:
                 continue
             out[term] = 2 if (" " in term or any(ch.isdigit() for ch in term)) else 1
             if len(out) >= MAX_KEYWORDS:

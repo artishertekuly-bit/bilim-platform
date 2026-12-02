@@ -57,6 +57,7 @@ from .prompts import (
     BLOCKED_TEXT,
     NO_TEXTBOOK_SCENARIOS,
     REPLY_PROMPT_REF,
+    RICH_CONTEXT_SCENARIOS,
     SSE_INTERNAL,
     SSE_PENDING,
     SSE_UNAVAILABLE,
@@ -716,7 +717,12 @@ class TutorService:
                 node_chunk_rows = await R.node_chunks(
                     self._rag, plan.chunk_entities, terms, subject_id=subject_id, extra_entity_ids=extra_entities[:40]
                 )
-            chunk_rows = R.compose_chunk_rows(node_chunk_rows, cdata.chunks, terms)
+            rich = plan.scenario in RICH_CONTEXT_SCENARIOS
+            chunk_rows = R.compose_chunk_rows(
+                node_chunk_rows, cdata.chunks, terms,
+                limit=R.RICH_CHUNKS if rich else R.MAX_CHUNKS,
+                max_chars=R.RICH_EXCERPT_CHARS if rich else R.CHUNK_EXCERPT_CHARS,
+            )
             chunks = [content for _, content in chunk_rows]
             if self._visuals is not None and chunks and not visual_paced:
                 # Промптағы чанктар бірінші, қалған табылғандары кейін (сурет рейтингі осы ретпен).
