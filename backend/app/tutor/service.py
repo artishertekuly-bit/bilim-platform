@@ -27,7 +27,7 @@ import os
 import re
 import uuid
 from collections.abc import AsyncIterator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -59,11 +59,13 @@ from .prompts import (
     NO_TEXTBOOK_SCENARIOS,
     REPLY_PROMPT_REF,
     SCOPE_NOTES,
+    TEST_ITEM_NOTE,
     SSE_INTERNAL,
     SSE_PENDING,
     SSE_UNAVAILABLE,
     NodeLine,
     build_reply_messages,
+    not_in_database_reply,
     reply_variant,
     safety_texts,
     suggestions_for,
@@ -149,6 +151,7 @@ class TurnPlan:
     notes: list[str] = field(default_factory=list)
     next_state: dict[str, Any] = field(default_factory=dict)
     coverage: float | None = None   # D105: жауап жаңа фокус түйіннің ақпаратын қаншалық қамтыды (ашу шарты)
+    test_item: bool = False         # D105: оқушы тест сұрағын жіберді (маршрут жетелеуге ауысты)
 
 
 @dataclass
@@ -714,6 +717,7 @@ class TutorService:
         visual_paced = not visual_request and not V.pace_allows(since_visual)
         visual_candidates: list[V.VisualCandidate] = []
         visual_notes: list[str] = []
+        terms: list[tuple[str, int]] = []
         if plan.scenario not in NO_TEXTBOOK_SCENARIOS:
             terms = R.keyword_terms(parsed.hl_keywords, parsed.ll_keywords)
             # Аты аталған ұғымдар мен алдыңғы фокустың чанктары да кілт сөз бойынша таңдалады (D87).
@@ -749,30 +753,44 @@ class TutorService:
                     visual_notes = [V.REQUEST_NOTE if visual_candidates else V.NO_VISUAL_NOTE]
                 visual_candidates = visual_candidates[: V.MAX_CANDIDATES]
 
+        # D105 (гибрид): «бөгде сұрақ па» деген мағыналық шешімді тег моделі (LLM) береді — фокус түйін жоқ, ал ниеті
+        # нақты дерек не тақырып сұрау. Бэкенд оны іздеумен бекітеді: тегтің кілт сөзі бірде-бір чанкқа түспесе, жауап
+        # моделі шақырылмай, дайын «дерекқорда жоқ» хабары қайтады (жалған жауап та, шығын да жоқ).
+        not_in_database = (
+            plan.scenario == "GENERAL" and tags.intent in ("FACT_LOOKUP", "TOPIC_EXPLORE")
+            and not any(R.keyword_score(chunk, terms) > 0 for chunk in chunks)
+        )
+
         # 4-қадам: жауап ағыны. Жеңіл сценарийлер — арзан модель (D88).
         variant = reply_variant(plan.scenario, context_scope)
-        messages = build_reply_messages(
-            scenario=plan.scenario, style=plan.style, nodes=plan.nodes, chunks=chunks, episodic=episodic,
-            student_text=text, digest=plan.digest, notes=[*plan.notes, *scope_notes, *visual_notes], lang=turn.lang,
-            visuals=[c.prompt_line() for c in visual_candidates],
-        )
         tag_filter = V.VisualTagFilter()   # [[VISUAL:…]] клиентке де, сақталатын мәтінге де бармайды
-        started = False
-        async for piece in gw.stream(Task.TUTOR_REPLY, REPLY_PROMPT_REF, messages, variant=variant):
-            if not piece:
-                continue
-            if not started:
-                piece = piece.lstrip()
+        messages: list[Any] = []
+        if not_in_database:
+            visual_candidates = []
+            reply_text = not_in_database_reply(turn.lang)
+            await queue.put(("token", {"text": reply_text}))
+        else:
+            messages = build_reply_messages(
+                scenario=plan.scenario, style=plan.style, nodes=plan.nodes, chunks=chunks, episodic=episodic,
+                student_text=text, digest=plan.digest, notes=[*plan.notes, *scope_notes, *visual_notes],
+                lang=turn.lang, visuals=[c.prompt_line() for c in visual_candidates],
+            )
+            started = False
+            async for piece in gw.stream(Task.TUTOR_REPLY, REPLY_PROMPT_REF, messages, variant=variant):
                 if not piece:
                     continue
-                started = True
-            clean = tag_filter.feed(piece)
-            if clean:
-                await queue.put(("token", {"text": clean}))
-        tail = tag_filter.finish()
-        if tail:
-            await queue.put(("token", {"text": tail}))
-        reply_text = tag_filter.text.rstrip() or "…"
+                if not started:
+                    piece = piece.lstrip()
+                    if not piece:
+                        continue
+                    started = True
+                clean = tag_filter.feed(piece)
+                if clean:
+                    await queue.put(("token", {"text": clean}))
+            tail = tag_filter.finish()
+            if tail:
+                await queue.put(("token", {"text": tail}))
+            reply_text = tag_filter.text.rstrip() or "…"
         visual = V.pick(tag_filter.ids, visual_candidates)
         # Жүйелік промпт тұрақты әрі кэштен өтеді: лимитке тек өзгеретін бөлігі мен жауап жазылады.
         dynamic_chars = sum(len(m.content) for m in messages if m.role != "system")
@@ -809,6 +827,10 @@ class TutorService:
             meta["visual_request"] = True
         elif visual_paced:
             meta["visual_paced"] = True
+        if not_in_database:
+            meta["not_in_database"] = True
+        if plan.test_item:
+            meta["test_item"] = True
         async with self._pool.acquire() as conn:
             ok = await self._finalize(conn, turn, rows, next_state, reply_text, meta, now.date(), usage.tokens)
         usage.recorded = True
@@ -1057,6 +1079,11 @@ class TutorService:
             has_prerequisite=parent is not None, parent_m_eff=parent_m, bridge_available=bridge is not None,
             known_neighbor=known_neighbor, unanswered_questions=unanswered, recent_styles=recent_styles,
         ))
+        # D105: тест сұрағы көшірілсе, тікелей жауап беретін сценарий жетелеуге (4) ауысады — модель тануын күтпейміз.
+        test_item = E.is_test_item(text) and route.scenario in DIRECT_ANSWER_SCENARIOS
+        if test_item:
+            route = replace(route, scenario="4", graph_action="STAY",
+                            style=E.apply_rhythm(E.SCENARIO_STYLE["4"], recent_styles))
 
         roles: dict[int, str] = {focal: "focal"}
         if route.graph_action == "BACKWARD" and parent is not None:
@@ -1078,6 +1105,8 @@ class TutorService:
         nodes = [node_line(n, role) for n, role in roles.items()]
 
         notes: list[str] = []
+        if test_item:
+            notes.append(TEST_ITEM_NOTE)
         if paste:
             notes.append("Оқушы күтпеген жерден ұзын, дайын абзац жіберді. Мақтама: тақырыпты өз сөзімен БІР сөйлеммен "
                          "түсіндіріп беруін сұра.")
@@ -1105,7 +1134,7 @@ class TutorService:
             scenario=route.scenario, style=route.style, status=status.value, focal=focal,
             parent=parent if route.graph_action == "BACKWARD" else None,
             bridge=bridge if route.graph_action == "FORWARD" else None,
-            tag_bridge=tags.bridge_node, paste_suspect=paste, update_focal=update_focal,
+            tag_bridge=tags.bridge_node, paste_suspect=paste, update_focal=update_focal, test_item=test_item,
             nodes=nodes, chunk_entities=chunk_entities[:40], notes=notes,
             next_state=self._next_state(next_focus, next_bridge, recent_styles, route.style, next_unanswered),
         )

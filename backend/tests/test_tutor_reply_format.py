@@ -195,6 +195,57 @@ class ContextScopeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(gw.variants, ["narrow"])        # шығыс токен шегі тар нұсқа (config: tutor_reply.narrow)
 
 
+class TestItemTests(NodeStateServiceTests):
+    def test_detector(self) -> None:
+        for text in ("Қазақ хандығы қашан құрылды? A) 1456 B) 1465 C) 1511",
+                     "Дұрыс жауапты таңда: Керей мен Жәнібек", "Выберите правильный ответ",
+                     "Which of the following is true?", "А) Керей\nВ) Жәнібек\nС) Абылай"):
+            self.assertTrue(E.is_test_item(text), text)
+        for text in ("А. Байтұрсынұлы кім?", "Қазақ хандығы туралы айтып берші", "1465 жылы не болды?"):
+            self.assertFalse(E.is_test_item(text), text)
+
+    async def test_pasted_test_question_goes_to_scaffolding(self) -> None:
+        from app.tutor.prompts import TEST_ITEM_NOTE
+
+        gw = FakeGateway(tags())
+        svc = TutorService(self.db, gateway=gw, clock=lambda: NOW)  # type: ignore[arg-type]
+        req = SendMessageRequest(client_request_id=uuid.uuid4(),
+                                 text="Қазақ хандығы қашан құрылды? A) 1456 B) 1465 C) 1511")
+        await collect(await svc.send(STUDENT, self.conv, req))
+        await svc.close()
+        meta = self.meta()
+        self.assertEqual((meta["scenario"], meta["test_item"]), ("4", True))
+        self.assertIn(TEST_ITEM_NOTE, gw.reply_messages[1].content)
+        self.assertNotIn("5–8 сөйлем", gw.reply_messages[1].content)   # кең түсіндіру ескертпесі жоқ
+
+
+class NotInDatabaseTests(NodeStateServiceTests):
+    async def test_off_topic_question_gets_fixed_reply_without_reply_llm(self) -> None:
+        # Тег моделі (LLM): фокус жоқ, ниеті — дерек сұрау; бэкенд: тегтің кілт сөзі бірде-бір чанкқа түспеді.
+        from app.tutor.prompts import not_in_database_reply
+
+        gw = FakeGateway(tags(focal_node=None, intent="FACT_LOOKUP", hl_keywords=["футбол"], ll_keywords=["Месси"]))
+        svc = TutorService(self.db, gateway=gw, clock=lambda: NOW)  # type: ignore[arg-type]
+        req = SendMessageRequest(client_request_id=uuid.uuid4(), text="Месси қай клубта ойнайды?")
+        events = await collect(await svc.send(STUDENT, self.conv, req))
+        await svc.close()
+        self.assertNotIn("stream:tutor_reply", gw.calls)
+        self.assertEqual("".join(p["text"] for e, p in events if e == "token"), not_in_database_reply("kk"))
+        self.assertEqual(events[-1][0], "done")
+        self.assertTrue(self.meta()["not_in_database"])
+        self.assertEqual(not_in_database_reply("ru"), "По этому вопросу в базе данных платформы нет сведений. "
+                                                      "Попробуй задать другой вопрос.")
+
+    async def test_small_talk_still_goes_to_the_reply_model(self) -> None:
+        gw = FakeGateway(tags(focal_node=None, intent="SMALL_TALK", hl_keywords=[], ll_keywords=[]), ["Сәлем!"])
+        svc = TutorService(self.db, gateway=gw, clock=lambda: NOW)  # type: ignore[arg-type]
+        req = SendMessageRequest(client_request_id=uuid.uuid4(), text="Сәлем, қалайсың?")
+        await collect(await svc.send(STUDENT, self.conv, req))
+        await svc.close()
+        self.assertIn("stream:tutor_reply", gw.calls)
+        self.assertNotIn("not_in_database", self.meta())
+
+
 class DigestTests(unittest.IsolatedAsyncioTestCase):
     async def test_backend_picks_the_review_topic(self) -> None:
         old = NOW.replace(year=NOW.year - 1)

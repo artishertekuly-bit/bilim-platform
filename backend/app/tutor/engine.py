@@ -64,6 +64,24 @@ def coverage(reply: str, description: str) -> float:
     return len(units & info_units(reply)) / len(units)
 
 
+# Нұсқа әріптері: латын A–E, кирилл А–Е, қазақ тесттеріндегі кирилл «С» және «Ә».
+_OPTION_RE = re.compile(r"(?:^|[\s(])([A-Ea-eА-ЕСӘа-есә])\s*[).]\s+\S", re.MULTILINE)
+_TEST_PHRASE_RE = re.compile(
+    r"дұрыс\s+жауап(?:ты)?\s+(?:таңда|белгіле|көрсет)|дұрыс\s+нұсқа|тест\s+сұра"
+    r"|выбери(?:те)?\s+(?:правильный|верный)\s+(?:ответ|вариант)|правильный\s+вариант"
+    r"|choose\s+the\s+(?:correct|right)\s+(?:answer|option)|which\s+of\s+the\s+following",
+    re.IGNORECASE,
+)
+
+
+def is_test_item(text: str) -> bool:
+    """D105: оқушы тест сұрағын көшіріп жіберді ме ($0): «дұрыс жауапты таңда» сияқты тіркес не ≥ 3 түрлі нұсқа
+    әрпі («A) … B) … C) …»). Модель мұны өзі тануы керек емес — маршрутты бэкенд жетелеуге (4) ауыстырады."""
+    if _TEST_PHRASE_RE.search(text or ""):
+        return True
+    return len({m.group(1).upper() for m in _OPTION_RE.finditer(text or "")}) >= 3
+
+
 def opens_by_exposure(tags: Tags) -> bool:
     """UNSEEN түйін тек тьютордың түсіндіруімен ашылатын жол (оқушының өз дәлелі де, қатесі де жоқ)."""
     student_evidence = tags.evidence_mode == "ACTIVE_CLAIM" and GAMMA_ARG.get(tags.arg_depth, 0.0) > 0

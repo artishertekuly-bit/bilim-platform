@@ -25,6 +25,19 @@ NOT_IN_DATABASE_I18N: dict[str, str] = {
     "ru": "По этому вопросу в базе данных платформы нет сведений",
     "en": "The platform's database has no information on this question",
 }
+# D105: бэкенд өзі қайтаратын «дерекқорда жоқ» жауабы (жауап моделі шақырылмайды), оқушының тілінде.
+ASK_ANOTHER_I18N: dict[str, str] = {
+    "kk": "Басқа сұрақ қойып көрші.",
+    "ru": "Попробуй задать другой вопрос.",
+    "en": "Try asking another question.",
+}
+
+
+def not_in_database_reply(lang: str = "kk") -> str:
+    target = normalize_lang(lang)
+    return f"{NOT_IN_DATABASE_I18N.get(target, NOT_IN_DATABASE)}. {ASK_ANOTHER_I18N.get(target, ASK_ANOTHER_I18N['kk'])}"
+
+
 MAX_CHUNK_CHARS = 1500
 MAX_DESCRIPTION_CHARS = 200
 MAX_CANDIDATE_LINES = 5
@@ -36,6 +49,8 @@ EPISODIC_STUDENT_CHARS = 300
 NO_TEXTBOOK_SCENARIOS = frozenset({"EMPATHY", "INJECTION", "META"})
 # D105: жауап көлемі сұрау ауқымына қарай — тек тікелей жауап беретін сценарийлерде (Сократтық т.б. өзгермейді).
 DIRECT_ANSWER_SCENARIOS = frozenset({"1", "2", "3A", "9", "11"})
+TEST_ITEM_NOTE = ("Оқушы тест сұрағын жіберді: дұрыс нұсқаны (әрпін де, өзін де) атама. Нұсқаларды бірге талдап, "
+                  "ойлануға жетелейтін 1 сұрақ қой.")
 SCOPE_NOTES = {
     "narrow": "Оқушы нақты бір нәрсені сұрады: 1–3 сөйлеммен қысқа әрі дәл жауап бер.",
     "broad": "Оқушы тақырыпты кең сұрады: 5–8 сөйлеммен (150 сөзге дейін) толық түсіндір.",
