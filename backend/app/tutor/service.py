@@ -1028,10 +1028,14 @@ class TutorService:
             None,
         )
 
+        # Оқушы көрген түйін = ағашта жолы бар түйін. Байланыстыру мен <nodes> үміткерлері тек солардан (D105).
+        neighbors = [n for n in [*(c.node_id for c in candidates), *focal_prereqs, *deps] if n != focal]
+        known_neighbor = any(n in st for n in neighbors)
+
         route = E.route(E.RouteInput(
             status=status, tags=tags, m_new=m_new, fail_streak=fail_streak,
             has_prerequisite=parent is not None, parent_m_eff=parent_m, bridge_available=bridge is not None,
-            unanswered_questions=unanswered, recent_styles=recent_styles,
+            known_neighbor=known_neighbor, unanswered_questions=unanswered, recent_styles=recent_styles,
         ))
 
         roles: dict[int, str] = {focal: "focal"}
@@ -1040,7 +1044,8 @@ class TutorService:
         if route.graph_action == "FORWARD" and bridge is not None:
             roles[bridge] = "bridge"
         for node in [c.node_id for c in candidates] + focal_prereqs[:2]:
-            if node in info and node not in roles and len(roles) < R.MAX_CANDIDATES:
+            # Көрмеген үміткер (U) жауап промптына берілмейді: модель оған секіріп, оқушы білмейтін ұғымнан сұрайды.
+            if node in info and node in st and node not in roles and len(roles) < R.MAX_CANDIDATES:
                 roles[node] = "candidate"
         nodes = [node_line(n, role) for n, role in roles.items()]
 

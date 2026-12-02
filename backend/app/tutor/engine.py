@@ -232,11 +232,12 @@ def update_node(
 
 
 def _open_row(tags: Tags, *, now: datetime, weight: float) -> NodeState | None:
-    """§3.3: UNSEEN түйінмен алғашқы танысу."""
+    """§3.3: UNSEEN түйінмен алғашқы танысу. Тек фокус түйін ашылады: BRIDGE не фондық түйінді оқушы көрген жоқ,
+    оған жол ашылса, ол «танысқан» болып көрініп, келесі жауаптар оған байланыстырады (D105)."""
+    if weight < W_FOCAL:
+        return None
     error = tags.error_type
     if error in DELTA_ERR:
-        if weight < W_FOCAL:
-            return None
         # Қате түсінікпен танысу да ағашқа жазылады: келесі жолы түйін EXPOSED, F_streak = 1.
         return NodeState(mastery=0.0, fail_streak=1, error_type=error, last_interaction=now)
 
@@ -290,6 +291,7 @@ class RouteInput:
     has_prerequisite: bool = False
     parent_m_eff: float | None = None
     bridge_available: bool = False      # меңгерілмеген көрші түйін бар ма
+    known_neighbor: bool = True         # оқушы бұрын көрген (ағашта жолы бар) көрші/үміткер түйін бар ма
     unanswered_questions: int = 0
     recent_styles: tuple[str, ...] = ()
 
@@ -317,7 +319,9 @@ def choose_scenario(inp: RouteInput) -> str:
         if inp.m_new is not None:  # дұрыс ACTIVE_CLAIM: маршрут M_new бойынша қайта таңдалады (§5.1)
             return choose_scenario(replace(inp, status=mastery_band(inp.m_new), m_new=None))
         if tags.intent == "TOPIC_EXPLORE" and inp.unanswered_questions < CAP_DIRECT:
-            return "2"
+            # 2-сценарий жаңа тақырыпты оқушы БІЛЕТІН тақырыппен байланыстырады; ондай түйін жоқ болса — 3A
+            # (түсіндіру және сол тақырып бойынша жеңіл сұрақ), әйтпесе сұрақ оқушы көрмеген ұғымға кетеді.
+            return "2" if inp.known_neighbor else "3A"
         return "1"
 
     if status is Status.DECAYED:

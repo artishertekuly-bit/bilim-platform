@@ -3,14 +3,17 @@
 
 from __future__ import annotations
 
+import json
 import unittest
 import uuid
+from dataclasses import replace
 from unittest import mock
 
+from app.tutor import engine as E
 from app.tutor import retrieval as R
 from app.tutor.aliases import AliasIndex
 from app.tutor.dto import SendMessageRequest
-from app.tutor.prompts import RICH_CONTEXT_SCENARIOS, SCENARIO_GUIDE, SYSTEM
+from app.tutor.prompts import RICH_CONTEXT_SCENARIOS, SYSTEM
 from app.tutor.service import TutorService
 from tests.test_tutor_service import NOW, STUDENT, SUBJECT, FakeDB, FakeGateway, collect, tags
 
@@ -34,10 +37,60 @@ class PromptRuleTests(unittest.TestCase):
     def test_natural_teacher_voice(self) -> None:
         self.assertIn("11. Тірі мұғалім сияқты табиғи сөйле", SYSTEM)
         self.assertNotIn("«дерекқорда бұл туралы нақты дерек жоқ» деп айт", SYSTEM)
-        self.assertIn("басқа тұлғаға не оқиғаға секірме", SYSTEM)
 
-    def test_zpd_question_stays_on_topic_without_known_nodes(self) -> None:
-        self.assertIn("Ондай түйін болмаса, дәл осы тақырыптың өзі бойынша", SCENARIO_GUIDE["2"])
+
+class NodeStateTests(unittest.TestCase):
+    """Түйін күйі: оқушы көрмеген түйін «танысқан» болып ашылмайды, байланыстыру тек көргеніне."""
+
+    def test_bridge_never_opens_an_unseen_node(self) -> None:
+        tag = E.Tags(intent="TOPIC_EXPLORE", evidence_mode="PASSIVE_ASK", arg_depth="NONE", bloom_level="UNDERSTAND",
+                     error_type="NONE")
+        self.assertIsNone(E.update_node(None, tag, now=NOW, weight=E.W_BRIDGE))
+        self.assertIsNotNone(E.update_node(None, tag, now=NOW, weight=E.W_FOCAL))   # фокус — ашылады
+        seen = E.NodeState(mastery=0.2, last_interaction=NOW)
+        self.assertIsNotNone(E.update_node(seen, replace(tag, arg_depth="FULL", evidence_mode="ACTIVE_CLAIM"),
+                                           now=NOW, weight=E.W_BRIDGE))         # көргені — жаңарады
+
+    def test_scenario_2_only_with_a_known_neighbor(self) -> None:
+        tag = E.Tags(intent="TOPIC_EXPLORE", evidence_mode="PASSIVE_ASK")
+        self.assertEqual(E.choose_scenario(E.RouteInput(status=E.Status.UNSEEN, tags=tag, known_neighbor=True)), "2")
+        self.assertEqual(E.choose_scenario(E.RouteInput(status=E.Status.UNSEEN, tags=tag, known_neighbor=False)), "3A")
+
+
+class NodeStateServiceTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self.db = FakeDB()
+        self.conv = str(uuid.uuid4())
+        self.db.conversations[self.conv] = dict(student_id=STUDENT, subject_id=SUBJECT, state="{}")
+
+    async def send(self, tag) -> FakeGateway:
+        gw = FakeGateway(tag)
+        svc = TutorService(self.db, gateway=gw, clock=lambda: NOW)  # type: ignore[arg-type]
+        req = SendMessageRequest(client_request_id=uuid.uuid4(), text="Қазақ хандығы туралы айтшы")
+        await collect(await svc.send(STUDENT, self.conv, req))
+        await svc.close()
+        return gw
+
+    def meta(self) -> dict:
+        return json.loads([m for m in self.db.messages if m["role"] == "tutor"][-1]["meta"])
+
+    async def test_unseen_student_gets_no_bridge_state_and_no_foreign_link(self) -> None:
+        # Тегтер n2-ні bridge деп белгіледі, бірақ оқушы оны көрген жоқ: ағашқа тек фокус (1) жазылады,
+        # көрген көршісі жоқ — 3A (2-сценарий байланыстыратын тақырып жоқ), <nodes>-та тек фокус.
+        gw = await self.send(tags(bridge_node="n2"))
+        self.assertEqual(sorted(n for s, n in self.db.tree if s == STUDENT), [1])
+        self.assertEqual(self.meta()["scenario"], "3A")
+        nodes = gw.reply_messages[1].content.split("<nodes>")[1].split("</nodes>")[0]
+        self.assertIn("FOCAL Қазақ хандығы", nodes)
+        self.assertNotIn("CANDIDATE", nodes)
+
+    async def test_seen_neighbor_enables_scenario_2_and_appears_in_nodes(self) -> None:
+        self.db.tree[(STUDENT, 3)] = dict(initial_mastery=0.6, bloom_level="UNDERSTAND", review_count=2, fail_streak=0,
+                                          error_type="NONE", last_interaction=NOW)
+        gw = await self.send(tags())
+        self.assertEqual(self.meta()["scenario"], "2")
+        self.assertIn("CANDIDATE Керей", gw.reply_messages[1].content)
+        self.assertNotIn("CANDIDATE Ақ Орда", gw.reply_messages[1].content)   # көрмеген үміткер жоқ
 
 
 class RichContextTests(unittest.IsolatedAsyncioTestCase):

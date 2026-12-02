@@ -432,11 +432,11 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(names, ["token", "token", "done"])
         self.assertEqual("".join(p["text"] for e, p in events if e == "token"), "Қазақ хандығы 1465 жылы құрылды.")
         self.assertEqual(gw.calls, ["embed:corpus", "complete:tutor_tags", "stream:tutor_reply"])
-        # UNSEEN + TOPIC_EXPLORE → 2-сценарий, экспозиция 0.20.
+        # UNSEEN + TOPIC_EXPLORE, көрген көршісі жоқ → 3A (D105; бар болса 2), экспозиция 0.20.
         self.assertEqual(self.db.tree[(STUDENT, 1)]["initial_mastery"], 0.20)
         reply = next(m for m in self.db.messages if m["role"] == "tutor")
         meta = json.loads(reply["meta"])
-        self.assertEqual((reply["status"], meta["scenario"], meta["style"]), ("complete", "2", "CLEAR_EXPLAINER"))
+        self.assertEqual((reply["status"], meta["scenario"], meta["style"]), ("complete", "3A", "CLEAR_EXPLAINER"))
         self.assertEqual(json.loads(self.db.conversations[self.conv]["state"])["focus"], 1)
         self.assertGreater(self.db.tokens[(STUDENT, NOW.date())], 1100)
         # Ішкі белгілер жауап промптына кіреді, бірақ клиентке барған оқиғаларда жоқ.
@@ -629,7 +629,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(events[-1][0], "done")
         self.assertIn("states", self.db.queries)  # баяу жол
         self.assertGreater(self.db.tree[(STUDENT, 1)]["initial_mastery"], 0.2)  # жаңа күйден есептелді
-        self.assertEqual(self.reply_meta()["scenario"], "2")
+        self.assertEqual(self.reply_meta()["scenario"], "3A")
         tokens = self.db.tokens[(STUDENT, NOW.date())]
         self.assertLess(tokens, 2 * 1100)  # токен бір рет қана
 
@@ -678,7 +678,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         events = await self.send(self.service(gw), "Керей кім?", rid)
         self.assertEqual(events[-1][0], "done")
         self.assertEqual(sum(m["role"] == "student" for m in self.db.messages), 1)
-        self.assertEqual(self.reply_meta()["scenario"], "2")
+        self.assertEqual(self.reply_meta()["scenario"], "3A")
 
     async def test_foreign_conversation_is_404(self) -> None:
         svc = self.service(FakeGateway(tags()))
