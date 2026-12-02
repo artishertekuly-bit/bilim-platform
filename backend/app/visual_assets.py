@@ -60,7 +60,11 @@ def mount_static(app: Any) -> bool:
     base = base_url()
     if not directory or not base.startswith("/") or not Path(directory).is_dir():
         return False
+    import mimetypes
+
     from starlette.staticfiles import StaticFiles
+
+    mimetypes.add_type("image/webp", ".webp")  # Windows тізілімі .webp-ті text/plain деп беруі мүмкін
 
     class _CachedStatic(StaticFiles):
         async def get_response(self, path: str, scope: Any) -> Any:
@@ -69,7 +73,8 @@ def mount_static(app: Any) -> bool:
                 response.headers["Cache-Control"] = CACHE_CONTROL
             return response
 
-    app.mount(base, _CachedStatic(directory=directory), name="visual_assets")
+    # follow_symlink: `<subject>/` әдетте junction/symlink (books/*_images); `..` бәрібір abspath бойынша тексеріледі.
+    app.mount(base, _CachedStatic(directory=directory, follow_symlink=True), name="visual_assets")
     return True
 
 

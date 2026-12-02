@@ -40,3 +40,6 @@ blob-report/
 
 # Imported question bank (large local data)
 data/question_bank/
+
+# D105: local junctions to textbook images (served by the backend in dev)
+/visual_assets/
