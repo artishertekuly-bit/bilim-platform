@@ -1,9 +1,9 @@
 // D105: textbook image chosen by the tutor (text-only selection, no vision tokens).
-// Lazy-loaded .webp, type badge, title + book/page caption, click-to-zoom lightbox.
+// Lazy-loaded .webp, type badge, title, click-to-zoom lightbox. No grade/page: those are textbook internals.
 
 import { useState } from 'react';
 
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { useT, type MessageKey } from '@/i18n';
 import { visualSrc, type TutorVisual } from '@/lib/tutor-api';
 
@@ -23,9 +23,6 @@ export default function TutorVisualCard({ visual }: { visual: TutorVisual }) {
   const [open, setOpen] = useState(false);
   const src = visualSrc(visual.url);
   const badge = TYPE_KEYS[visual.asset_type] ? t(TYPE_KEYS[visual.asset_type]) : visual.asset_type;
-  const caption = [visual.book, visual.page ? t('tutor.visual.page', { page: visual.page }) : null]
-    .filter(Boolean)
-    .join(' · ');
   const ratio = visual.width && visual.height ? `${visual.width} / ${visual.height}` : '4 / 3';
 
   return (
@@ -52,12 +49,10 @@ export default function TutorVisualCard({ visual }: { visual: TutorVisual }) {
       </button>
       <figcaption className="px-3 py-2 text-[13px] leading-snug">
         <span className="block font-semibold text-bl-ink">{visual.title}</span>
-        {caption ? <span className="block text-bl-ink2">{caption}</span> : null}
       </figcaption>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-w-[min(96vw,1100px)] gap-2 p-3">
+        <DialogContent className="max-w-[min(96vw,1100px)] gap-2 p-3" aria-describedby={undefined}>
           <DialogTitle className="pr-8 text-base">{visual.title}</DialogTitle>
-          {caption ? <DialogDescription>{caption}</DialogDescription> : null}
           <img src={src} alt={visual.title} decoding="async" className="max-h-[80vh] w-full object-contain" />
         </DialogContent>
       </Dialog>
