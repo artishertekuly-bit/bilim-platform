@@ -477,4 +477,10 @@ async def digest(conn: Any, student_id: str, now: datetime, limit: int = 8) -> s
         "STRUGGLING": "Қиындық туғызған",
         "EXPOSED": "Жаңа танысқан",
     }
-    return "\n".join(f"{labels[k]}: {', '.join(v)}" for k, v in groups.items() if v)
+    lines = [f"{labels[k]}: {', '.join(v)}" for k, v in groups.items() if v]
+    # D105: қайталауға ұсынылатын тақырыпты бэкенд таңдайды (бұрын модель ұзын ережемен өзі іздейтін):
+    # ұмытыла бастаған → қиындық туғызған → жаңа танысқан → бекіп келе жатқан.
+    review = next((groups[k][0] for k in ("DECAYED", "STRUGGLING", "EXPOSED", "DEVELOPING") if groups[k]), None)
+    if review is not None:
+        lines.append(f"Қайталауға: {review}")
+    return "\n".join(lines)

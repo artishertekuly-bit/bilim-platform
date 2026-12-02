@@ -35,8 +35,28 @@ class GenericWordTests(unittest.TestCase):
 
 class PromptRuleTests(unittest.TestCase):
     def test_natural_teacher_voice(self) -> None:
-        self.assertIn("11. Тірі мұғалім сияқты табиғи сөйле", SYSTEM)
+        self.assertIn("9. Тірі мұғалім сияқты табиғи сөйле", SYSTEM)
         self.assertNotIn("«дерекқорда бұл туралы нақты дерек жоқ» деп айт", SYSTEM)
+
+    def test_reply_prompt_has_no_node_ids_or_state_codes(self) -> None:
+        # D105: id (n1…) мен күй коды (U, M.20, GAP) жауап промптына бармайды: сценарийді қозғалтқыш таңдап қойған.
+        from app.tutor.prompts import NodeLine, build_reply_messages
+
+        messages = build_reply_messages(
+            scenario="5", style="ROOT_CONNECTOR", episodic=[], student_text="Білмеймін", chunks=["мәтін"],
+            nodes=[NodeLine("n1", "Қазақ хандығы", "n1:GAP", "focal", "1465 ж. құрылды", prerequisites=("Ақ Орда",)),
+                   NodeLine("n2", "Ақ Орда", "n2:M.40", "parent", "Хандық")],
+        )
+        context = messages[1].content
+        self.assertIn("Негізгі тақырып: Қазақ хандығы (алғышарттары: Ақ Орда) — 1465 ж. құрылды", context)
+        self.assertIn("Алғышарт тақырып: Ақ Орда — Хандық", context)
+        for leak in ("n1", "n2", "GAP", "M.40", "FOCAL", "PARENT"):
+            self.assertNotIn(leak, context)
+        self.assertNotIn("M мәні", SYSTEM)
+        self.assertNotIn("<reply_language>", SYSTEM)   # тіл ережесі бейтарап; ru/en нұсқауы бөлек
+
+    def test_length_rule_defers_to_notes(self) -> None:
+        self.assertIn("Жауап ұзындығы <notes>-та берілсе — соны ұста", SYSTEM)
 
 
 class NodeStateTests(unittest.TestCase):
@@ -83,16 +103,18 @@ class NodeStateServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sorted(n for s, n in self.db.tree if s == STUDENT), [1])
         self.assertEqual(self.meta()["scenario"], "3A")
         nodes = gw.reply_messages[1].content.split("<nodes>")[1].split("</nodes>")[0]
-        self.assertIn("FOCAL Қазақ хандығы", nodes)
-        self.assertNotIn("CANDIDATE", nodes)
+        self.assertIn("Негізгі тақырып: Қазақ хандығы", nodes)
+        self.assertNotIn("Байланысты тақырып", nodes)
+        self.assertNotIn("Оқушы білетін тақырып", nodes)
 
     async def test_seen_neighbor_enables_scenario_2_and_appears_in_nodes(self) -> None:
         self.db.tree[(STUDENT, 3)] = dict(initial_mastery=0.6, bloom_level="UNDERSTAND", review_count=2, fail_streak=0,
                                           error_type="NONE", last_interaction=NOW)
         gw = await self.send(tags())
         self.assertEqual(self.meta()["scenario"], "2")
-        self.assertIn("CANDIDATE Керей", gw.reply_messages[1].content)
-        self.assertNotIn("CANDIDATE Ақ Орда", gw.reply_messages[1].content)   # көрмеген үміткер жоқ
+        # Байланыстыратын тақырыпты бэкенд таңдады (оқушы көрген Керей), көрмеген Ақ Орда тақырып ретінде берілмейді.
+        self.assertIn("Оқушы білетін тақырып: Керей", gw.reply_messages[1].content)
+        self.assertNotIn("тақырып: Ақ Орда", gw.reply_messages[1].content)
 
 
 class TitleAliasTests(unittest.TestCase):
@@ -164,11 +186,33 @@ class ContextScopeTests(unittest.IsolatedAsyncioTestCase):
         calls, gw = await self.run_turn(tags(), "Қазақ хандығы туралы айтып берші")
         self.assertEqual((calls[-1]["limit"], calls[-1]["max_chars"]), R.CONTEXT_BUDGETS["broad"])
         self.assertIn(SCOPE_NOTES["broad"], gw.reply_messages[1].content)
+        self.assertEqual(gw.variants, [None])            # сапалы модель, әдепкі шығыс шегі
 
     async def test_narrow_request_gets_small_context_and_short_answer(self) -> None:
         calls, gw = await self.run_turn(tags(intent="FACT_LOOKUP"), "Қазақ хандығы қашан құрылды?")
         self.assertEqual((calls[-1]["limit"], calls[-1]["max_chars"]), R.CONTEXT_BUDGETS["narrow"])
         self.assertIn(SCOPE_NOTES["narrow"], gw.reply_messages[1].content)
+        self.assertEqual(gw.variants, ["narrow"])        # шығыс токен шегі тар нұсқа (config: tutor_reply.narrow)
+
+
+class DigestTests(unittest.IsolatedAsyncioTestCase):
+    async def test_backend_picks_the_review_topic(self) -> None:
+        old = NOW.replace(year=NOW.year - 1)
+
+        class Conn:
+            async def fetch(self, sql, *args):
+                return [
+                    dict(canonical_name="Абылай хан", initial_mastery=0.9, bloom_level="APPLY", review_count=3,
+                         fail_streak=0, error_type="NONE", last_interaction=NOW),
+                    dict(canonical_name="Бөкей Ордасы", initial_mastery=0.2, bloom_level="REMEMBER", review_count=1,
+                         fail_streak=0, error_type="NONE", last_interaction=NOW),
+                    dict(canonical_name="Түрік қағанаты", initial_mastery=0.8, bloom_level="UNDERSTAND", review_count=1,
+                         fail_streak=0, error_type="NONE", last_interaction=old),
+                ]
+
+        digest = await R.digest(Conn(), STUDENT, NOW)
+        self.assertIn("Жаңа танысқан: Бөкей Ордасы", digest)
+        self.assertTrue(digest.endswith("Қайталауға: Түрік қағанаты"), digest)   # ұмытыла бастаған бірінші
 
 
 if __name__ == "__main__":

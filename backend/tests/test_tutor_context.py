@@ -165,9 +165,10 @@ class ReplyPromptTests(unittest.TestCase):
         self.assertEqual([reply_variant(s) for s in ("1", "2", "4", "6B", "9")], [None] * 5)
 
     def test_meta_guide_does_not_invent_missing_groups(self) -> None:
+        # D105: қайталау тақырыбын бэкенд таңдайды (дайджесттегі «Қайталауға»), ереже қысқа.
         guide = SCENARIO_GUIDE["META"]
-        self.assertIn("<digest>-те жоқ топты атама", guide)
-        self.assertIn("болмаса", guide)
+        self.assertIn("онда жоқ топты атама", guide)
+        self.assertIn("«Қайталауға»", guide)
 
 
 class DbTests(unittest.TestCase):

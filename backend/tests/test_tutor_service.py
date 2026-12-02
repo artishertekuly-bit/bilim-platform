@@ -488,7 +488,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((meta["scenario"], meta["parent"]), ("5", 2))
         self.assertEqual(json.loads(self.db.conversations[self.conv]["state"])["focus"], 2)
         self.assertEqual(self.db.tree[(STUDENT, 1)]["fail_streak"], 2)
-        self.assertIn("PARENT", gw.reply_messages[1].content)
+        self.assertIn("Алғышарт тақырып: Ақ Орда", gw.reply_messages[1].content)
 
     async def test_focus_stays_when_reply_ignores_parent(self) -> None:
         # D87: тексерілмеген textbook_order аталығы жауапта аталмаса, фокус ауыспайды.

@@ -750,7 +750,7 @@ class TutorService:
                 visual_candidates = visual_candidates[: V.MAX_CANDIDATES]
 
         # 4-қадам: жауап ағыны. Жеңіл сценарийлер — арзан модель (D88).
-        variant = reply_variant(plan.scenario)
+        variant = reply_variant(plan.scenario, context_scope)
         messages = build_reply_messages(
             scenario=plan.scenario, style=plan.style, nodes=plan.nodes, chunks=chunks, episodic=episodic,
             student_text=text, digest=plan.digest, notes=[*plan.notes, *scope_notes, *visual_notes], lang=turn.lang,
@@ -981,7 +981,9 @@ class TutorService:
             return NodeLine(
                 alias=name, name=node.name, code=E.state_code(name, st.get(node_id), now), role=role,
                 description=node.description, grade=node.grade, paragraph_no=node.paragraph_no,
-                prerequisites=tuple(alias[p] for p in prereq.get(node_id, []) if p in alias) if with_prereqs else (),
+                # D105: алғышарттар атауымен (id жауап промптына бармайды), ең көбі 3.
+                prerequisites=tuple(info[p].name for p in prereq.get(node_id, []) if p in info)[:3]
+                if with_prereqs else (),
             )
 
         if gate is E.Gate.PROMPT_INJECTION:
@@ -1061,6 +1063,14 @@ class TutorService:
             roles[parent] = "parent"
         if route.graph_action == "FORWARD" and bridge is not None:
             roles[bridge] = "bridge"
+        if route.scenario == "2":
+            # D105: 2-сценарийдің байланыстыратын тақырыбын бэкенд таңдайды: оқушы көрген көршілердің ішінен граф
+            # бойынша ең жақыны (алғышарт/тәуелді), содан кейін ең жақсы меңгергені. Модель өзі іздемейді.
+            graph_near = set(focal_prereqs) | set(deps)
+            known = [n for n in dict.fromkeys(neighbors) if n in st and n in info]
+            link = min(known, key=lambda n: (n not in graph_near, -E.effective_mastery(st.get(n), now)), default=None)
+            if link is not None:
+                roles[link] = "link"
         for node in [c.node_id for c in candidates] + focal_prereqs[:2]:
             # Көрмеген үміткер (U) жауап промптына берілмейді: модель оған секіріп, оқушы білмейтін ұғымнан сұрайды.
             if node in info and node in st and node not in roles and len(roles) < R.MAX_CANDIDATES:

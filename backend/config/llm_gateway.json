@@ -92,7 +92,8 @@
     "tutor_reply": {
       "model": "strong", "mode": "stream", "temperature": 0.7, "reasoning_effort": "none", "max_output_tokens": 1200, "timeout_s": 60, "fallback": ["reserve"], "prompt_cache": true,
       "variants": {
-        "light": { "model": "small", "reasoning_effort": "none", "max_output_tokens": 700 }
+        "light": { "model": "small", "reasoning_effort": "none", "max_output_tokens": 700 },
+        "narrow": { "max_output_tokens": 400 }
       }
     },
     "examiner_dialog": { "model": "strong", "mode": "stream", "temperature": 0.3, "reasoning_effort": "low", "max_output_tokens": 3000, "timeout_s": 60 },

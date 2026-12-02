@@ -279,7 +279,7 @@ class RuntimeUnitTests(unittest.IsolatedAsyncioTestCase):
     def test_reply_prompt_has_no_grade_or_paragraph_references(self) -> None:
         from app.tutor.prompts import SYSTEM, NodeLine, build_reply_messages
 
-        self.assertIn("10. Сыныпты, параграф (§)", SYSTEM)
+        self.assertIn("сыныпты, параграфты (§)", SYSTEM)
         self.assertIn("жауаптың ең соңына [[VISUAL:<id>]]", SYSTEM)
         messages = build_reply_messages(
             scenario="2", style="CLEAR_EXPLAINER", episodic=[], student_text="Әбілқайыр кім?",
