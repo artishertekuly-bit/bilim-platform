@@ -417,7 +417,8 @@ class ServiceVisualTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('[VISUAL_CANDIDATE id=kz1 type=map title="Сурет kz1" entities="қазақ хандығы"]', prompt)
         self.assertNotIn("w1", prompt)                                        # басқа пән кірмейді
         self.assertEqual(self.rag.calls[-1][0], "kz_history")
-        self.assertEqual(self.rag.calls[-1][1][:2], ["n1", "v1"])             # промптағы чанктар бірінші
+        # Промптағы чанктар бірінші, граф қашықтығы ретімен: v1 фокусты («Қазақ хандығы») атайды → алда (D105).
+        self.assertEqual(self.rag.calls[-1][1][:2], ["v1", "n1"])
         state = json.loads(self.db.conversations[self.conv]["state"])
         self.assertEqual(state["shown_visuals"], ["kz1"])
         meta = json.loads(self.last_reply()["meta"])

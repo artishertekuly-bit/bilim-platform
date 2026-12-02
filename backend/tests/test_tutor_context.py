@@ -47,25 +47,43 @@ def compose(nodes, vector, terms, limit=4):
 
 
 class ComposeTests(unittest.TestCase):
+    """D105: ранг = граф қашықтығының салмағы (фокус 6, көрші 3, басқа ұғым 1, векторлық 2) + кілт сөз ұпайы."""
+
     TERMS = [("1465", 2)]
 
-    def test_boosted_node_chunk_goes_first(self) -> None:
-        nodes = [("a", "1465 жылы хандық құрылды", 2), ("b", "Хандықтың қоғамы", 0)]
+    def test_focal_chunks_rank_first(self) -> None:
+        nodes = [("other", "1465 жылы хандық құрылды", 2, 2), ("focal", "Хандықтың қоғамы", 0, 0)]
         vector = [("v1", "Тұрмыс пен салт"), ("v2", "Әлеуметтік құрылым")]
         self.assertEqual(
             compose(nodes, vector, self.TERMS),
-            ["1465 жылы хандық құрылды", "Тұрмыс пен салт", "Әлеуметтік құрылым", "Хандықтың қоғамы"],
+            ["Хандықтың қоғамы", "1465 жылы хандық құрылды", "Тұрмыс пен салт", "Әлеуметтік құрылым"],
         )
-        # D88: әдепкі — тек 1–2 дәл чанк.
-        self.assertEqual(R.compose_chunks(nodes, vector, self.TERMS), ["1465 жылы хандық құрылды", "Тұрмыс пен салт"])
+        # D88: әдепкі бюджет — 2 чанк.
+        self.assertEqual(R.compose_chunks(nodes, vector, self.TERMS), ["Хандықтың қоғамы", "1465 жылы хандық құрылды"])
 
-    def test_without_keyword_hits_vector_order_is_kept(self) -> None:
-        # Кілт сөз ешбір чанкқа түспесе — таза векторлық реттілік, түйін чанктары тек бос орынға.
-        nodes = [("a", "Хандықтың қоғамы", 0)]
-        vector = [("v1", "Бірінші"), ("v2", "Екінші"), ("v3", "Үшінші"), ("v4", "Төртінші")]
-        self.assertEqual(compose(nodes, vector, self.TERMS), ["Бірінші", "Екінші", "Үшінші", "Төртінші"])
-        self.assertEqual(compose(nodes, vector[:1], self.TERMS), ["Бірінші", "Хандықтың қоғамы"])
-        self.assertEqual(compose(nodes, vector[:2], []), ["Бірінші", "Екінші", "Хандықтың қоғамы"])
+    def test_strong_keyword_match_can_still_beat_the_focal(self) -> None:
+        # Тег моделі фокусты қате таңдаса да (D87), қатты сәйкескен чанк алға шығады.
+        terms = [("1465", 2), ("керей", 2)]
+        nodes = [("focal", "Басқа тақырып", 0, 0)]
+        vector = [("v1", "[Тақырып: 1465 Керей] 1465 жылы Керей хан болды")]
+        self.assertEqual(compose(nodes, vector, terms)[0], "[Тақырып: 1465 Керей] 1465 жылы Керей хан болды")
+
+    def test_vector_chunk_naming_the_focal_counts_as_focal(self) -> None:
+        nodes = [("near", "Аталық түйін", 0, 1)]
+        vector = [("v1", "Жалпы мәтін"), ("v2", "Абылай хан жорықтары")]
+        self.assertEqual(R.compose_chunks(nodes, vector, [], focal_names=["Абылай хан"]),
+                         ["Абылай хан жорықтары", "Аталық түйін"])
+
+    def test_focal_chunk_with_most_node_information_wins(self) -> None:
+        # Фокустың өз чанктарының ішінде — оның сипаттамасындағы деректі көп қамтитыны (негізгі деректер).
+        desc = "Темучиннің басқа аты, 1206 жылы моңғол ақсүйектерінің құрылтайында әмірші болып сайланған"
+        nodes = [("passing", "Қарақытай мемлекеті туралы, Шыңғысхан бір рет аталады", 0, 0),
+                 ("main", "1206 жылы құрылтайда моңғол ақсүйектері Темучинді әмірші етіп сайлады", 0, 0)]
+        self.assertEqual(R.compose_chunks(nodes, [], [], limit=1, max_chars=None, focal_description=desc),
+                         ["1206 жылы құрылтайда моңғол ақсүйектері Темучинді әмірші етіп сайлады"])
+
+    def test_rows_without_distance_count_as_neighbors(self) -> None:
+        self.assertEqual(compose([("a", "Түйін", 0)], [("v1", "Вектор")], []), ["Түйін", "Вектор"])
 
     def test_vector_chunks_are_reranked_stably(self) -> None:
         vector = [("v1", "Тұрмыс"), ("v2", "1465 жылы"), ("v3", "Салт")]

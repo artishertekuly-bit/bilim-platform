@@ -718,13 +718,21 @@ class TutorService:
             terms = R.keyword_terms(parsed.hl_keywords, parsed.ll_keywords)
             # Аты аталған ұғымдар мен алдыңғы фокустың чанктары да кілт сөз бойынша таңдалады (D87).
             extra_entities = [e for i in [*lexical, prev_focus] if i in info for e in info[i].entity_ids]
-            node_chunk_rows: list[tuple[str, str, int]] = []
-            if plan.chunk_entities or extra_entities:
-                node_chunk_rows = await R.node_chunks(
-                    self._rag, plan.chunk_entities, terms, subject_id=subject_id, extra_entity_ids=extra_entities[:40]
-                )
             limit, max_chars = R.CONTEXT_BUDGETS[context_scope]
-            chunk_rows = R.compose_chunk_rows(node_chunk_rows, cdata.chunks, terms, limit=limit, max_chars=max_chars)
+            focal_info = info.get(plan.focal) if plan.focal is not None else None
+            node_chunk_rows: list[tuple[str, str, int, int]] = []
+            if plan.chunk_entities or extra_entities:
+                # D105: чанктар граф қашықтығы бойынша (фокус → көрші → басқа); бюджетті фокустың өзі толтыра алады.
+                node_chunk_rows = await R.node_chunks(
+                    self._rag, plan.chunk_entities, terms, subject_id=subject_id, extra_entity_ids=extra_entities[:40],
+                    focal_entity_ids=list(focal_info.entity_ids) if focal_info else (),
+                    limit=R.NODE_CANDIDATES,
+                )
+            chunk_rows = R.compose_chunk_rows(
+                node_chunk_rows, cdata.chunks, terms, limit=limit, max_chars=max_chars,
+                focal_names=[focal_info.name] if focal_info else (),
+                focal_description=focal_info.description if focal_info else "",
+            )
             chunks = [content for _, content in chunk_rows]
             if self._visuals is not None and chunks and not visual_paced:
                 # Промптағы чанктар бірінші, қалған табылғандары кейін (сурет рейтингі осы ретпен).

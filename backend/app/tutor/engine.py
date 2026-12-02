@@ -45,7 +45,7 @@ _UNIT_STOPWORDS = frozenset({
 })
 
 
-def _units(text: str) -> set[str]:
+def info_units(text: str) -> set[str]:
     """Мазмұнды бірліктер: ≥ 2 цифрлы сан (жыл) дәл күйінде, ≥ 4 әріпті сөз — 5 әріпті түбірімен (жалғауға төзімді)."""
     out: set[str] = set()
     for token in _UNIT_RE.findall((text or "").lower()):
@@ -58,10 +58,10 @@ def _units(text: str) -> set[str]:
 
 def coverage(reply: str, description: str) -> float:
     """Жауап түйін сипаттамасындағы ақпараттың қанша үлесін қамтыды (0–1). Сипаттама бос болса — 1."""
-    units = _units((description or "")[:DESCRIPTION_UNITS_CHARS])
+    units = info_units((description or "")[:DESCRIPTION_UNITS_CHARS])
     if not units:
         return 1.0
-    return len(units & _units(reply)) / len(units)
+    return len(units & info_units(reply)) / len(units)
 
 
 def opens_by_exposure(tags: Tags) -> bool:

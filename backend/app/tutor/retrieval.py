@@ -18,9 +18,9 @@ from datetime import datetime
 from typing import Any
 
 from . import queries as Q
-from .aliases import GENERIC_WORDS
+from .aliases import GENERIC_WORDS, mentions
 from .db import vector_literal
-from .engine import NodeState
+from .engine import DESCRIPTION_UNITS_CHARS, NodeState, info_units
 
 VECTOR_ENTITY_LIMIT = 40
 VECTOR_NODE_LIMIT = 6
@@ -281,7 +281,9 @@ async def node_chunks(
     *,
     subject_id: str | None,
     extra_entity_ids: Sequence[str] = (),
-) -> list[tuple[str, str, int]]:
+    focal_entity_ids: Sequence[str] = (),
+    limit: int = NODE_CHUNK_LIMIT,
+) -> list[tuple[str, str, int, int]]:
     """Түйін entity-лері кездесетін чанктар: кілт сөзі көп сәйкескені алдымен, тең болса — негізгі түйіндікі
     (фокус / аталық / көпір), содан кейін оқулық реті бойынша.
 
@@ -295,30 +297,37 @@ async def node_chunks(
     pool = list(dict.fromkeys([*primary, *extra_entity_ids]))
     if not pool or not subject_id:
         return []
+    focal = list(dict.fromkeys(focal_entity_ids)) or primary
+    near = [e for e in primary if e not in focal]
+    # D105: граф қашықтығы бойынша ранкинг (TIER_WEIGHT): 0 — фокустың өз чанкы, 1 — көрші (аталық/көпір),
+    # 2 — мәтінде аталған басқа ұғым не алдыңғы фокус. Реті: қашықтық салмағы + кілт сөз ұпайы.
     # materialized: мәтін бір рет қалыпқа келтіріледі, әр кілт сөз үшін қайта есептелмейді (86 чанк: 186 → 26 мс).
     rows = await rag.fetch(
         """/* tutor:node_chunks */
         with c as materialized (
-          select t.chunk_id, t.content, t.topic_id, t.order_in_paragraph, l.is_primary,
+          select t.chunk_id, t.content, t.topic_id, t.order_in_paragraph, l.tier,
                  regexp_replace(lower(t.content), '\\s+', ' ', 'g') as body
-          from (select l.chunk_id, bool_or(l.entity = any($5::text[])) as is_primary
+          from (select l.chunk_id,
+                       case when bool_or(l.entity = any($5::text[])) then 0
+                            when bool_or(l.entity = any($7::text[])) then 1 else 2 end as tier
                 from corpus.entity_chunk_links_all l
                 where l.entity = any($1::text[]) and l.subject_id = $6::uuid group by l.chunk_id) l
           join corpus.chunk_text t on t.chunk_id = l.chunk_id
         )
-        select c.chunk_id, c.content, s.score
+        select c.chunk_id, c.content, s.score, c.tier
         from c
         cross join lateral (
           select coalesce(sum(k.weight * ((strpos(c.body, k.term) > 0)::int
                  + (left(c.body, 1) = '[' and strpos(split_part(c.body, ']', 1), k.term) > 0)::int)), 0)::int as score
           from unnest($2::text[], $3::int[]) as k(term, weight)
         ) s
-        order by s.score desc, c.is_primary desc, c.topic_id, c.order_in_paragraph
+        order by (case c.tier when 0 then 6 when 1 then 3 else 1 end) + s.score desc, c.topic_id, c.order_in_paragraph
         limit $4
         """,
-        pool, [t for t, _ in terms], [w for _, w in terms], NODE_CHUNK_LIMIT, primary, subject_id,
+        pool, [t for t, _ in terms], [w for _, w in terms], max(limit, 1), focal, subject_id, near,
     )
-    return [(r["chunk_id"], r["content"], int(r["score"] or 0)) for r in rows]
+    return [(r["chunk_id"], r["content"], int(r["score"] or 0),
+             int(r["tier"]) if r.get("tier") is not None else 1) for r in rows]
 
 
 _SENTENCE_RE = re.compile(r"(?<=[.!?…])\s+")
@@ -338,7 +347,9 @@ def excerpt(content: str, terms: Sequence[tuple[str, int]], limit: int = CHUNK_E
             head = head[: CHUNK_HEAD_CHARS - 2] + "…]"
     budget = max(200, limit - len(head) - 1)
     sentences = _SENTENCE_RE.split(body)
-    hits = {i for i, s in enumerate(sentences) if any(term in s.lower() for term, _ in terms)}
+    # Сөйлемнің ұпайы — ішіндегі кілт сөз/дерек салмағының қосындысы: деректі көп сөйлем бірінші алынады (D105).
+    scores = [sum(w for term, w in terms if term in s.lower()) for s in sentences]
+    hits = {i for i, score in enumerate(scores) if score > 0}
     if not hits:
         return (head + " " + body[:budget]).strip()
     keep: list[int] = []
@@ -348,7 +359,7 @@ def excerpt(content: str, terms: Sequence[tuple[str, int]], limit: int = CHUNK_E
                 keep.append(j)
     picked: list[int] = []
     used = 0
-    for j in sorted(keep, key=lambda k: (k not in hits, k)):  # алдымен кілт сөзді сөйлемдер
+    for j in sorted(keep, key=lambda k: (k not in hits, -scores[k], k)):  # алдымен ұпайы жоғары сөйлемдер
         if used + len(sentences[j]) + 1 > budget:
             continue
         picked.append(j)
@@ -358,42 +369,68 @@ def excerpt(content: str, terms: Sequence[tuple[str, int]], limit: int = CHUNK_E
 
 
 def compose_chunks(
-    node_rows: Sequence[tuple[str, str, int]],
+    node_rows: Sequence[tuple],
     vector_rows: Sequence[tuple[str, str]],
     terms: Sequence[tuple[str, int]],
     *,
     limit: int = MAX_CHUNKS,
     max_chars: int | None = CHUNK_EXCERPT_CHARS,
+    focal_names: Sequence[str] = (),
+    focal_description: str = "",
 ) -> list[str]:
-    """Жауап контексі (≤ limit). Кілт сөз сәйкескен түйін чанктары бірінші; ондай чанк болмаса — таза
-    векторлық реттілік, түйін чанктары тек бос орынды толтырады. Векторлық чанктар да кілт сөзбен қайта реттеледі.
-    `max_chars` берілсе, әр чанктан тек кілт сөзі бар бөлігі алынады."""
-    return [text for _, text in compose_chunk_rows(node_rows, vector_rows, terms, limit=limit, max_chars=max_chars)]
+    """Жауап контексі (≤ limit), граф қашықтығы бойынша (compose_chunk_rows). `max_chars` берілсе, әр чанктан
+    тек кілт сөзі бар бөлігі алынады."""
+    return [text for _, text in compose_chunk_rows(
+        node_rows, vector_rows, terms, limit=limit, max_chars=max_chars, focal_names=focal_names,
+        focal_description=focal_description)]
+
+
+# D105: граф қашықтығының салмағы. Фокустың өз ақпараты бірінші тұрады — жауап сол түйінді толық қамтиды
+# (түйін «танысты» болу шарты: engine.COVERAGE_MIN). Кілт сөз ұпайы қосылады: қатты сәйкескен алыс чанк (мысалы,
+# тег моделі фокусты қате таңдаса) әлі де алға шыға алады (D87).
+TIER_WEIGHT = {0: 6, 1: 3, 2: 1}   # 0 — фокус, 1 — көрші (аталық/көпір), 2 — мәтінде аталған басқа ұғым
+VECTOR_WEIGHT = 2                  # графқа байланбаған векторлық чанк (фокусты атаса — 0-деңгей)
+INFO_WEIGHT = 6                    # фокус сипаттамасындағы ақпараттың чанкта бар үлесі × 6 (негізгі деректер)
+NODE_CANDIDATES = 12               # SQL-ден алынатын түйін чанктары: ранг Python-да, бюджет кейін қиылады
 
 
 def compose_chunk_rows(
-    node_rows: Sequence[tuple[str, str, int]],
+    node_rows: Sequence[tuple],
     vector_rows: Sequence[tuple[str, str]],
     terms: Sequence[tuple[str, int]],
     *,
     limit: int = MAX_CHUNKS,
     max_chars: int | None = CHUNK_EXCERPT_CHARS,
+    focal_names: Sequence[str] = (),
+    focal_description: str = "",
 ) -> list[tuple[str, str]]:
-    """compose_chunks-тың өзі, бірақ (chunk_id, мәтін): сурет үміткерлері чанк id-і бойынша ізделеді (D105)."""
-    ranked_vector = sorted(vector_rows, key=lambda row: -keyword_score(row[1], terms))  # тұрақты сұрыптау
-    boosted = [(cid, content) for cid, content, score in node_rows if score > 0]
-    rest = [(cid, content) for cid, content, score in node_rows if score <= 0]
-    groups = [boosted, ranked_vector, rest] if boosted else [ranked_vector, rest]
+    """(chunk_id, мәтін) тізімі: ранг = қашықтық салмағы + кілт сөз ұпайы + фокус ақпаратының үлесі × INFO_WEIGHT;
+    тең болса — түйін чанктары, содан кейін векторлық реттілік. `node_rows` — (id, мәтін, ұпай[, қашықтық]);
+    қашықтығы жоқ жол көрші саналады. Үзінді фокус сипаттамасының деректері бар сөйлемдерді де сақтайды."""
+    names = [n for n in focal_names if n and n.strip()]
+    units = info_units((focal_description or "")[:DESCRIPTION_UNITS_CHARS])
+
+    def info(content: str) -> int:
+        return round(INFO_WEIGHT * len(units & info_units(content)) / len(units)) if units else 0
+
+    ranked: list[tuple[int, int, str, str]] = []
+    for order, row in enumerate(node_rows):
+        tier = row[3] if len(row) > 3 and row[3] is not None else 1
+        ranked.append((TIER_WEIGHT.get(tier, 1) + int(row[2] or 0) + info(row[1]), order, row[0], row[1]))
+    for order, (chunk_id, content) in enumerate(vector_rows, start=len(node_rows)):
+        weight = TIER_WEIGHT[0] if any(mentions(content or "", name) for name in names) else VECTOR_WEIGHT
+        ranked.append((weight + keyword_score(content, terms) + info(content), order, chunk_id, content))
+    ranked.sort(key=lambda item: (-item[0], item[1]))
+    excerpt_terms = [*terms, *((u, 1) for u in sorted(units) if all(u != t for t, _ in terms))]
     seen: set[str] = set()
     out: list[tuple[str, str]] = []
-    for group in groups:
-        for chunk_id, content in group:
-            if chunk_id in seen or not (content or "").strip():
-                continue
-            seen.add(chunk_id)
-            out.append((chunk_id, excerpt(content, terms, max_chars) if max_chars else content))
-            if len(out) >= limit:
-                return out
+    for _, _, chunk_id, content in ranked:
+        if chunk_id in seen or not (content or "").strip():
+            continue
+        seen.add(chunk_id)
+        out.append((chunk_id, excerpt(content, excerpt_terms, max_chars) if max_chars else content))
+        if len(out) >= limit:
+            break
     return out
 
 
