@@ -29,8 +29,32 @@ VECTOR_CHUNK_LIMIT = 4   # кілт сөз бойынша қайта ретте�
 NODE_CHUNK_LIMIT = 2
 MAX_CHUNKS = 2           # жауапқа 1–2 дәл чанк (D88)
 CHUNK_EXCERPT_CHARS = 900
-RICH_CHUNKS = 3          # түсіндіру сценарийлері («... туралы айтып берші»): толығырақ контекст (D105)
-RICH_EXCERPT_CHARS = 1200
+# D105: контекст көлемі сұраудың ауқымына қарай: нақты сұрақ — шағын, кең сұрақ — толық. (чанк саны, үзінді ұзындығы)
+CONTEXT_BUDGETS: dict[str, tuple[int, int]] = {
+    "narrow": (2, 600),
+    "default": (MAX_CHUNKS, CHUNK_EXCERPT_CHARS),
+    "broad": (3, 1200),
+}
+_BRIEF_RE = re.compile(
+    r"қысқаша|қысқа\s+(?:айт|түсіндір|жауап)|бір\s+сөйлем|кратко|коротко|в\s+двух\s+словах"
+    r"|\bbriefly\b|\bin\s+short\b|\bshort\s+answer\b",
+    re.IGNORECASE,
+)
+_BROAD_RE = re.compile(
+    r"толық|толығырақ|кеңірек|егжей|жалпы\s+(?:айт|түсіндір|мәлімет)|бәрін|туралы\s+айт"
+    r"|подробн|расскажи\s+(?:о|об|про)\b|вс[её]\s+о\b|\bin\s+detail\b|\btell\s+me\s+about\b|\beverything\s+about\b",
+    re.IGNORECASE,
+)
+
+
+def context_scope(intent: str, evidence_mode: str, *texts: str) -> str:
+    """narrow | default | broad. Оқушының өз сөзі («қысқаша», «толық», «... туралы айтып бер») тегтен басым."""
+    joined = " ".join(t for t in texts if t)
+    if _BRIEF_RE.search(joined):
+        return "narrow"
+    if _BROAD_RE.search(joined) or intent == "TOPIC_EXPLORE" or evidence_mode == "BROAD":
+        return "broad"
+    return "narrow" if intent == "FACT_LOOKUP" else "default"
 CHUNK_HEAD_CHARS = 160
 DEPENDENTS_LIMIT = 8
 MAX_KEYWORDS = 10

@@ -55,9 +55,10 @@ from ..lang import normalize_lang
 from ..translate import translate_query_to_kk
 from .prompts import (
     BLOCKED_TEXT,
+    DIRECT_ANSWER_SCENARIOS,
     NO_TEXTBOOK_SCENARIOS,
     REPLY_PROMPT_REF,
-    RICH_CONTEXT_SCENARIOS,
+    SCOPE_NOTES,
     SSE_INTERNAL,
     SSE_PENDING,
     SSE_UNAVAILABLE,
@@ -147,6 +148,7 @@ class TurnPlan:
     digest: str | None = None
     notes: list[str] = field(default_factory=list)
     next_state: dict[str, Any] = field(default_factory=dict)
+    coverage: float | None = None   # D105: жауап жаңа фокус түйіннің ақпаратын қаншалық қамтыды (ашу шарты)
 
 
 @dataclass
@@ -701,6 +703,10 @@ class TutorService:
 
         # 3-қадам: контекст. 1-қадамның кілт сөздері — сүзгі емес, басымдық (D87).
         chunks: list[str] = []
+        # D105: контекст пен жауап көлемі сұраудың ауқымына қарай (нақты сұрақ — шағын, кең — толық).
+        context_scope = R.context_scope(tags.intent, tags.evidence_mode, text, search)
+        scope_notes = ([SCOPE_NOTES[context_scope]]
+                       if context_scope in SCOPE_NOTES and plan.scenario in DIRECT_ANSWER_SCENARIOS else [])
         shown_visuals = V.shown_ids(state)
         since_visual = V.since_visual(state)
         # Оқушы суретті өзі сұраса, ырғақ (70/30) шетке қойылады, бірақ алдымен сурет нақты дерек бере ме тексеріледі.
@@ -717,12 +723,8 @@ class TutorService:
                 node_chunk_rows = await R.node_chunks(
                     self._rag, plan.chunk_entities, terms, subject_id=subject_id, extra_entity_ids=extra_entities[:40]
                 )
-            rich = plan.scenario in RICH_CONTEXT_SCENARIOS
-            chunk_rows = R.compose_chunk_rows(
-                node_chunk_rows, cdata.chunks, terms,
-                limit=R.RICH_CHUNKS if rich else R.MAX_CHUNKS,
-                max_chars=R.RICH_EXCERPT_CHARS if rich else R.CHUNK_EXCERPT_CHARS,
-            )
+            limit, max_chars = R.CONTEXT_BUDGETS[context_scope]
+            chunk_rows = R.compose_chunk_rows(node_chunk_rows, cdata.chunks, terms, limit=limit, max_chars=max_chars)
             chunks = [content for _, content in chunk_rows]
             if self._visuals is not None and chunks and not visual_paced:
                 # Промптағы чанктар бірінші, қалған табылғандары кейін (сурет рейтингі осы ретпен).
@@ -743,7 +745,7 @@ class TutorService:
         variant = reply_variant(plan.scenario)
         messages = build_reply_messages(
             scenario=plan.scenario, style=plan.style, nodes=plan.nodes, chunks=chunks, episodic=episodic,
-            student_text=text, digest=plan.digest, notes=[*plan.notes, *visual_notes], lang=turn.lang,
+            student_text=text, digest=plan.digest, notes=[*plan.notes, *scope_notes, *visual_notes], lang=turn.lang,
             visuals=[c.prompt_line() for c in visual_candidates],
         )
         tag_filter = V.VisualTagFilter()   # [[VISUAL:…]] клиентке де, сақталатын мәтінге де бармайды
@@ -768,6 +770,8 @@ class TutorService:
         dynamic_chars = sum(len(m.content) for m in messages if m.role != "system")
         usage.tokens += math.ceil((dynamic_chars + len(reply_text)) / CHARS_PER_TOKEN)
 
+        if plan.focal is not None and plan.focal in info and plan.focal not in graph.states:
+            plan.coverage = round(E.coverage(reply_text, info[plan.focal].description), 2)
         next_state = self._settle_focus(plan, info, reply_text)
         next_state["candidates"] = ordered
         if visual is not None or shown_visuals:
@@ -783,6 +787,7 @@ class TutorService:
             "focal": plan.focal, "parent": plan.parent, "bridge": plan.bridge, "paste_suspect": plan.paste_suspect,
             "tags": tags_meta(parsed), "suggestions": suggestions, "mastery": report,
             "candidates": [c.name for c in candidates], "lexical": lexical, "search": mode, "chunks": len(chunks),
+            "context_scope": context_scope,
             "variant": variant or "default",
             "prompt_versions": {"tags": TAGS_PROMPT_REF.version, "reply": REPLY_PROMPT_REF.version},
         }
@@ -875,13 +880,18 @@ class TutorService:
         report: dict[str, Any] = {}
         if plan.update_focal:
             before = states.get(plan.focal)
-            after = E.update_node(before, tags, now=now, paste_suspect=plan.paste_suspect)
+            # D105: тек тьютор түсіндірген жаңа түйін ақпаратының ≥ 70%-ы жауапта болса ғана «танысты» деп ашылады.
+            thin = (before is None and plan.coverage is not None and plan.coverage < E.COVERAGE_MIN
+                    and E.opens_by_exposure(tags))
+            after = None if thin else E.update_node(before, tags, now=now, paste_suspect=plan.paste_suspect)
             if after is not None:
                 rows.append((plan.focal, after, before.last_interaction if before else None))
             report["focal"] = {
                 "before": round(E.effective_mastery(before, now), 4) if before else None,
                 "after": after.mastery if after else None,
             }
+            if plan.coverage is not None:
+                report["focal"]["coverage"] = plan.coverage
         if plan.tag_bridge and plan.tag_bridge != plan.focal:
             before = states.get(plan.tag_bridge)
             after = E.update_node(before, tags, now=now, weight=E.W_BRIDGE, paste_suspect=plan.paste_suspect)

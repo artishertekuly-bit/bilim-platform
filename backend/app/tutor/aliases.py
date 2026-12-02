@@ -42,6 +42,22 @@ GENERIC_WORDS = frozenset({
     "сурет", "карта", "кесте", "сызба", "диаграмма", "инфографика", "мәтін", "оқулық", "сабақ", "тақырып",
     "параграф", "тапсырма", "сұрақ", "жауап", "мысал",
 })
+# Атақ бөлек не бірге жазылады: «Шыңғысхан» = «Шыңғыс хан», «Төле би» = «Төлеби». Екі нұсқа да индекстеледі, әйтпесе
+# «Шыңғыс хан» тек «Шыңғыс» (Шоқанның әкесі) түйінімен сәйкесіп, бөтен адам туралы жауап шығады.
+TITLE_WORDS = ("хан", "сұлтан", "батыр", "би")
+SPLIT_TITLES = ("хан",)          # бір сөзді атаудан бөлінетін атақ (қысқа «би» бөлінбейді: «араби» т.б.)
+
+
+def alias_variants(words: tuple[str, ...]) -> list[tuple[str, ...]]:
+    out = [words]
+    if len(words) == 2 and words[1] in TITLE_WORDS:
+        out.append((words[0] + words[1],))
+    elif len(words) == 1:
+        for title in SPLIT_TITLES:
+            stem = words[0][: -len(title)]
+            if words[0].endswith(title) and len(stem) >= 4:
+                out.append((stem, title))
+    return out
 _VOICING = {"қ": "ғ", "к": "г", "п": "б"}
 
 
@@ -85,18 +101,22 @@ class AliasIndex:
         self._by_first: dict[str, list[_Entry]] = defaultdict(list)  # бірінші сөз дәл
         self._by_stem: dict[str, list[_Entry]] = defaultdict(list)   # бір сөзді жалғаулы атаулар
         seen: set[tuple[tuple[str, ...], int]] = set()
+        originals: set[tuple[tuple[str, ...], int]] = set()   # size — тек нақты атаулар (нұсқалар санамайды)
         for alias, node_id in rows:
-            words = tuple(tokens(alias))
-            if not words or (words, int(node_id)) in seen or (len(words) == 1 and words[0] in GENERIC_WORDS):
-                continue
-            seen.add((words, int(node_id)))
-            chars = sum(len(w) for w in words)
-            entry = _Entry(int(node_id), words, chars, chars >= PREFIX_MIN_CHARS)
-            self._by_first[words[0]].append(entry)
-            if len(words) == 1 and entry.prefix:
-                for stem in _stems(words[0]):
-                    self._by_stem[stem].append(entry)
-        self.size = len(seen)
+            original = tuple(tokens(alias))
+            if original and not (len(original) == 1 and original[0] in GENERIC_WORDS):
+                originals.add((original, int(node_id)))
+            for words in alias_variants(original):
+                if not words or (words, int(node_id)) in seen or (len(words) == 1 and words[0] in GENERIC_WORDS):
+                    continue
+                seen.add((words, int(node_id)))
+                chars = sum(len(w) for w in words)
+                entry = _Entry(int(node_id), words, chars, chars >= PREFIX_MIN_CHARS)
+                self._by_first[words[0]].append(entry)
+                if len(words) == 1 and entry.prefix:
+                    for stem in _stems(words[0]):
+                        self._by_stem[stem].append(entry)
+        self.size = len(originals)
 
     def match(self, text: str, limit: int = MAX_LEXICAL) -> list[AliasMatch]:
         words = tokens(text)

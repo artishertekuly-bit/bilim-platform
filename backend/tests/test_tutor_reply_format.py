@@ -13,7 +13,7 @@ from app.tutor import engine as E
 from app.tutor import retrieval as R
 from app.tutor.aliases import AliasIndex
 from app.tutor.dto import SendMessageRequest
-from app.tutor.prompts import RICH_CONTEXT_SCENARIOS, SYSTEM
+from app.tutor.prompts import SCOPE_NOTES, SYSTEM
 from app.tutor.service import TutorService
 from tests.test_tutor_service import NOW, STUDENT, SUBJECT, FakeDB, FakeGateway, collect, tags
 
@@ -58,13 +58,15 @@ class NodeStateTests(unittest.TestCase):
 
 
 class NodeStateServiceTests(unittest.IsolatedAsyncioTestCase):
+    gw_pieces: list[str] | None = None   # None — FakeGateway-дің әдепкі жауабы («… 1465 жылы құрылды»)
+
     def setUp(self) -> None:
         self.db = FakeDB()
         self.conv = str(uuid.uuid4())
         self.db.conversations[self.conv] = dict(student_id=STUDENT, subject_id=SUBJECT, state="{}")
 
     async def send(self, tag) -> FakeGateway:
-        gw = FakeGateway(tag)
+        gw = FakeGateway(tag, self.gw_pieces)
         svc = TutorService(self.db, gateway=gw, clock=lambda: NOW)  # type: ignore[arg-type]
         req = SendMessageRequest(client_request_id=uuid.uuid4(), text="Қазақ хандығы туралы айтшы")
         await collect(await svc.send(STUDENT, self.conv, req))
@@ -93,12 +95,58 @@ class NodeStateServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("CANDIDATE Ақ Орда", gw.reply_messages[1].content)   # көрмеген үміткер жоқ
 
 
-class RichContextTests(unittest.IsolatedAsyncioTestCase):
-    async def test_explanatory_scenario_gets_three_longer_chunks(self) -> None:
+class TitleAliasTests(unittest.TestCase):
+    def test_title_written_apart_or_together_is_one_name(self) -> None:
+        # «Шыңғыс хан» бұрын тек «Шыңғыс» (Шоқанның әкесі, 6236) түйінімен сәйкесетін: Шыңғысхан (2516) жеңуі керек.
+        index = AliasIndex([("шыңғыс", 6236), ("шыңғысхан", 2516), ("төле би", 5)])
+        self.assertEqual([m.node_id for m in index.match("Маған Шыңғыс хан туралы айтып берші")], [2516])
+        self.assertEqual([m.node_id for m in index.match("Шыңғысханның жорықтары")], [2516])
+        self.assertEqual([m.node_id for m in index.match("Шыңғыс Уәлиұлы кім?")], [6236])
+        self.assertEqual([m.node_id for m in index.match("Төлеби кім болған?")], [5])
+
+
+class CoverageTests(unittest.TestCase):
+    def test_coverage_of_node_information(self) -> None:
+        self.assertEqual(E.coverage("Қазақ хандығы 1465 жылы құрылды.", "1465 ж. құрылды"), 1.0)
+        desc = "Шыңғысхан — Темучиннің басқа аты, 1206 жылы моңғол ақсүйектерінің құрылтайында әмірші болып сайланған."
+        self.assertLess(E.coverage("Шыңғысхан моңғол әміршісі болған.", desc), E.COVERAGE_MIN)
+        full = "Темучин 1206 жылы құрылтайда моңғол ақсүйектері оны Шыңғысхан деп атап, барлық моңғолдың әміршісі етіп сайлады."
+        self.assertGreaterEqual(E.coverage(full, desc), E.COVERAGE_MIN)
+        self.assertTrue(E.opens_by_exposure(E.Tags(intent="TOPIC_EXPLORE")))
+        self.assertFalse(E.opens_by_exposure(E.Tags(evidence_mode="ACTIVE_CLAIM", arg_depth="FULL")))
+        self.assertFalse(E.opens_by_exposure(E.Tags(error_type="MISC")))
+
+
+class CoverageServiceTests(NodeStateServiceTests):
+    async def test_thin_reply_does_not_mark_the_node_as_known(self) -> None:
+        # Фокус сипаттамасы «1465 ж. құрылды»: жауапта бұл ақпарат жоқ → түйін «танысты» деп ашылмайды.
+        self.gw_pieces = ["Бұл туралы әңгімелесейік."]
+        await self.send(tags())
+        self.assertNotIn((STUDENT, 1), self.db.tree)
+        self.assertEqual(self.meta()["mastery"]["focal"]["coverage"], 0.0)
+
+    async def test_student_evidence_opens_even_with_thin_reply(self) -> None:
+        self.gw_pieces = ["Жарайсың."]
+        await self.send(tags(intent="ANSWER", evidence_mode="ACTIVE_CLAIM", arg_depth="FULL", bloom_level="APPLY"))
+        self.assertIn((STUDENT, 1), self.db.tree)
+
+
+class ContextScopeTests(unittest.IsolatedAsyncioTestCase):
+    def test_scope_follows_the_request(self) -> None:
+        scope = R.context_scope
+        self.assertEqual(scope("FACT_LOOKUP", "PASSIVE_ASK", "Абылай хан қашан туды?"), "narrow")
+        self.assertEqual(scope("TOPIC_EXPLORE", "PASSIVE_ASK", "Қазақ хандығы"), "broad")
+        self.assertEqual(scope("FACT_LOOKUP", "PASSIVE_ASK", "Маған Шыңғыс хан туралы айтып берші"), "broad")
+        self.assertEqual(scope("TOPIC_EXPLORE", "PASSIVE_ASK", "Қысқаша айтшы"), "narrow")
+        self.assertEqual(scope("ANSWER", "ACTIVE_CLAIM", "Менің ойымша, 1465 жылы"), "default")
+        self.assertEqual(scope("FACT_LOOKUP", "PASSIVE_ASK", "Tell me about the Kazakh Khanate"), "broad")
+
+    async def run_turn(self, tag, text: str) -> tuple[list[dict], FakeGateway]:
         db = FakeDB()
         conv = str(uuid.uuid4())
         db.conversations[conv] = dict(student_id=STUDENT, subject_id=SUBJECT, state="{}")
-        svc = TutorService(db, gateway=FakeGateway(tags()), clock=lambda: NOW)  # type: ignore[arg-type]
+        gw = FakeGateway(tag)
+        svc = TutorService(db, gateway=gw, clock=lambda: NOW)  # type: ignore[arg-type]
         calls: list[dict] = []
         original = R.compose_chunk_rows
 
@@ -107,11 +155,20 @@ class RichContextTests(unittest.IsolatedAsyncioTestCase):
             return original(*args, **kwargs)
 
         with mock.patch.object(R, "compose_chunk_rows", spy):
-            req = SendMessageRequest(client_request_id=uuid.uuid4(), text="Қазақ хандығы туралы айтшы")
+            req = SendMessageRequest(client_request_id=uuid.uuid4(), text=text)
             await collect(await svc.send(STUDENT, conv, req))
             await svc.close()
-        self.assertIn("2", RICH_CONTEXT_SCENARIOS)
-        self.assertEqual((calls[-1]["limit"], calls[-1]["max_chars"]), (R.RICH_CHUNKS, R.RICH_EXCERPT_CHARS))
+        return calls, gw
+
+    async def test_broad_request_gets_wide_context_and_longer_answer(self) -> None:
+        calls, gw = await self.run_turn(tags(), "Қазақ хандығы туралы айтып берші")
+        self.assertEqual((calls[-1]["limit"], calls[-1]["max_chars"]), R.CONTEXT_BUDGETS["broad"])
+        self.assertIn(SCOPE_NOTES["broad"], gw.reply_messages[1].content)
+
+    async def test_narrow_request_gets_small_context_and_short_answer(self) -> None:
+        calls, gw = await self.run_turn(tags(intent="FACT_LOOKUP"), "Қазақ хандығы қашан құрылды?")
+        self.assertEqual((calls[-1]["limit"], calls[-1]["max_chars"]), R.CONTEXT_BUDGETS["narrow"])
+        self.assertIn(SCOPE_NOTES["narrow"], gw.reply_messages[1].content)
 
 
 if __name__ == "__main__":

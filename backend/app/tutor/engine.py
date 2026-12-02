@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from enum import StrEnum
@@ -32,6 +33,41 @@ C_PASSIVE = 0.25          # PASSIVE_ASK / BROAD кезінде өсудің ше
 M_BASE_DEEP_NEW = 0.45    # жаңа түйінде бірден Analyze+ деңгейіндегі дәлелді ой
 EXPOSURE: dict[str, float] = {"FACT_LOOKUP": 0.15, "TOPIC_EXPLORE": 0.20}
 EXPOSURE_DEFAULT = 0.15
+
+# D105: тьютор түсіндірген (пассив) жаңа түйін тек жауап оның ақпаратының ≥ 70%-ын қамтыса «танысты» деп ашылады.
+# Ақпарат = модель көрген сипаттама (алғашқы DESCRIPTION_UNITS_CHARS таңба) ішіндегі мазмұнды сөздер мен сандар.
+COVERAGE_MIN = 0.7
+DESCRIPTION_UNITS_CHARS = 200
+_UNIT_RE = re.compile(r"\d{2,}|[^\W\d_]{4,}")
+_UNIT_STOPWORDS = frozenset({
+    "мәтінде", "аталған", "аталады", "ретінде", "байланысты", "көрсетілген", "сипатталған", "болып", "табылады",
+    "және", "сондай", "сонымен", "қатар", "бірі", "деген", "туралы", "арқылы", "кейін", "болған", "болды", "үшін",
+})
+
+
+def _units(text: str) -> set[str]:
+    """Мазмұнды бірліктер: ≥ 2 цифрлы сан (жыл) дәл күйінде, ≥ 4 әріпті сөз — 5 әріпті түбірімен (жалғауға төзімді)."""
+    out: set[str] = set()
+    for token in _UNIT_RE.findall((text or "").lower()):
+        if token.isdigit():
+            out.add(token)
+        elif token not in _UNIT_STOPWORDS:
+            out.add(token[:5])
+    return out
+
+
+def coverage(reply: str, description: str) -> float:
+    """Жауап түйін сипаттамасындағы ақпараттың қанша үлесін қамтыды (0–1). Сипаттама бос болса — 1."""
+    units = _units((description or "")[:DESCRIPTION_UNITS_CHARS])
+    if not units:
+        return 1.0
+    return len(units & _units(reply)) / len(units)
+
+
+def opens_by_exposure(tags: Tags) -> bool:
+    """UNSEEN түйін тек тьютордың түсіндіруімен ашылатын жол (оқушының өз дәлелі де, қатесі де жоқ)."""
+    student_evidence = tags.evidence_mode == "ACTIVE_CLAIM" and GAMMA_ARG.get(tags.arg_depth, 0.0) > 0
+    return not student_evidence and tags.error_type not in DELTA_ERR
 
 EXPOSED_MAX = 0.30
 MASTERED_MIN = 0.75
