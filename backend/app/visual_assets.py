@@ -273,11 +273,14 @@ class Chunk:
     order: int
     text: str
     stems: set[str] = field(default_factory=set)
+    chapter: str | None = None
 
 
-def make_chunk(chunk_id: str, book: str, paragraph: str | None, order: int, content: str) -> Chunk:
+def make_chunk(
+    chunk_id: str, book: str, paragraph: str | None, order: int, content: str, chapter: str | None = None
+) -> Chunk:
     text = normalize(content)
-    return Chunk(chunk_id, book, paragraph, order, text, _stems(text.split()))
+    return Chunk(chunk_id, book, paragraph, order, text, _stems(text.split()), chapter)
 
 
 def overlap_terms(asset: Asset) -> tuple[list[str], set[str]]:

@@ -127,6 +127,38 @@ class ImportTests(unittest.TestCase):
                          ("kazakh6.md", "k1", "anchor_exact"))
         self.assertEqual(stats["linked_anchor"], 1)
 
+    def test_repeated_book_paragraph_is_ignored_and_backfilled_from_chunk(self) -> None:
+        # kazakh5: суреттердің > 50%-ы бір «§53» белгісінде — манифест қатесі. § сүзгісі өшеді, байланған
+        # суреттің paragraph/chapter мәні сол чанктың chunk_meta жолынан алынады. kazakh6 (белгілері әртүрлі) — өзгеріссіз.
+        broken = [asset(id=f"k5_{i}", book="kazakh5", paragraph="53", title="Есік обасы",
+                        entities=["есік обасы", "алтын адам"],
+                        chapter="ҚАЗАҚСТАН ТАРИХЫ") for i in range(4)]
+        broken.append(asset(id="k5_x", book="kazakh5", paragraph="2"))
+        healthy = [asset(id=f"k6_{p}", book="kazakh6", paragraph=p, title="Хан", md_anchor="Керей мен Жәнібек")
+                   for p in ("12", "13")]
+        self.assertEqual(self.script.corrupt_paragraph_books([*broken, *healthy]), {"kazakh5"})
+        rows = [
+            {"chunk_id": "c53", "book": "kazakn5.md", "paragraph_no": "53", "chapter": "Қорытынды",
+             "content": "Есік обасы туралы қысқа еске салу."},
+            {"chunk_id": "c7", "book": "kazakn5.md", "paragraph_no": "7", "chapter": "ІІ ТАРАУ. САҚТАР",
+             "content": "Есік обасы — сақ көсемінің қорымы; Есік обасынан «Алтын адам» табылды, Есік обасы зерттелді."},
+            {"chunk_id": "c13", "book": "kazakh6.md", "paragraph_no": "13", "chapter": "ХАНДЫҚ",
+             "content": "Керей мен Жәнібек хандықты құрды."},
+            {"chunk_id": "c12", "book": "kazakh6.md", "paragraph_no": "12", "chapter": "ХАНДЫҚ",
+             "content": "Керей мен Жәнібек көшіп келді."},
+        ]
+        # Сол чанктар § сүзгісімен «c53»-ті таңдар еді (ұпайы ≥ 3); сүзгісіз — ең жоғары ұпайлы «c7».
+        self.assertEqual(VA.link(broken[0], [VA.make_chunk(r["chunk_id"], r["book"], r["paragraph_no"], i, r["content"])
+                                            for i, r in enumerate(rows[:2])])[0], "c53")
+        stats = self.script.Counter()
+        assets = [*broken, *healthy]
+        self.assertEqual(self.script.link_assets(assets, rows, stats), {"kazakh5"})
+        self.assertEqual(stats["paragraph_ignored"], 5)
+        first = assets[0]
+        self.assertEqual((first.chunk_id, first.match_method, first.paragraph, first.chapter, first.book),
+                         ("c7", "entity_overlap", "7", "ІІ ТАРАУ. САҚТАР", "kazakn5.md"))
+        self.assertEqual([(a.chunk_id, a.paragraph) for a in healthy], [("c12", "12"), ("c13", "13")])
+
     def test_embed_fallback_is_opt_in_with_estimate(self) -> None:
         args = self.script.parse_args(["--manifest", "m.json", "--assets-root", ".", "--subject", "kz_history"])
         self.assertFalse(args.embed_fallback)

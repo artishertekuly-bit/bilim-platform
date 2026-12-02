@@ -30,7 +30,7 @@ EMBED_USD_PER_1M = 0.13    # corpus_embedding = text-embedding-3-large
 CHARS_PER_TOKEN = 2.5
 
 CHUNKS_SQL = """/* visual_assets:chunks */
-select m.chunk_id, m.book, m.paragraph_no, t.content
+select m.chunk_id, m.book, m.paragraph_no, m.chapter, t.content
 from corpus.chunk_meta m
 join corpus.textbooks b on b.book = m.book
 join corpus.subjects s on s.id = b.subject_id
@@ -88,16 +88,43 @@ def build_assets(records: list[dict], subject: str, assets_root: Path) -> tuple[
     return assets, stats
 
 
-def link_assets(assets: list[VA.Asset], chunk_rows: list, stats: Counter, books: list[str] | None = None) -> None:
+PARAGRAPH_CORRUPT_SHARE = 0.5   # бір кітаптағы суреттердің > 50%-ында бірдей § — манифест қатесі (kazakh5: §53)
+PARAGRAPH_CORRUPT_MIN_IMAGES = 4
+
+
+def corrupt_paragraph_books(assets: list[VA.Asset]) -> set[str]:
+    """Манифесттегі § белгісі сенімсіз кітаптар (stem): бір белгі суреттердің жартысынан көбінде қайталанады."""
+    labels: dict[str, list[str | None]] = defaultdict(list)
+    for asset in assets:
+        labels[asset.book].append(asset.paragraph)
+    broken: set[str] = set()
+    for book, values in labels.items():
+        top = Counter(v for v in values if v).most_common(1)
+        if len(values) >= PARAGRAPH_CORRUPT_MIN_IMAGES and top and top[0][1] > PARAGRAPH_CORRUPT_SHARE * len(values):
+            broken.add(book)
+    return broken
+
+
+def link_assets(
+    assets: list[VA.Asset], chunk_rows: list, stats: Counter, books: list[str] | None = None
+) -> set[str]:
     """Тек сол пәннің кітаптары (BOOKS_SQL) мен чанктары (CHUNKS_SQL) келеді, екеуі де slug бойынша.
-    Кітап атауы corpus.textbooks-тан: чанкы әлі жоқ кітап та дұрыс атымен жазылады (кейін қайта байланады)."""
+    Кітап атауы corpus.textbooks-тан: чанкы әлі жоқ кітап та дұрыс атымен жазылады (кейін қайта байланады).
+    § белгісі бүлінген кітапта § сүзгісі қолданылмайды (бүкіл кітап бойынша байланады). Байланған суреттің
+    paragraph пен chapter мәні сол чанктың corpus.chunk_meta жолынан алынады. Қайтарады: бүлінген кітаптар."""
     by_book: dict[str, list[VA.Chunk]] = defaultdict(list)
+    by_id: dict[str, VA.Chunk] = {}
     for order, row in enumerate(chunk_rows):
-        by_book[row["book"]].append(
-            VA.make_chunk(row["chunk_id"], row["book"], row["paragraph_no"], order, row["content"])
-        )
+        chunk = VA.make_chunk(row["chunk_id"], row["book"], row["paragraph_no"], order, row["content"],
+                              row.get("chapter"))
+        by_book[row["book"]].append(chunk)
+        by_id[chunk.chunk_id] = chunk
+    broken = corrupt_paragraph_books(assets)
     known = list(dict.fromkeys([*(books or []), *by_book]))
     for asset in assets:
+        if asset.book in broken:
+            asset.paragraph = None
+            stats["paragraph_ignored"] += 1
         db_book = VA.resolve_book(asset.book, known)
         if db_book is None:
             stats["book_not_in_corpus"] += 1
@@ -106,8 +133,13 @@ def link_assets(assets: list[VA.Asset], chunk_rows: list, stats: Counter, books:
             if db_book not in by_book:
                 stats["book_without_chunks"] += 1
         asset.chunk_id, asset.match_method = VA.link(asset, by_book.get(db_book or "", []))
+        matched = by_id.get(asset.chunk_id or "")
+        if matched is not None:
+            asset.paragraph = matched.paragraph or asset.paragraph
+            asset.chapter = matched.chapter or asset.chapter
         stats[{"anchor_exact": "linked_anchor", "entity_overlap": "linked_overlap"}.get(asset.match_method or "",
                                                                                        "unlinked")] += 1
+    return broken
 
 
 def embed_estimate(assets: list[VA.Asset]) -> tuple[int, float]:
@@ -177,7 +209,7 @@ async def run(args: argparse.Namespace) -> int:
         books = [r["book"] for r in await pool.fetch(BOOKS_SQL, slug)]
         rows = await pool.fetch(CHUNKS_SQL, slug)
         stats["corpus_chunks"] = len(rows)
-        link_assets(assets, rows, stats, books)
+        stats["paragraph_ignored_books"] = sorted(link_assets(assets, rows, stats, books))
         if args.embed_fallback:
             await embed_fallback(pool, assets, args.subject, args.max_usd, stats)
         if not args.dry_run:
@@ -188,7 +220,7 @@ async def run(args: argparse.Namespace) -> int:
     finally:
         await pool.close()
     keys = ["total", "disk_verified", "missing_webp", "subject_mismatch", "invalid", "book_not_in_corpus",
-            "book_without_chunks", "corpus_chunks", "linked_anchor", "linked_overlap", "linked_embedding", "unlinked", "upserted"]
+            "book_without_chunks", "paragraph_ignored", "paragraph_ignored_books", "corpus_chunks", "linked_anchor", "linked_overlap", "linked_embedding", "unlinked", "upserted"]
     report = {k: stats.get(k, 0) for k in keys}
     report.update(subject=args.subject, dry_run=args.dry_run)
     print(json.dumps(report, ensure_ascii=False))
