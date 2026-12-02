@@ -100,6 +100,8 @@ SOURCE = (
 )
 QUOTE = "Ол арқылы жібек, қағаз және дәмдеуіштер тасылды."
 COMMON = {"ecd_skill": "Сауда жолын таниды", "evidence": "Жолдың атауын біледі", "support_quote": QUOTE}
+# Реттілікке реттің дәлелі бар үзінді керек (D106).
+ORDER_QUOTE = "552 жылы Түрік қағанаты құрылды. Одан кейін Түргеш, ал 766 жылы Қарлұқ қағанаты құрылды."
 
 
 def mcq(**overrides) -> MCQGen:
@@ -224,7 +226,8 @@ class FormatTests(unittest.TestCase):
     def test_sequence_key_restores_order(self) -> None:
         steps = ["Түрік қағанаты құрылды", "Батыс түрік қағанаты бөлінді", "Түргеш қағанаты құрылды",
                  "Қарлұқ қағанаты құрылды"]
-        gen = SequenceGen.model_validate({"stem": "Ретімен орналастырыңыз", "steps": steps, **COMMON})
+        gen = SequenceGen.model_validate({"stem": "Ретімен орналастырыңыз", "steps": steps,
+                                          **{**COMMON, "support_quote": ORDER_QUOTE}})
         self.assertEqual(gen.problems(), [])
         for seed in range(10):
             package = gen.to_package(random.Random(seed))
@@ -647,7 +650,8 @@ def valid_gens() -> list:
             {"left": "Отырар", "right": "Сырдария"}, {"left": "Тараз", "right": "Талас"},
             {"left": "Испиджаб", "right": "Сайрам"}], **COMMON}),
         SequenceGen.model_validate({"stem": "Ретімен", "steps": ["Түрік қағанаты", "Түргеш қағанаты",
-                                                                  "Қарлұқ қағанаты"], **COMMON}),
+                                                                  "Қарлұқ қағанаты"],
+                                    **{**COMMON, "support_quote": ORDER_QUOTE}}),
         ErrorStepGen.model_validate({"stem": "Қатені табыңыз", "steps": ["А болды", "Б болды", "В болды"],
                                      "error_index": 1, "correction": "Б болмады", **COMMON}),
         FormulaGen.model_validate({"stem": "Ток күші", "result": "I", "numerator": ["U"], "denominator": ["R"],

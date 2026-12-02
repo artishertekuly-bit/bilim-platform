@@ -58,6 +58,7 @@ class GenerationTask:
     near_concepts: tuple[str, ...] = ()   # X3 тест: жақын алдағыштар көзі (D80)
     concept_type: str | None = None       # нысананың типі; жақын алдағыштар да сол типті
     lang: str = "kk"                      # D104: тапсырма құрушының тілі (оқулық қазақша қалады)
+    error_step: tuple[int, int] | None = None  # D106: (қадам саны, қате қадамның реті) — бэкенд таңдайды
 
 
 # D104: генерацияны бастаған адамның тілі. Оқулық қазақша: оқушыға көрінетін өрістер сол тілде жазылады, ал
@@ -88,6 +89,8 @@ def generation_messages(task: GenerationTask, reference: str) -> list[Message]:
     }
     if task.concept:
         request["нысана"] = task.concept
+    if task.error_step:
+        request["қадам_саны"], request["қате_қадам"] = task.error_step
     if task.topic_concepts:
         others = [term for term in task.topic_concepts if term != task.concept][:MAX_DISTRACTOR_CONCEPTS]
         if others:

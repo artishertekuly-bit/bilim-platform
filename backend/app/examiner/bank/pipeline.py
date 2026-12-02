@@ -58,7 +58,16 @@ from .context import (
     full_paragraph_window,
     reference_text,
 )
-from .formats import ALL_FORMATS, CONCEPT_BOUND_FORMATS, FORMAT_LEVEL, GEN_MODELS, Package, normalize_text, word_stems
+from .formats import (
+    ALL_FORMATS,
+    CONCEPT_BOUND_FORMATS,
+    FORMAT_LEVEL,
+    GEN_MODELS,
+    Package,
+    error_step_plan,
+    normalize_text,
+    word_stems,
+)
 from .planner import ANCHORED_FORMATS, StockPolicy, plan
 from .prompts import GenerationTask, generation_messages, generation_prompt_ref
 
@@ -81,6 +90,18 @@ X3_MIN_NEAR = 3
 # X3 нысанасы — нақты атау. «Ерте металл дәуірінің тұрғындарының кәсіптері» сияқты сипаттама — санат:
 # оның әр мүшесі (суармалы егіншілік, кен өндіру) дұрыс жауап бола алады.
 X3_MAX_TARGET_WORDS = 3
+
+
+def error_position_problems(request: RequestRecord, generated: object, prompt_version: str) -> list[str]:
+    """D106: қате қадамның орнын бэкенд таңдап, промптқа береді (`error_step_plan`); модель басқа қадамды қате
+    етсе, сұрақ қабылданбайды. Ереже енгенге дейін жіберілген сұраныстың промптында орын жоқ — ол тексерілмейді."""
+    if request.format != "error_step" or prompt_version != generation_prompt_ref("error_step").version:
+        return []
+    _, position = error_step_plan(request.custom_id)
+    index = getattr(generated, "error_index", None)
+    if index == position - 1:
+        return []
+    return [f"Т6: қате қадам {position}-орында болуы керек еді ({index + 1 if isinstance(index, int) else '?'}-орында)"]
 
 
 # ---------------------------------------------------------------- деректер
@@ -718,6 +739,7 @@ class BankPipeline:
                     near_concepts=near,
                     concept_type=concept.kind if near and concept else None,
                     lang=lang,
+                    error_step=error_step_plan(request.custom_id) if slot.format == "error_step" else None,
                 )
                 planned[slot.format].append((request, generation_messages(task, reference_text(combo))))
                 count += 1
@@ -795,7 +817,7 @@ class BankPipeline:
         except ValidationError:
             await self._finish(report, request, "rejected", ["Т6: JSON құрылымы бұзылған"])
             return None
-        problems = generated.problems()
+        problems = generated.problems() + error_position_problems(request, generated, prompt_version)
         if problems:
             await self._finish(report, request, "rejected", problems)
             return None

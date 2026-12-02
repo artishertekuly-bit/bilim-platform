@@ -2268,6 +2268,7 @@ class ExaminerService:
                             "key": key,
                             "rubric_0_4": rubric,
                             "reference_context": ref_ctx,
+                            "format_name": fmt,
                         }
                     await conn.execute(
                         "update examiner.session_items set state = 'graded' where item_id = $1::uuid", item_id

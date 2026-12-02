@@ -35,8 +35,18 @@ VECTOR_MARGIN_THRESHOLD = 0.03 # ortaq §8: θ_margin
 GOLD_SAMPLE_RATE = 0.18        # D69: 15–20% алтын жиынға кездейсоқ іріктеу
 RUBRIC_VERSION = "2026-11-19.1"
 
-GRADING_PROMPT_REF = PromptRef("examiner.grading.rubric", "2026-11-19.2")
-SECOND_GRADING_PROMPT_REF = PromptRef("examiner.grading.second", "2026-11-19.2")
+GRADING_PROMPT_REF = PromptRef("examiner.grading.rubric", "2026-12-02.1")
+SECOND_GRADING_PROMPT_REF = PromptRef("examiner.grading.second", "2026-12-02.1")
+
+# D106: гибрид тапсырманың код бөлігі (рет, вердикт) ЖИ-ге жібермей тұрып тексерілді, ал ЖИ тек мәтінді көреді.
+# Ескертусіз ол «дұрыс рет берілмеген» деп жазды (рет дұрыс, c = 1 болса да): балл дұрыс, түсініктеме — қате.
+HYBRID_NOTES: dict[str, str] = {
+    "priority": ("Бұл гибрид тапсырма. Нұсқалардың ретін код бөлек тексерді: оқушының реті ДҰРЫС. Ретті бағалама "
+                 "және `reason`-да рет туралы жазба. <student_answer> — тек оқушының негіздемесі: оны рубрика бойынша "
+                 "0–2 бағала."),
+    "true_false_fix": ("Бұл гибрид тапсырма. Тұжырымның қате екенін оқушы ДҰРЫС анықтады (код тексерді). Оны "
+                       "бағалама. <student_answer> — тек оқушының түзетуі: оны рубрика бойынша 0–2 бағала."),
+}
 EXPLANATION_PROMPT_REF = PromptRef("examiner.explanation", "2026-11-19.2")
 
 _NORM_MAP_WS = re.compile(r"\s+")
@@ -178,6 +188,7 @@ def _grading_messages(
     answer_text: str,
     retry_quote_hint: bool = False,
     lang: str = "kk",
+    format_name: str | None = None,
 ) -> list[Message]:
     ref_text = str((reference_context or {}).get("text") or "")
     system = (
@@ -205,6 +216,9 @@ def _grading_messages(
         + "\n\n"
         + wrap_untrusted(answer_text, "student_answer")
     )
+    hybrid = HYBRID_NOTES.get(format_name or "") if max_score == 2 else None
+    if hybrid:
+        user += "\n\n" + wrap_untrusted(hybrid, "grading_note")
     note = grading_language_note(lang)
     if note:
         user += "\n\n" + note
@@ -344,6 +358,7 @@ async def grade_text_answer(
             answer_text=answer_text,
             retry_quote_hint=(attempt == 1),
             lang=lang,
+            format_name=format_name,
         )
         try:
             result = await gateway.complete(
@@ -399,6 +414,7 @@ async def verify_candidate_vector(
     key: dict[str, Any],
     rubric_0_4: list[dict[str, Any]] | None,
     reference_context: dict[str, Any] | None,
+    format_name: str | None = None,
 ) -> None:
     """Т8: candidate векторды екінші тәуелсіз модельмен тексеріп, сәйкес келсе verified етеді."""
     try:
@@ -409,6 +425,7 @@ async def verify_candidate_vector(
             rubric_0_4=rubric_0_4,
             reference_context=reference_context,
             answer_text=answer_text,
+            format_name=format_name,
         )
         result = await gateway.complete(
             Task.SECOND_GRADING,

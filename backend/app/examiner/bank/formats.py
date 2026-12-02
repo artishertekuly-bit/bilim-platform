@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import random
 import re
 import unicodedata
@@ -317,6 +318,126 @@ def _partial_answer_problem(options: list[str], correct_index: int) -> str | Non
 
 NAMED_OPTION_MIN_CHARS = 4  # «Ақ», «Иә» сияқты қысқа нұсқа сұрақтың кез келген сөзінің басынан табыла береді
 
+# Қате қадамның сыртқы белгісі (D106): модель деректерді дұрыс қалдырып, тек «Сондықтан…» қорытындысын бұрмалайды.
+# Банкте қате қадамдардың 67%-ы осындай сөзден басталды, дұрыс қадамдардың 11%-ы ғана: оқушы мазмұнды білмей-ақ
+# табады. Тапсырма ru/en-де де құрылады (D104).
+CONCLUSION_START = re.compile(
+    r"^\s*(?:сондықтан|соның\b|сол себеп|осы себеп|сол үшін|демек|нәтижесінде|осының\b|осылайша|сөйтіп|ақырында"
+    r"|сайып келгенде|осыған байланысты|яғни"
+    r"|поэтому|следовательно|в результате|таким образом|значит|итак"
+    r"|therefore|thus|hence|as a result|consequently|so\b)",
+    re.IGNORECASE,
+)
+
+
+def _conclusion_cue_problem(steps: list[str], error_index: int) -> str | None:
+    """Тек қате қадам «Сондықтан / Демек…» сөзімен басталса, ол басқалардан бірден ерекшеленеді."""
+    if not 0 <= error_index < len(steps) or not CONCLUSION_START.match(steps[error_index]):
+        return None
+    if any(CONCLUSION_START.match(step) for index, step in enumerate(steps) if index != error_index):
+        return None
+    return "Т6: тек қате қадам «Сондықтан», «Демек» сияқты қорытынды сөзден басталады"
+
+
+ERROR_STEP_COUNTS = (4, 5)
+
+
+def error_step_plan(seed: str) -> tuple[int, int]:
+    """(қадам саны, қате қадамның 1-ден басталған реті) — сұраныстың id-інен тұрақты (D106).
+
+    Модель қатені көбіне соңғы қорытындыға қояды (банкте орташа орны 0,81). Орнын бэкенд таңдайды: 2..n
+    аралығында бірқалыпты, бірінші қадам — пайымдаудың бастауы — бұрынғыша дұрыс қалады."""
+    digest = int.from_bytes(hashlib.sha256(f"error-step:{seed}".encode()).digest()[:8], "big")
+    count = ERROR_STEP_COUNTS[digest % len(ERROR_STEP_COUNTS)]
+    return count, 2 + (digest // len(ERROR_STEP_COUNTS)) % (count - 1)
+
+
+# Реттің дәлелі (D106): жыл, ғасыр, кезең немесе «кейін / алдымен / -ысымен» сияқты уақыт белгісі. Беташар
+# тапсырмасының кілті «келіннің беті ашылып, жаңа жұрты таныстырылды... өсиеттер айтылды» деген тізбектен — аталу
+# ретінен — құрылған: рәсімде бет соңында ашылады. Үзіндіде мұндай белгі мүлде болмаса, рет мәтінге сүйенбейді.
+ORDER_EVIDENCE = re.compile(
+    r"\d{3,4}|(?<![\w-])[ivxlc]+\s*(?:ғ\b|ғасыр)"
+    r"|(?<![\w-])(?:кейін\w*|соң\w*|алдымен|алғаш\w*|бастапқы\w*|бастап|содан|сонан|сосын|бұдан|ақырында|бұрын\w*"
+    r"|ертерек|келесі|артынан|бірінші|екінші|үшінші|ғасыр\w*|кезең\w*|дәуір\w*|жылы|жылдар\w*"
+    # себеп-салдар тізбегі де рет (шаблон: «бірі екіншісінің себебі»): «…дамуына әкелді», «Мұның өзі…»
+    r"|себеп\w*|салдар\w*|нәтиже\w*|әкел\w*|сондықтан|соның|мұның|ықпал\w*|арқасында)(?![\w-])"
+    r"|\w+(?:ысымен|ісімен|сымен|сімен|ғаннан|геннен|қаннан|кеннен)(?![\w-])",
+    re.IGNORECASE,
+)
+
+
+def _order_evidence_problem(support_quote: str) -> str | None:
+    if ORDER_EVIDENCE.search(normalize_text(support_quote)):
+        return None
+    return "Т7: support_quote-та реттің дәлелі жоқ (жыл, «кейін», «алдымен»…): рет тек аталу ретіне сүйенеді"
+
+
+# Сәйкестендіру кілтінің бір мәнділігі (D106). «Т. Бокин, Ә. Майкотов… қарулы күрес жолын таңдады»: екі есім бір
+# тізімде, екі белгі бір сөйлемде — кез келген жұптасуы оқулық бойынша дұрыс. «Қоныс» элементі «Энеолит қонысы»
+# мен «Қола қонысының» ішінде: оған кез келген қоныстың белгісі сай келеді.
+_INITIAL = re.compile(r"(?<![\w-])(\w)\.\s*")
+_COORDINATION = r"\w*(?:\s*[,;]\s*|\s+(?:және|мен|бен|пен|әрі|немесе|не|и|или|and|or)\s+)"
+
+
+def _plain(text: str) -> str:
+    """normalize_text, бас әріптердің нүктесіз: «Т. Бокин» → «т бокин» (нүкте сөйлемді бөлмесін)."""
+    return _INITIAL.sub(r"\1 ", normalize_text(text))
+
+
+def _mentions(sentence: str, phrase: str) -> bool:
+    """Тіркестің әр мағыналы сөзі сөйлемде жалғауымен бірге кездеседі: «қарулы күрес жолы» — «…күрес жолын»."""
+    words = re.findall(r"\w+", phrase)
+    long_words = [word for word in words if len(word) >= 3]
+    found = re.findall(r"\w+", sentence)
+    if not long_words:  # «ер», «хан»-нан қысқа атау: тек тұтас сөз ретінде («ер» ≠ «ерлік»)
+        return bool(words) and all(word in found for word in words)
+    return all(any(other.startswith(word[:STEM_CHARS]) for other in found) for word in long_words)
+
+
+def _matching_ambiguity_problems(lefts: list[str], rights: list[str], support_quote: str) -> list[str]:
+    problems: list[str] = []
+    for label, items in (("сол", lefts), ("оң", rights)):
+        stems = [word_stems(item) for item in items]
+        for i, inner in enumerate(stems):
+            outer = next((j for j, other in enumerate(stems) if j != i and inner and inner < other), None)
+            if outer is not None:
+                problems.append(f"Т7: {label} элемент «{items[i].strip()}» «{items[outer].strip()}» ішінде: "
+                                f"сәйкестік бір мәнді емес")
+                break
+    # Үзінділер «…» арқылы бос орынсыз жалғанады («құрды.… Соғысқа»): ол да сөйлем шекарасы.
+    sentences = [part for part in re.split(r"[.!?…]+\s*", _plain(support_quote)) if part.strip()]
+    for side, partners in ((lefts, rights), (rights, lefts)):
+        names = [_plain(item).strip(" .,;:!?\"()") for item in side]
+        for i in range(len(names)):
+            for j in range(i + 1, len(names)):
+                a, b = names[i], names[j]
+                if min(len(a), len(b)) < NAMED_OPTION_MIN_CHARS:
+                    continue
+                listed = re.compile(rf"(?<!\w){re.escape(a)}{_COORDINATION}{re.escape(b)}"
+                                    rf"|(?<!\w){re.escape(b)}{_COORDINATION}{re.escape(a)}")
+                for sentence in sentences:
+                    shared = [partners[k] for k in (i, j) if _mentions(sentence, _plain(partners[k]))]
+                    if listed.search(sentence) and shared:
+                        problems.append(f"Т7: «{side[i].strip()}» мен «{side[j].strip()}» оқулықта бір тізімде, "
+                                        f"«{shared[0].strip()}» екеуіне де ортақ: сәйкестік бір мәнді емес")
+                        return problems
+    return problems
+
+
+# Шын/жалған тұжырымның ақиқаттығы (D106): модель «алма-кезек» ережесін орындамайды — банктегі 12 тұжырымның 12-сі
+# де жалған еді, «Қате» деп жауап берген оқушы әрқашан ұтады. Модель әрқашан қате тұжырым мен оның толық түзетілген
+# нұсқасын береді, ал банкке жартысы шын нұсқасымен (`correction`) жазылады.
+TRUE_STATEMENT_SHARE = 0.5
+TRUE_VARIANT_OVERLAP = 0.5
+
+
+def _true_variant_ok(statement: str, correction: str) -> bool:
+    """Түзету — тұжырымның өзі, тек қате бөлігі өзгерген толық сөйлем болса ғана шын тұжырым ретінде көрсетіледі:
+    «1465 жылы» сияқты үзік емес."""
+    words, fixed = word_stems(statement), word_stems(correction)
+    return (bool(words) and len(correction.strip()) <= STEM_LIMIT
+            and len(words & fixed) >= TRUE_VARIANT_OVERLAP * len(words))
+
 
 def _named_in_stem_problem(stem: str, options: list[str], correct_index: int) -> str | None:
     """Қате нұсқа сұрақ мәтінінің өзінде аталса, оқушы оны бірден сызып тастайды: «Тұрандықтар қай халықпен
@@ -404,6 +525,7 @@ class MatchingGen(GenBase):
         problems += _length_problems(rights, self.ITEM_LIMIT, "оң элемент")
         problems += _duplicates(lefts, "сол элемент")
         problems += _duplicates(rights, "оң элемент")
+        problems += _matching_ambiguity_problems(lefts, rights, self.support_quote)
         return problems
 
     def to_package(self, rng: random.Random) -> Package:
@@ -432,6 +554,9 @@ class SequenceGen(GenBase):
             problems.append("Т6: қадам саны 3–6 емес")
         problems += _length_problems(self.steps, self.STEP_LIMIT, "қадам")
         problems += _duplicates(self.steps, "қадам")
+        evidence = _order_evidence_problem(self.support_quote)
+        if evidence:
+            problems.append(evidence)
         return problems
 
     def to_package(self, rng: random.Random) -> Package:
@@ -466,6 +591,9 @@ class ErrorStepGen(GenBase):
             problems.append("Т7: түзету қате қадаммен бірдей")
         if not self.correction.strip():
             problems.append("Т6: correction бос")
+        cue = _conclusion_cue_problem(self.steps, self.error_index)
+        if cue:
+            problems.append(cue)
         return problems
 
     def to_package(self, rng: random.Random) -> Package:
@@ -690,13 +818,20 @@ class TrueFalseFixGen(GenBase):
                 problems.append("Т6: қате тұжырымда correction бос")
             elif normalize_text(self.correction) == normalize_text(self.statement):
                 problems.append("Т7: түзету тұжырыммен бірдей")
+            elif (_words(self.statement) - _words(self.correction)) & ABSOLUTE_WORDS:
+                # «тек», «барлық» қате тұжырымда ғана тұрса, оқушы оны мазмұнды білмей-ақ «қате» деп табады (D106).
+                problems.append("Т6: «тек», «барлық» сияқты сөз тек қате тұжырымда (түзетуде жоқ)")
         problems += _rubric_problems(self.rubric, {0, 1, 2})
         return problems
 
     def to_package(self, rng: random.Random) -> Package:
+        statement, is_true, correction = self.statement.strip(), bool(self.is_true), self.correction.strip()
+        # D106: жартысы шын тұжырым — түзетілген нұсқасы. Түзету бөлігінің рубрикасы ол кезде қолданылмайды.
+        if not is_true and _true_variant_ok(statement, correction) and rng.random() < TRUE_STATEMENT_SHARE:
+            statement, is_true, correction = correction, True, ""
         return self._package(
-            {"stem": self.stem.strip(), "statement": self.statement.strip()},
-            {"is_true": bool(self.is_true), "correction": self.correction.strip()},
+            {"stem": self.stem.strip(), "statement": statement},
+            {"is_true": is_true, "correction": correction},
             rubric_0_4=_rubric_dicts(self.rubric),
         )
 
