@@ -99,6 +99,32 @@ def book_stem(book: str | None) -> str:
     return re.sub(r"\.(pdf|md|txt)$", "", Path(str(book or "")).name, flags=re.IGNORECASE)
 
 
+_DIGITS = re.compile(r"\d+")
+
+
+def _within_one_edit(a: str, b: str) -> bool:
+    if a == b:
+        return True
+    if abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) > len(b):
+        a, b = b, a
+    i = next((k for k in range(len(a)) if a[k] != b[k]), len(a))
+    return a[i + (len(a) == len(b)):] == b[i + 1:]
+
+
+def resolve_book(stem: str, books: Iterable[str]) -> str | None:
+    """Манифест кітабының corpus-тағы аты: дәл сол stem; болмаса — сандары бірдей, әріптері ≤ 1 түзетумен
+    ерекшеленетін ЖАЛҒЫЗ кітап (corpus-тағы 'kazakn5.md' қатесі). Екіұшты болса — None."""
+    by_stem = {book_stem(b): b for b in books}
+    if stem in by_stem:
+        return by_stem[stem]
+    numbers, letters = _DIGITS.findall(stem), _DIGITS.sub("", stem).lower()
+    matches = [b for s, b in by_stem.items()
+               if _DIGITS.findall(s) == numbers and _within_one_edit(_DIGITS.sub("", s).lower(), letters)]
+    return matches[0] if len(matches) == 1 else None
+
+
 def _as_list(value: Any) -> list[str]:
     if isinstance(value, str):
         text = value.strip()

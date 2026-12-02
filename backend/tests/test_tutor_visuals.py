@@ -74,6 +74,16 @@ class LinkerTests(unittest.TestCase):
         weak = asset(title="Ою-өрнек", md_anchor="Жоқ мәтін тұр", entities=["кілем"])
         self.assertEqual(VA.link(weak, chunks), (None, None))
 
+    def test_book_resolution_tolerates_one_letter_corpus_typo(self) -> None:
+        kz = ["kazakn5.md", "kazakh6.md", "kazakh7.md"]
+        self.assertEqual(VA.resolve_book("kazakh5", kz), "kazakn5.md")   # corpus typo, same grade number
+        self.assertEqual(VA.resolve_book("kazakh6", kz), "kazakh6.md")
+        self.assertIsNone(VA.resolve_book("kazakh8", kz))                 # grade must match exactly
+        world = ["Dynia10-1.md", "Dynia10-2.md"]
+        self.assertEqual(VA.resolve_book("Dynia10-1", world), "Dynia10-1.md")
+        self.assertIsNone(VA.resolve_book("Dynia10-3", world))
+        self.assertIsNone(VA.resolve_book("kazakh5", ["kazakn5.md", "kazakx5.md"]))  # ambiguous → none
+
 
 class ImportTests(unittest.TestCase):
     def setUp(self) -> None:

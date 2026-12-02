@@ -39,6 +39,10 @@ where s.slug = $1 and not m.is_back_matter
 order by m.book, m.section_no, m.chunk_order_index
 """
 
+BOOKS_SQL = """/* visual_assets:books */
+select b.book from corpus.textbooks b join corpus.subjects s on s.id = b.subject_id where s.slug = $1
+"""
+
 UPSERT_SQL = """/* visual_assets:upsert */
 insert into corpus.visual_assets (id, subject, book, page, chapter, paragraph, asset_type, pedagogical_value, title,
                                   md_anchor, entities, chunk_id, match_method, webp_rel_path, width, height, updated_at)
@@ -84,20 +88,24 @@ def build_assets(records: list[dict], subject: str, assets_root: Path) -> tuple[
     return assets, stats
 
 
-def link_assets(assets: list[VA.Asset], chunk_rows: list, stats: Counter) -> None:
-    """Тек сол пәннің чанктары келеді (CHUNKS_SQL slug бойынша); кітап манифесттің аты бойынша (кеңейтімсіз)."""
-    by_stem: dict[str, list[VA.Chunk]] = defaultdict(list)
-    db_books: dict[str, str] = {}
+def link_assets(assets: list[VA.Asset], chunk_rows: list, stats: Counter, books: list[str] | None = None) -> None:
+    """Тек сол пәннің кітаптары (BOOKS_SQL) мен чанктары (CHUNKS_SQL) келеді, екеуі де slug бойынша.
+    Кітап атауы corpus.textbooks-тан: чанкы әлі жоқ кітап та дұрыс атымен жазылады (кейін қайта байланады)."""
+    by_book: dict[str, list[VA.Chunk]] = defaultdict(list)
     for order, row in enumerate(chunk_rows):
-        stem = VA.book_stem(row["book"])
-        db_books.setdefault(stem, row["book"])
-        by_stem[stem].append(VA.make_chunk(row["chunk_id"], row["book"], row["paragraph_no"], order, row["content"]))
+        by_book[row["book"]].append(
+            VA.make_chunk(row["chunk_id"], row["book"], row["paragraph_no"], order, row["content"])
+        )
+    known = list(dict.fromkeys([*(books or []), *by_book]))
     for asset in assets:
-        stem = asset.book
-        asset.book = db_books.get(stem, stem)
-        if stem not in db_books:
+        db_book = VA.resolve_book(asset.book, known)
+        if db_book is None:
             stats["book_not_in_corpus"] += 1
-        asset.chunk_id, asset.match_method = VA.link(asset, by_stem.get(stem, []))
+        else:
+            asset.book = db_book
+            if db_book not in by_book:
+                stats["book_without_chunks"] += 1
+        asset.chunk_id, asset.match_method = VA.link(asset, by_book.get(db_book or "", []))
         stats[{"anchor_exact": "linked_anchor", "entity_overlap": "linked_overlap"}.get(asset.match_method or "",
                                                                                        "unlinked")] += 1
 
@@ -165,9 +173,11 @@ async def run(args: argparse.Namespace) -> int:
             await pool.execute(DDL_PATH.read_text(encoding="utf-8"))
             print(f"DDL applied on {rag_db.describe(dsn)}: corpus.visual_assets")
             return 0
-        rows = await pool.fetch(CHUNKS_SQL, VA.SUBJECT_SLUGS[args.subject])
+        slug = VA.SUBJECT_SLUGS[args.subject]
+        books = [r["book"] for r in await pool.fetch(BOOKS_SQL, slug)]
+        rows = await pool.fetch(CHUNKS_SQL, slug)
         stats["corpus_chunks"] = len(rows)
-        link_assets(assets, rows, stats)
+        link_assets(assets, rows, stats, books)
         if args.embed_fallback:
             await embed_fallback(pool, assets, args.subject, args.max_usd, stats)
         if not args.dry_run:
@@ -178,7 +188,7 @@ async def run(args: argparse.Namespace) -> int:
     finally:
         await pool.close()
     keys = ["total", "disk_verified", "missing_webp", "subject_mismatch", "invalid", "book_not_in_corpus",
-            "corpus_chunks", "linked_anchor", "linked_overlap", "linked_embedding", "unlinked", "upserted"]
+            "book_without_chunks", "corpus_chunks", "linked_anchor", "linked_overlap", "linked_embedding", "unlinked", "upserted"]
     report = {k: stats.get(k, 0) for k in keys}
     report.update(subject=args.subject, dry_run=args.dry_run)
     print(json.dumps(report, ensure_ascii=False))
