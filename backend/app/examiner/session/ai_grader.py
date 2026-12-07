@@ -25,6 +25,7 @@ from ...llm_gateway import (
     wrap_untrusted,
 )
 from ...lang import LANG_ENGLISH
+from ...tone import STUDENT_ADDRESS_KK
 from ..bank.formats import CACHEABLE_TEXT_FORMATS
 from .cache_filters import answer_hash, cache_filters_pass
 
@@ -47,7 +48,7 @@ HYBRID_NOTES: dict[str, str] = {
     "true_false_fix": ("Бұл гибрид тапсырма. Тұжырымның қате екенін оқушы ДҰРЫС анықтады (код тексерді). Оны "
                        "бағалама. <student_answer> — тек оқушының түзетуі: оны рубрика бойынша 0–2 бағала."),
 }
-EXPLANATION_PROMPT_REF = PromptRef("examiner.explanation", "2026-11-19.2")
+EXPLANATION_PROMPT_REF = PromptRef("examiner.explanation", "2026-12-07.1")
 
 _NORM_MAP_WS = re.compile(r"\s+")
 
@@ -452,8 +453,9 @@ async def verify_candidate_vector(
 
 EXPLANATION_SYSTEM_KK = (
     "Сен мектеп оқушысына емтихандағы қате жауабын қысқаша түсіндіресің.\n"
-    "2–3 сөйлеммен, жылы әрі нақты қазақ тілінде, сыпайы «сіз» формасында неліктен таңдалған жауап қате "
+    "2–3 сөйлеммен, жылы әрі нақты қазақ тілінде неліктен таңдалған жауап қате "
     "екенін және оқулық бойынша дұрыс ой қандай екенін түсіндір.\n"
+    f"{STUDENT_ADDRESS_KK}\n"
     'Тек JSON қайтар: {"text": "..."}.'
 )
 

@@ -178,7 +178,7 @@ async def act(state: dict[str, Any], user_id: str, action: dict[str, Any], ctx: 
     find_player(state, user_id)
     kind = action.get("type")
     if user_id not in _riders(state):
-        raise GameRuleError("NOT_RIDING", "Бұл кезеңде сіз шаппайсыз.")
+        raise GameRuleError("NOT_RIDING", "Бұл кезеңде сен шаппайсың.")
     if kind == "decide" and state["phase"] == "decide":
         choice = action.get("choice")
         if choice not in ("stop", "continue"):
@@ -192,7 +192,7 @@ async def act(state: dict[str, Any], user_id: str, action: dict[str, Any], ctx: 
     if kind == "answer" and state["phase"] == "question":
         question = state["question"]
         if user_id not in question["to"]:
-            raise GameRuleError("NOT_RIDING", "Бұл сұрақ сізге берілмеген.")
+            raise GameRuleError("NOT_RIDING", "Бұл сұрақ саған берілмеген.")
         if user_id in question["answers"]:
             raise GameRuleError("ALREADY_ANSWERED", "Жауап берілген.")
         submit(question, user_id, action)

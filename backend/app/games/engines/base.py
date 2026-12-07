@@ -130,7 +130,7 @@ def find_player(state: dict[str, Any], user_id: str) -> dict[str, Any]:
     for player in state["players"]:
         if player["id"] == user_id:
             return player
-    raise GameRuleError("NOT_A_PLAYER", "Сіз бұл ойынның ойыншысы емессіз.", status=403)
+    raise GameRuleError("NOT_A_PLAYER", "Сен бұл ойынның ойыншысы емессің.", status=403)
 
 
 def active_ids(state: dict[str, Any]) -> list[str]:

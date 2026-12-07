@@ -93,7 +93,7 @@ describe('Ойын бөлмесі: «Пәндер»', () => {
       source: 'subject', available: 3, needed: 10, deficit: 0, generate: false, ready: false, can_generate: false,
     });
     renderPage();
-    expect(await screen.findByText(/Сұрақ жеткіліксіз: 3 \/ 10\. Тақырыпты басқаша жазыңыз не бос қалдырыңыз/)).toBeInTheDocument();
+    expect(await screen.findByText(/Сұрақ жеткіліксіз: 3 \/ 10\. Тақырыпты басқаша жаз не бос қалдыр/)).toBeInTheDocument();
     expect(await screen.findByRole('button', { name: 'Сұрақ жеткіліксіз' })).toBeDisabled();
   });
 

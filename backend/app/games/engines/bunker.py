@@ -66,7 +66,7 @@ async def start(players: Sequence[PlayerInfo], topics: Sequence[str], labels: Se
         raise GameRuleError("NOT_ENOUGH_PLAYERS", f"«Бункер» ойынына кемінде {MIN_PLAYERS} ойыншы керек.")
     decks = [c for c in ctx.cards if valid_deck(c, len(players))]
     if not decks:
-        raise GameRuleError("CARDS_SHORT", "Бұл таңдауда әр ойыншыға жететін элемент жоқ: тақырыпты кеңейтіңіз.",
+        raise GameRuleError("CARDS_SHORT", "Бұл таңдауда әр ойыншыға жететін элемент жоқ: тақырыпты кеңейт.",
                             status=409)
     deck = ctx.rng.choice(decks)
     roles: list[dict[str, str]] = []
@@ -176,20 +176,20 @@ async def act(state: dict[str, Any], user_id: str, action: dict[str, Any], ctx: 
     state = clone(state)
     find_player(state, user_id)
     if user_id not in active_ids(state):
-        raise GameRuleError("NOT_PLAYING", "Сіз бұл ойыннан шықтыңыз.")
+        raise GameRuleError("NOT_PLAYING", "Сен бұл ойыннан шықтың.")
     if state["phase"] == "finished":
         raise GameRuleError("WRONG_PHASE", "Ойын аяқталды.")
     if user_id not in state["alive"]:
-        raise GameRuleError("SPECTATOR", "Сіз бункерден шықтыңыз: енді тек бақылайсыз.")
+        raise GameRuleError("SPECTATOR", "Сен бункерден шықтың: енді тек бақылайсың.")
     kind = action.get("type")
     if kind == "submit":
         if state["phase"] != "pitch":
             raise GameRuleError("WRONG_PHASE", "Дәлел тек дәлел кезеңінде жазылады.")
         if user_id in state["pitches"]:
-            raise GameRuleError("ALREADY_SUBMITTED", "Бұл раундта дәлеліңіз қабылданды.")
+            raise GameRuleError("ALREADY_SUBMITTED", "Бұл раундта дәлелің қабылданды.")
         text = " ".join(str(action.get("text") or "").split())[:TEXT_CHARS]
         if len(text) < 5:
-            raise GameRuleError("EMPTY_TEXT", "Дәлеліңізді 1–2 сөйлеммен жазыңыз.", status=422)
+            raise GameRuleError("EMPTY_TEXT", "Дәлеліңді 1–2 сөйлеммен жаз.", status=422)
         hidden = action.get("moderation") not in (None, "SAFE")
         pitch = {"text": HIDDEN_TEXT if hidden else text, "hidden": hidden, "missing": False}
         state["pitches"][user_id] = pitch
@@ -200,10 +200,10 @@ async def act(state: dict[str, Any], user_id: str, action: dict[str, Any], ctx: 
             raise GameRuleError("WRONG_PHASE", "Қазір дауыс беру жүріп жатқан жоқ.")
         seat = action.get("seat")
         if not isinstance(seat, int) or isinstance(seat, bool):
-            raise GameRuleError("INVALID_SEAT", "Ойыншыны таңдаңыз.", status=422)
+            raise GameRuleError("INVALID_SEAT", "Ойыншыны таңда.", status=422)
         target = next((p["id"] for p in state["players"] if p["seat"] == seat), None)
         if target == user_id:
-            raise GameRuleError("SELF_VOTE", "Өзіңізге дауыс бере алмайсыз.", status=422)
+            raise GameRuleError("SELF_VOTE", "Өзіңе дауыс бере алмайсың.", status=422)
         if target is None or target not in _alive(state):
             raise GameRuleError("INVALID_SEAT", "Бұл ойыншы бункерде жоқ.", status=422)
         state["votes"][user_id] = target

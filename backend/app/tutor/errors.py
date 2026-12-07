@@ -31,5 +31,5 @@ def not_found() -> TutorError:
 
 
 def unavailable(retry_after: int = 5) -> TutorError:
-    return TutorError(503, "SERVICE_UNAVAILABLE", "Тьютор уақытша қолжетімсіз. Сәлден кейін қайталап көріңіз.",
+    return TutorError(503, "SERVICE_UNAVAILABLE", "Тьютор уақытша қолжетімсіз. Сәлден кейін қайталап көр.",
                       retry_after=retry_after)

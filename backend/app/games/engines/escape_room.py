@@ -4,7 +4,7 @@
 $0; «Кез келген тақырып» кэшінде — escape_step жұмбағы). Құлып ашылса, шығыс кодының бір таңбасы беріледі де келесі
 құлып ашылады. Келесі құлыптың сұрағы алдыңғысы ашылмайынша алынбайды да, клиентке де бармайды. Қате жауап —
 +10 с айыппұл және жаңа сұрақ (сол қиындықта). Бес таңба жиналған соң шығыс коды енгізіледі: дұрыс болса —
-«қашып шықтыңыз». Орын: шыққандар уақыты бойынша (айыппұлымен), қалғандары — ашқан құлып саны бойынша.
+«қашып шықтың». Орын: шыққандар уақыты бойынша (айыппұлымен), қалғандары — ашқан құлып саны бойынша.
 """
 
 from __future__ import annotations
@@ -123,16 +123,16 @@ async def act(state: dict[str, Any], user_id: str, action: dict[str, Any], ctx: 
     state = clone(state)
     find_player(state, user_id)
     if user_id not in active_ids(state):
-        raise GameRuleError("NOT_PLAYING", "Сіз бұл ойыннан шықтыңыз.")
+        raise GameRuleError("NOT_PLAYING", "Сен бұл ойыннан шықтың.")
     if state["phase"] != "playing":
         raise GameRuleError("WRONG_PHASE", "Ойын аяқталды.")
     run = state["runs"][user_id]
     if run["escaped_at"]:
-        raise GameRuleError("ALREADY_ESCAPED", "Сіз бөлмеден шығып кеттіңіз.")
+        raise GameRuleError("ALREADY_ESCAPED", "Сен бөлмеден шығып кеттің.")
     kind = action.get("type")
     if kind == "answer":
         if run["solved"] >= LOCKS or run["challenge"] is None:
-            raise GameRuleError("CODE_STEP", "Барлық құлып ашық: шығыс кодын енгізіңіз.")
+            raise GameRuleError("CODE_STEP", "Барлық құлып ашық: шығыс кодын енгіз.")
         challenge = run["challenge"]
         answer, correct = submit(challenge, user_id, action)
         log = [AnswerLog(challenge["qid"], user_id, correct, chosen(answer), answer)]
@@ -155,7 +155,7 @@ async def act(state: dict[str, Any], user_id: str, action: dict[str, Any], ctx: 
         return Outcome(state, log=log)
     if kind == "code":
         if run["solved"] < LOCKS:
-            raise GameRuleError("LOCKED", "Алдымен бес құлыптың бәрін ашыңыз.")
+            raise GameRuleError("LOCKED", "Алдымен бес құлыптың бәрін аш.")
         code = "".join(str(action.get("code") or "").split()).upper()
         if code != run["secret"]:
             fine = penalty_for(run.get("misses", 0))

@@ -259,17 +259,17 @@ async def act(state: dict[str, Any], user_id: str, action: dict[str, Any], ctx: 
     state = clone(state)
     find_player(state, user_id)
     if user_id not in active_ids(state):
-        raise GameRuleError("NOT_PLAYING", "Сіз бұл ойыннан шықтыңыз.")
+        raise GameRuleError("NOT_PLAYING", "Сен бұл ойыннан шықтың.")
     if state["phase"] != "playing":
         raise GameRuleError("WRONG_PHASE", "Ойын аяқталды.")
     run = state["runs"][user_id]
     if run["status"] != "prep":
-        raise GameRuleError("RUN_OVER", "Сіздің қорғанысыңыз аяқталды.")
+        raise GameRuleError("RUN_OVER", "Сенің қорғанысың аяқталды.")
     kind = action.get("type")
     if kind == "answer":
         challenge = run["challenge"]
         if challenge is None:
-            raise GameRuleError("NO_QUESTION", "Бұл толқынға сұрақ бітті: мұнара қойып, толқынды бастаңыз.")
+            raise GameRuleError("NO_QUESTION", "Бұл толқынға сұрақ бітті: мұнара қойып, толқынды баста.")
         answer, correct = submit(challenge, user_id, action)
         log = [AnswerLog(challenge["qid"], user_id, correct, chosen(answer), answer)]
         run["answered"] += 1
@@ -298,7 +298,7 @@ async def act(state: dict[str, Any], user_id: str, action: dict[str, Any], ctx: 
             raise GameRuleError("SLOT_TAKEN", "Бұл ұяда мұнара бар.", status=422)
         cost = TOWERS[tower]["cost"]
         if run["coins"] < cost:
-            raise GameRuleError("NO_COINS", "Тиын жетпейді: сұраққа жауап беріп жинаңыз.", status=422)
+            raise GameRuleError("NO_COINS", "Тиын жетпейді: сұраққа жауап беріп жина.", status=422)
         run["coins"] -= cost
         run["towers"][slot] = {"type": tower, "level": 1}
         return Outcome(state)
@@ -311,7 +311,7 @@ async def act(state: dict[str, Any], user_id: str, action: dict[str, Any], ctx: 
             raise GameRuleError("MAX_LEVEL", "Мұнара ең жоғары деңгейде.", status=422)
         cost = TOWERS[tower["type"]]["upgrade"][tower["level"] - 1]
         if run["coins"] < cost:
-            raise GameRuleError("NO_COINS", "Тиын жетпейді: сұраққа жауап беріп жинаңыз.", status=422)
+            raise GameRuleError("NO_COINS", "Тиын жетпейді: сұраққа жауап беріп жина.", status=422)
         run["coins"] -= cost
         tower["level"] += 1
         return Outcome(state)

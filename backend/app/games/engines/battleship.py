@@ -210,7 +210,7 @@ async def act(state: dict[str, Any], user_id: str, action: dict[str, Any], ctx: 
         state["secret"][user_id]["ships"] = ships
         return await _maybe_start_battle(state, ctx)
     if _current(state)["id"] != user_id:
-        raise GameRuleError("NOT_YOUR_TURN", "Қазір сіздің кезегіңіз емес.")
+        raise GameRuleError("NOT_YOUR_TURN", "Қазір сенің кезегің емес.")
     if kind == "answer" and state["phase"] == "question":
         question = state["question"]
         answer, correct = submit(question, user_id, action)

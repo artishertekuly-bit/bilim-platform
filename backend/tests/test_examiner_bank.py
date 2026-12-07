@@ -599,15 +599,16 @@ class PromptTests(unittest.TestCase):
         self.assertEqual(payload["нысана"], "Ұлы Жібек жолы")
         self.assertEqual(payload["§_ұғымдары"], ["Отырар", "Тараз"])
 
-    def test_prompts_enforce_rubric_fairness_and_siz_tone(self) -> None:
+    def test_prompts_enforce_rubric_fairness_and_sen_tone(self) -> None:
+        # D107 TONE_POLICY: оқушыға «сен» (бұрын «сіз» еді, тьютормен қайшы болатын).
         system_body = load_prompt("system").body
-        self.assertIn("«сіз»", system_body)
+        self.assertIn("«сен»", system_body)
         self.assertIn("required_facts", system_body)
         self.assertIn("сұрақтың өзінде", system_body)
 
         for fmt in (*HYBRID_FORMATS, *AI_FORMATS):
             body = load_prompt(fmt).body
-            self.assertIn("«сіз»", body, fmt)
+            self.assertIn("«сен»", body, fmt)
             self.assertIn("required_facts", body, fmt)
             if fmt != "short_answer":
                 self.assertIn("нысана", body, fmt)
@@ -616,10 +617,10 @@ class PromptTests(unittest.TestCase):
         self.assertNotIn("мысалмен түсіндір\"", load_prompt("feynman").body)
 
         dialog_src = inspect.getsource(dialog.build_dialog_messages)
-        self.assertGreaterEqual(dialog_src.count("«сіз»"), 2)
+        self.assertGreaterEqual(dialog_src.count("STUDENT_ADDRESS_KK"), 2)
         grader_src = inspect.getsource(ai_grader)
         self.assertIn("сұрақтың өзінде беріліп қойған", grader_src)
-        self.assertIn("«сіз»", grader_src)
+        self.assertIn("STUDENT_ADDRESS_KK", grader_src)
 
 
 # ------------------------------------------------------------------ банк аудиті (D73)

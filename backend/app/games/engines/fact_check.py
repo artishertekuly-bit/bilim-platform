@@ -239,12 +239,12 @@ async def act(state: dict[str, Any], user_id: str, action: dict[str, Any], ctx: 
     state = clone(state)
     find_player(state, user_id)
     if user_id not in active_ids(state):
-        raise GameRuleError("NOT_PLAYING", "Сіз бұл ойыннан шықтыңыз.")
+        raise GameRuleError("NOT_PLAYING", "Сен бұл ойыннан шықтың.")
     kind = action.get("type")
     if kind == "verdict" and state["phase"] == "question":
         statement = state["statement"]
         if user_id not in statement["to"]:
-            raise GameRuleError("NOT_ASKED", "Бұл тұжырым сізге берілмеген.")
+            raise GameRuleError("NOT_ASKED", "Бұл тұжырым саған берілмеген.")
         if user_id in statement["answers"]:
             raise GameRuleError("ALREADY_ANSWERED", "Жауап берілген.")
         choice = action.get("choice")
@@ -254,7 +254,7 @@ async def act(state: dict[str, Any], user_id: str, action: dict[str, Any], ctx: 
         if choice == "false" and statement["options"]:     # банктің «дұрыс/бұрыс» тапсырмасында түзету нұсқасы жоқ
             option = action.get("option")
             if option not in {o["id"] for o in statement["options"]}:
-                raise GameRuleError("FIX_REQUIRED", "«Сенбеймін» үшін дұрыс түзетуді таңдаңыз.", status=422)
+                raise GameRuleError("FIX_REQUIRED", "«Сенбеймін» үшін дұрыс түзетуді таңда.", status=422)
             answer["option"] = option
         statement["answers"][user_id] = answer
         return _close(state, ctx) if _all_answered(state) else Outcome(state)

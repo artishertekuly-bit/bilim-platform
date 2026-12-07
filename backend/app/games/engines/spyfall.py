@@ -112,7 +112,7 @@ def _seat(state: dict[str, Any], user_id: str | None) -> int | None:
 
 def _by_seat(state: dict[str, Any], seat: Any) -> str:
     if not isinstance(seat, int) or isinstance(seat, bool):
-        raise GameRuleError("INVALID_SEAT", "Ойыншыны таңдаңыз.", status=422)
+        raise GameRuleError("INVALID_SEAT", "Ойыншыны таңда.", status=422)
     uid = next((p["id"] for p in state["players"] if p["seat"] == seat), None)
     if uid is None or uid not in active_ids(state):
         raise GameRuleError("INVALID_SEAT", "Мұндай ойыншы ойында жоқ.", status=422)
@@ -164,7 +164,7 @@ async def act(state: dict[str, Any], user_id: str, action: dict[str, Any], ctx: 
     state = clone(state)
     find_player(state, user_id)
     if user_id not in active_ids(state):
-        raise GameRuleError("NOT_PLAYING", "Сіз бұл ойыннан шықтыңыз.")
+        raise GameRuleError("NOT_PLAYING", "Сен бұл ойыннан шықтың.")
     phase = state["phase"]
     if phase == "finished":
         raise GameRuleError("WRONG_PHASE", "Ойын аяқталды.")
@@ -188,7 +188,7 @@ async def act(state: dict[str, Any], user_id: str, action: dict[str, Any], ctx: 
             raise GameRuleError("WRONG_PHASE", "Сұрақ-жауап тек талқылау кезінде.")
         text = " ".join(str(action.get("text") or "").split())[:TEXT_CHARS]
         if len(text) < 2:
-            raise GameRuleError("EMPTY_TEXT", "Хабарды жазыңыз.", status=422)
+            raise GameRuleError("EMPTY_TEXT", "Хабарды жаз.", status=422)
         seat = _seat(state, user_id)
         if sum(1 for m in state["feed"] if m["seat"] == seat) >= FEED_PER_PLAYER or len(state["feed"]) >= FEED_MAX:
             raise GameRuleError("FEED_LIMIT", f"Әр ойыншы ең көбі {FEED_PER_PLAYER} хабар жазады.", status=422)
@@ -205,7 +205,7 @@ async def act(state: dict[str, Any], user_id: str, action: dict[str, Any], ctx: 
             raise GameRuleError("WRONG_PHASE", "Қазір дауыс беру жүріп жатқан жоқ.")
         target = _by_seat(state, action.get("seat"))
         if target == user_id:
-            raise GameRuleError("SELF_VOTE", "Өзіңізге дауыс бере алмайсыз.", status=422)
+            raise GameRuleError("SELF_VOTE", "Өзіңе дауыс бере алмайсың.", status=422)
         state["votes"][user_id] = target
         if all(uid in state["votes"] for uid in active_ids(state)):
             return _resolve(state, ctx)

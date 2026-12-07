@@ -64,7 +64,7 @@ def _validate_request_contract(
         if requested_student_id and requested_student_id != current_user_id:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="AI Tracker тек өз оқу деректеріңіз бойынша жұмыс істейді.",
+                detail="AI Tracker тек өз оқу деректерің бойынша жұмыс істейді.",
             )
 
     if payload.mode == LearningAiMode.student_course_advisor:
@@ -79,7 +79,7 @@ def _validate_request_contract(
         if requested_student_id and requested_student_id != current_user_id:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Course advisor тек өз аккаунтыңыз бойынша жұмыс істейді.",
+                detail="Course advisor тек өз аккаунтың бойынша жұмыс істейді.",
             )
 
     if payload.mode == LearningAiMode.teacher_course_assistant:
@@ -617,8 +617,8 @@ def _build_no_data_answer(payload: LearningAiRequest) -> str:
                 "Бұл аккаунтта курсқа тіркелу, сабақ progress-і, mini quiz немесе тест нәтижесі көрінбейді. Сондықтан мен нақты оқу жоспарын ойдан құра алмаймын.",
                 "",
                 "Не істеуге болады:",
-                "1. Алдымен бір курсқа тіркеліңіз немесе сабақты бастаңыз.",
-                "2. Бірнеше сабақ өтіп, mini quiz немесе тест нәтижесі пайда болғаннан кейін қайта сұраңыз.",
+                "1. Алдымен бір курсқа тіркел немесе сабақты баста.",
+                "2. Бірнеше сабақ өтіп, mini quiz немесе тест нәтижесі пайда болғаннан кейін қайта сұра.",
                 "3. Сол кезде мен нақты оқу context бойынша қай тақырыпқа назар аудару керегін түсіндіре аламын.",
             ]
         )
@@ -689,7 +689,7 @@ def _build_student_advisor_fallback_answer(
 
     if catalog:
         lines.append(
-            "Сізге нақты ұсынысты платформадағы қолжетімді курстарға сүйеніп бере аламын."
+            "Саған нақты ұсынысты платформадағы қолжетімді курстарға сүйеніп бере аламын."
         )
     else:
         lines.append(
@@ -701,7 +701,7 @@ def _build_student_advisor_fallback_answer(
     if student_subject:
         lines.append(f"- Профильдегі бағыт: {student_subject}.")
     else:
-        lines.append("- Сіздің нақты қызығушылық бағытыңыз көрсетілмеген, сондықтан ұсыныс жалпы болады.")
+        lines.append("- Сенің нақты қызығушылық бағытың көрсетілмеген, сондықтан ұсыныс жалпы болады.")
 
     if catalog:
         lines.append("- Жабық курстар ұсынысқа кірмейді; тек жарияланған ашық немесе ақылы курстар қаралады.")
@@ -713,10 +713,10 @@ def _build_student_advisor_fallback_answer(
         lines.extend(
             [
                 "",
-                "Нақтырақ ұсыну үшін маған мынаны жазыңыз:",
+                "Нақтырақ ұсыну үшін маған мынаны жаз:",
                 "1. Қай пән немесе сала қызықтырады?",
-                "2. Қай деңгейдесіз: бастауыш, орта, advanced?",
-                "3. Мақсатыңыз қандай: емтихан, жоба, мамандық, жалпы даму?",
+                "2. Қай деңгейдесің: бастауыш, орта, advanced?",
+                "3. Мақсатың қандай: емтихан, жоба, мамандық, жалпы даму?",
             ]
         )
 
@@ -724,7 +724,7 @@ def _build_student_advisor_fallback_answer(
         [
             "",
             "Келесі қадам:",
-            "Өзіңізге қызық 1 бағытты жазыңыз. Мен соған қарай оқу жолын немесе курс таңдау критерийін нақтылап беремін.",
+            "Өзіңе қызық 1 бағытты жаз. Мен соған қарай оқу жолын немесе курс таңдау критерийін нақтылап беремін.",
         ]
     )
 

@@ -35,5 +35,5 @@ def forbidden(message: str = "Бұл әрекетке рұқсат жоқ.") -> 
 
 
 def unavailable(retry_after: int = 5) -> GamesError:
-    return GamesError(503, "SERVICE_UNAVAILABLE", "Ойындар уақытша қолжетімсіз. Сәлден кейін қайталап көріңіз.",
+    return GamesError(503, "SERVICE_UNAVAILABLE", "Ойындар уақытша қолжетімсіз. Сәлден кейін қайталап көр.",
                       retry_after=retry_after)

@@ -74,10 +74,10 @@ def check_code_filter(text: str, prompt_text: str = "") -> str | None:
         return "Жауап бос болмауы керек."
     alnum = [ch for ch in cleaned if ch.isalnum()]
     if len(alnum) < 2:
-        return "Жауап тек таңбалар мен эмодзиден тұрмауы керек. Сөзбен жазыңыз."
+        return "Жауап тек таңбалар мен эмодзиден тұрмауы керек. Сөзбен жаз."
     compact = re.sub(r"\s+", "", cleaned.casefold())
     if _REPEATED_CHAR.search(compact):
-        return "Мағынасыз қайталанған әріптер жіберілді. Нақты жауап жазыңыз."
+        return "Мағынасыз қайталанған әріптер жіберілді. Нақты жауап жаз."
     if len(compact) >= 12 and len(set(compact)) <= 3:
         return "Жауап мағыналы сөздерден тұруы керек."
 
@@ -85,13 +85,13 @@ def check_code_filter(text: str, prompt_text: str = "") -> str | None:
         norm_ans = " ".join(_WORD_RE.findall(cleaned.casefold()))
         norm_prompt = " ".join(_WORD_RE.findall(unicodedata.normalize("NFC", prompt_text).casefold()))
         if norm_ans and norm_prompt and len(norm_prompt) >= 10 and norm_ans == norm_prompt:
-            return "Сұрақ мәтінін көшірмей, өз жауабыңызды жазыңыз."
+            return "Сұрақ мәтінін көшірмей, өз жауабыңды жаз."
         s_words = _norm_words(cleaned)
         p_words = _norm_words(prompt_text)
         if len(s_words) >= 4 and len(p_words) >= 4:
             union = s_words | p_words
             if union and (len(s_words & p_words) / len(union)) >= STEM_COPY_THRESHOLD:
-                return "Сұрақ мәтінін көшірмей, өз жауабыңызды жазыңыз."
+                return "Сұрақ мәтінін көшірмей, өз жауабыңды жаз."
     return None
 
 

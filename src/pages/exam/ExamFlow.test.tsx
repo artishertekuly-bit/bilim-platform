@@ -94,7 +94,7 @@ describe('Емтихан: пән + тақырып → деңгей', () => {
     fireEvent.change(screen.getByLabelText('Тақырып'), { target: { value: '  Түрік   қағанаты ' } });
     fireEvent.click(screen.getByRole('button', { name: 'Деңгей таңдауға өту' }));
 
-    expect(await screen.findByRole('heading', { name: 'Деңгейді таңдаңыз' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Деңгейді таңда' })).toBeInTheDocument();
     expect(screen.getByText('Тарих · Түрік қағанаты')).toBeInTheDocument();
     expect(api.subjectLevels).toHaveBeenCalledWith('kz-history');
 
@@ -109,7 +109,7 @@ describe('Емтихан: пән + тақырып → деңгей', () => {
     expect(screen.getByText('Таңдалды: Тарих · бүкіл пән')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Деңгей таңдауға өту' }));
 
-    expect(await screen.findByRole('heading', { name: 'Деңгейді таңдаңыз' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Деңгейді таңда' })).toBeInTheDocument();
     expect(screen.getByText('Тарих · бүкіл пән')).toBeInTheDocument();
     fireEvent.click(await screen.findByRole('button', { name: /^Білу/ }));
     expect(await screen.findByText('Сессия: sess-1')).toBeInTheDocument();
@@ -128,11 +128,11 @@ describe('Емтихан: пән + тақырып → деңгей', () => {
     fireEvent.click(await screen.findByRole('radio', { name: 'Тарих' }));
     fireEvent.change(screen.getByLabelText('Тақырып'), { target: { value: 'Түрік қағанаты' } });
     fireEvent.click(screen.getByRole('button', { name: 'Деңгей таңдауға өту' }));
-    await screen.findByRole('heading', { name: 'Деңгейді таңдаңыз' });
+    await screen.findByRole('heading', { name: 'Деңгейді таңда' });
     cleanup();
 
     renderAt('/exam');
-    expect(await screen.findByRole('heading', { name: 'Деңгейді таңдаңыз' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Деңгейді таңда' })).toBeInTheDocument();
     expect(await screen.findByRole('button', { name: /^Білу/ })).toBeInTheDocument();
   });
 });

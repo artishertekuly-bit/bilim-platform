@@ -5,6 +5,7 @@ import re
 from typing import Any
 
 from app.schemas.learning_analysis import LearningAiMode, LearningAiRequest
+from app.tone import STUDENT_ADDRESS_KK, TEACHER_ADDRESS_KK
 
 
 MAX_CONTEXT_CHARS = 18000
@@ -145,6 +146,9 @@ def _shared_identity_and_safety_rules() -> str:
         "- Оқушыны label қылма: 'нашар оқушы', 'әлсіз оқушы', 'қабілеті төмен' сияқты сөздерді қолданба.\n"
         "- Оның орнына 'осы бағытта қосымша қолдау пайдалы болуы мүмкін' деген жұмсақ педагогикалық тіл қолдан.\n"
         "- Жауап қазақ тілінде, түсінікті, нақты және адамға құрметпен жазылуы керек.\n"
+        # D107 (TONE_POLICY): оқушы режимінде «сен», мұғалім режимінде «сіз».
+        f"- Оқушы режимінде (student_tracker, student_course_advisor): {STUDENT_ADDRESS_KK}\n"
+        f"- Мұғалім режимінде: {TEACHER_ADDRESS_KK}\n"
     )
 
 

@@ -126,9 +126,9 @@ PREPARE_TIMEOUT_S = 15 * 60
 VECTOR_LOOKUP_ERRORS = (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, asyncio.TimeoutError)
 PREPARE_STALE_MINUTES = 20                    # a preparing session older than this lost its worker (restart)
 GENERATION_TOPICS = 3                         # chapter / subject scope: generate for at most this many §
-PREPARE_SHORT = "Бұл тақырып бойынша жеткілікті тапсырма құрылмады. Басқа тақырыпты таңдап көріңіз."
-PREPARE_FAILED = "Тапсырмаларды дайындау кезінде қате шықты. Сәлден кейін деңгейді қайта бастап көріңіз."
-PREPARE_STALE = "Тапсырмаларды дайындау үзіліп қалды. Деңгейді қайта бастаңыз."
+PREPARE_SHORT = "Бұл тақырып бойынша жеткілікті тапсырма құрылмады. Басқа тақырыпты таңдап көр."
+PREPARE_FAILED = "Тапсырмаларды дайындау кезінде қате шықты. Сәлден кейін деңгейді қайта бастап көр."
+PREPARE_STALE = "Тапсырмаларды дайындау үзіліп қалды. Деңгейді қайта баста."
 # Cost guard: one generation fills a § level for everyone (~$0.5, D80 prices), but a single user should not
 # start dozens a day. Sessions served from the bank do not count.
 ON_DEMAND_DAILY_ENV = "EXAM_ON_DEMAND_DAILY_LIMIT"
@@ -195,8 +195,8 @@ order by i.position
 """
 
 DEFAULT_ON_DEMAND_DAILY = 5
-ON_DEMAND_LIMIT_TEXT = ("Бүгін жаңа тапсырма құру шегі бітті. Тапсырмасы дайын тақырыптарды тапсыра аласыз, "
-                        "жаңа тақырыпты ертең бастаңыз.")
+ON_DEMAND_LIMIT_TEXT = ("Бүгін жаңа тапсырма құру шегі бітті. Тапсырмасы дайын тақырыптарды тапсыра аласың, "
+                        "жаңа тақырыпты ертең баста.")
 
 # Session-sized fill (D93): the first on-demand run built the whole § stock (51 requests for 10 items) and took
 # 6 minutes. Now each (format, tier) gets what one session needs times a margin for rejections.
@@ -477,7 +477,7 @@ class ExaminerService:
         ranked = await self._rank_topics(subject_id, query, limit=1)
         if not ranked:
             raise ExaminerError(404, "TOPIC_NOT_FOUND", "Бұл тақырып бойынша дерекқорда материал жоқ. "
-                                "Тақырыпты басқаша жазып көріңіз.")
+                                "Тақырыпты басқаша жазып көр.")
         return ranked[0].paragraph.topic_id
 
     async def _rank_topics(self, subject_id: str, query: str, *, limit: int) -> list[topic_search.Ranked]:
@@ -486,7 +486,7 @@ class ExaminerService:
         half joins; it is skipped when unavailable. No connection is held during the embedding call."""
         text = topic_search.clean_query(query)
         if len(text) < 2:
-            raise validation("Тақырыпты жазыңыз.", {"fields": ["topic"]})
+            raise validation("Тақырыпты жаз.", {"fields": ["topic"]})
         rows = await self._rag.fetch(
             """
             select topic_id, book, grade::int as grade, book_title, paragraph_no, paragraph_title
@@ -867,7 +867,7 @@ class ExaminerService:
                         student_id,
                     )
                     if open_id:
-                        raise ExaminerError(409, "ACTIVE_SESSION_EXISTS", "Сізде аяқталмаған емтихан бар.",
+                        raise ExaminerError(409, "ACTIVE_SESSION_EXISTS", "Сенде аяқталмаған емтихан бар.",
                                             {"session_id": open_id})
                     extra: dict[str, Any] | None = None
                     if topic_id is not None and topic_text is not None:
@@ -923,7 +923,7 @@ class ExaminerService:
                         student_id,
                     )
                 if open_id:
-                    raise ExaminerError(409, "ACTIVE_SESSION_EXISTS", "Сізде аяқталмаған емтихан бар.",
+                    raise ExaminerError(409, "ACTIVE_SESSION_EXISTS", "Сенде аяқталмаған емтихан бар.",
                                         {"session_id": open_id}) from exc
                 raise
 
@@ -1064,7 +1064,7 @@ class ExaminerService:
         )
         if not items:
             raise ExaminerError(409, "BANK_NOT_READY", "Бұл тақырып бойынша банкте сұрақ табылмады. "
-                                "Тақырыпты басқаша жазып көріңіз немесе бос қалдырыңыз.")
+                                "Тақырыпты басқаша жазып көр немесе бос қалдыр.")
         mix = Mix(requested=count, mcq=len(mcqs.question_ids), other=len(others), topic=topic)
         name = (subject.get("name_ru") if lang == "ru" else None) or subject["name_kk"]
         if lang == "en":  # D103: name_en is read through the tolerant lookup (the column may not be migrated yet)
@@ -1090,7 +1090,7 @@ class ExaminerService:
             student_id,
         )
         if open_id:
-            raise ExaminerError(409, "ACTIVE_SESSION_EXISTS", "Сізде аяқталмаған емтихан бар.",
+            raise ExaminerError(409, "ACTIVE_SESSION_EXISTS", "Сенде аяқталмаған емтихан бар.",
                                 {"session_id": open_id}) from cause
 
     async def _candidates(
@@ -1203,7 +1203,7 @@ class ExaminerService:
                        if c is None or c.question_id not in accepted]
             raise ExaminerError(
                 409, "BANK_NOT_READY",
-                "Бұл масштаб бойынша сұрақ банкі әлі толмаған. Кейінірек қайталап көріңіз немесе басқа тақырып таңдаңыз.",
+                "Бұл масштаб бойынша сұрақ банкі әлі толмаған. Кейінірек қайталап көр немесе басқа тақырып таңда.",
                 {"missing": missing},
             )
         return order_items(slots, [c for c in chosen if c is not None])
@@ -1896,7 +1896,7 @@ class ExaminerService:
     @staticmethod
     def _require_active(session: asyncpg.Record) -> None:
         if session["status"] == "blocked":
-            raise ExaminerError(423, "SESSION_BLOCKED", "Сессия уақытша тоқтатылды. Мұғаліміңізге хабарласыңыз.")
+            raise ExaminerError(423, "SESSION_BLOCKED", "Сессия уақытша тоқтатылды. Мұғаліміңе хабарлас.")
         if session["status"] in ("completed", "abandoned"):
             raise ExaminerError(410, "SESSION_CLOSED", "Сессия аяқталған.")
         if session["status"] != "active":
@@ -1948,7 +1948,7 @@ class ExaminerService:
             session_id,
         )
         if item["position"] != current_pos:
-            raise validation("Тапсырмалар ретімен беріледі: алдымен ағымдағы тапсырмаға жауап беріңіз.")
+            raise validation("Тапсырмалар ретімен беріледі: алдымен ағымдағы тапсырмаға жауап бер.")
         return item
 
     async def _raise_alert(
@@ -2020,7 +2020,7 @@ class ExaminerService:
             )
             return Moderation(
                 strike_count=1,
-                message="Ескерту (1/2): жауап академиялық ережеге сай емес. Осы тапсырмаға қайта жауап беріп көріңіз.",
+                message="Ескерту (1/2): жауап академиялық ережеге сай емес. Осы тапсырмаға қайта жауап беріп көр.",
                 retry_allowed=True,
             )
         # 2-ші страйк: s = 0, сессия уақытша бұғатталады (ended_at NULL болып қалады!).
@@ -2047,7 +2047,7 @@ class ExaminerService:
         await self._release_leases(conn, session_id)
         return Moderation(
             strike_count=2,
-            message="Сессия ереже бұзушылыққа байланысты уақытша тоқтатылды (2/2). Мұғаліміңіз қарайды.",
+            message="Сессия ереже бұзушылыққа байланысты уақытша тоқтатылды (2/2). Мұғалімің қарайды.",
             retry_allowed=False,
         )
 
@@ -2445,7 +2445,7 @@ class ExaminerService:
                 item_id,
             )
             if len(history) >= MAX_DIALOG_TURNS:
-                raise validation("Диалог қадамдарының шегіне жеттіңіз.")
+                raise validation("Диалог қадамдарының шегіне жеттің.")
             turn_no = len(history) + 1
             await conn.execute(
                 """
@@ -2590,7 +2590,7 @@ class ExaminerService:
                         )
                 except Exception:  # noqa: BLE001
                     pass
-                await queue.put(("error", {"code": "SERVICE_UNAVAILABLE", "message": "Диалог уақытша қолжетімсіз. Қайталап көріңіз."}))
+                await queue.put(("error", {"code": "SERVICE_UNAVAILABLE", "message": "Диалог уақытша қолжетімсіз. Қайталап көр."}))
             except Exception as exc:  # noqa: BLE001
                 logger.exception("dialog unexpected failure: %s", type(exc).__name__)
                 await queue.put(("error", {"code": "INTERNAL_ERROR", "message": "Диалог кезінде қате шықты."}))

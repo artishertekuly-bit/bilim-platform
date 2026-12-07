@@ -202,7 +202,7 @@ describe('Шпион', () => {
     const priv = { role: 'spy', category: 'Қазақ хандары', candidates: CANDIDATES, can_guess: true, feed_left: 3 };
     render(<SpyfallView view={roomView('spyfall', SPY_PUBLIC, priv)} act={act} busy={false} />);
     expect(screen.queryByTestId('secret-term')).not.toBeInTheDocument();
-    expect(screen.getByText('Сіз — шпионсыз')).toBeInTheDocument();
+    expect(screen.getByText('Сен — шпионсың')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Сөзді табу' }));
     fireEvent.click(within(screen.getByRole('region', { name: 'Сөзді табу' })).getByRole('button', { name: 'Қасым хан' }));
     expect(act).toHaveBeenCalledWith({ type: 'guess', option: 'c3' });
@@ -213,7 +213,7 @@ describe('Шпион', () => {
     const pub = { ...SPY_PUBLIC, phase: 'voting', feed: [] };
     render(<SpyfallView view={roomView('spyfall', pub, { role: 'citizen', term: 'Абылай хан', category: 'Хандар', candidates: CANDIDATES, my_vote: null })} act={act} busy={false} />);
     const region = within(screen.getByRole('region', { name: 'Шпион кім?' }));
-    expect(region.getByRole('button', { name: /Сіз/ })).toBeDisabled();
+    expect(region.getByRole('button', { name: /Сен/ })).toBeDisabled();
     fireEvent.click(region.getByRole('button', { name: /Жанар/ }));
     expect(act).toHaveBeenCalledWith({ type: 'vote', seat: 2 });
   });
@@ -242,7 +242,7 @@ describe('Бункер', () => {
     render(<BunkerView view={roomView('bunker', BUNKER_PUBLIC, { role: ROLE, alive: true, can_pitch: true })} act={act} busy={false} />);
     expect(screen.getByText('Бункерге 2 элемент сыяды · қазір 3')).toBeInTheDocument();
     expect(screen.getByText('Алтын Орда')).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText(/Неге дәл сіздің элементіңіз/), { target: { value: 'Ұлы Жібек жолын біріктірді.' } });
+    fireEvent.change(screen.getByLabelText(/Неге дәл сенің элементің/), { target: { value: 'Ұлы Жібек жолын біріктірді.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Дәлелді жіберу' }));
     expect(act).toHaveBeenCalledWith({ type: 'submit', text: 'Ұлы Жібек жолын біріктірді.' });
   });
@@ -260,8 +260,8 @@ describe('Бункер', () => {
   it('шыққан ойыншы бақылайды; соңында аман қалғандар көрінеді', () => {
     const last = { round: 1, eliminated_seat: 0, tie: false, tally: { 0: 2 } };
     const { unmount } = render(<BunkerView view={roomView('bunker', { ...BUNKER_PUBLIC, round: 2, last_round: last }, { role: ROLE, alive: false })} act={vi.fn()} busy={false} />);
-    expect(screen.getByText('Сіз бункерден шықтыңыз: енді тек бақылайсыз.')).toBeInTheDocument();
-    expect(screen.getByText('1-раунд: сіз бункерден шықтыңыз.')).toBeInTheDocument();
+    expect(screen.getByText('Сен бункерден шықтың: енді тек бақылайсың.')).toBeInTheDocument();
+    expect(screen.getByText('1-раунд: сен бункерден шықтың.')).toBeInTheDocument();
     unmount();
     const survivors = [{ seat: 1, title: 'Элемент 1', strength: 'Күшті', flaw: 'Әлсіз', text: 'Соңғы дәлел', hidden: false, missing: false }];
     render(<BunkerView view={roomView('bunker', { ...BUNKER_PUBLIC, phase: 'finished', survivors }, { role: ROLE, alive: false })} act={vi.fn()} busy={false} />);

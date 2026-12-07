@@ -144,7 +144,7 @@ def _require_turn(state: dict[str, Any], user_id: str, phase: str) -> None:
     if state["phase"] != phase:
         raise GameRuleError("WRONG_PHASE", "Бұл әрекет қазір қолжетімсіз.")
     if _current(state) != user_id:
-        raise GameRuleError("NOT_YOUR_TURN", "Қазір сіздің кезегіңіз емес.")
+        raise GameRuleError("NOT_YOUR_TURN", "Қазір сенің кезегің емес.")
 
 
 def score(state: dict[str, Any], user_id: str) -> int:
@@ -214,12 +214,12 @@ def _use_card(state: dict[str, Any], user_id: str, action: dict[str, Any], ctx: 
     card = action.get("card")
     stats = state["stats"][user_id]
     if card not in CARDS or card not in stats["cards"]:
-        raise GameRuleError("NO_CARD", "Сізде бұл карта жоқ.", status=422)
+        raise GameRuleError("NO_CARD", "Сенде бұл карта жоқ.", status=422)
     if card == "shield":
         _require_turn(state, user_id, "pick")
         cell = action.get("cell")
         if not isinstance(cell, int) or not 0 <= cell < len(state["cells"]) or state["cells"][cell]["owner"] != user_id:
-            raise GameRuleError("CELL_NOT_ALLOWED", "Қалқанды тек өз ұяшығыңызға қоюға болады.", status=422)
+            raise GameRuleError("CELL_NOT_ALLOWED", "Қалқанды тек өз ұяшығыңа қоюға болады.", status=422)
         state["cells"][cell]["shield"] = True
     else:
         _require_turn(state, user_id, "question")

@@ -55,7 +55,7 @@ ABANDON_STALE_PREPARING = """/* games:abandon_stale_preparing */
 update games.rooms
 set status = 'abandoned', finished_at = now(),
     result = jsonb_build_object('error', jsonb_build_object('code', 'PREPARE_STALE',
-                                'message', 'Тапсырмаларды дайындау үзіліп қалды. Бөлмені қайта ашыңыз.'))
+                                'message', 'Тапсырмаларды дайындау үзіліп қалды. Бөлмені қайта аш.'))
 where status = 'preparing' and created_at < now() - make_interval(mins => $1::int)
 returning room_id::text
 """

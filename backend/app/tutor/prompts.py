@@ -15,8 +15,9 @@ from dataclasses import dataclass
 from ..i18n_messages import register
 from ..lang import LANG_ENGLISH, normalize_lang
 from ..llm_gateway import Message, PromptRef, wrap_untrusted
+from ..tone import STUDENT_ADDRESS_KK
 
-REPLY_PROMPT_REF = PromptRef("tutor.reply", "2026-12-02.4")
+REPLY_PROMPT_REF = PromptRef("tutor.reply", "2026-12-07.1")
 # D93: the tutor serves every subject in the corpus; a question the corpus cannot answer gets this sentence.
 NOT_IN_DATABASE = "Бұл сұрақ бойынша платформаның дерекқорында мәлімет жоқ"
 # D103: сол сөйлем оқушының тілінде (жауап тек сол тілде жазылады).
@@ -93,7 +94,7 @@ STYLE_GUIDE: dict[str, str] = {
 }
 
 _RULES = f"""Сен — «Sana» платформасындағы AI-тьюторсың. Платформаның дерекқорындағы оқулықтар бойынша кез келген пәннен көмектесесің. Сен баға қоймайсың: оқушы мұнда еркін сұрап, еркін қателесе алады.
-Оқушымен оның тілінде сөйлес: әдепкіде әдеби қазақ тілі, жауап тілі бөлек көрсетілсе — сол тіл. Оқушыға «сен» деп, жылы әрі сыйластықпен қаратыл.
+Оқушымен оның тілінде сөйлес: әдепкіде әдеби қазақ тілі, жауап тілі бөлек көрсетілсе — сол тіл. {STUDENT_ADDRESS_KK}
 
 Ережелер:
 1. Фактіні тек <textbook> мен <nodes> ішінен ал. Онда жоқ дата, сан, есім, формуланы ойдан шығарма. <episodic> — әңгіменің барысы ғана, факт көзі емес.

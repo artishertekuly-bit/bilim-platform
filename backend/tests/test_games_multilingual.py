@@ -126,8 +126,8 @@ class MessageCatalogTests(unittest.TestCase):
     def test_templates(self) -> None:
         self.assertEqual(localize("Бұл ойынға 3–6 ойыншы керек.", "en"), "This game needs 3–6 players.")
         self.assertEqual(localize("Ставка 10–500 аралығында болуы керек.", "ru"), "Ставка должна быть от 10 до 500.")
-        message = ("Бұл таңдауда ойынға сұрақ жеткіліксіз: 4 / 10. Тақырыпты басқаша жазып көріңіз немесе бос "
-                   "қалдырып, бүкіл пәннен ойнаңыз.")
+        message = ("Бұл таңдауда ойынға сұрақ жеткіліксіз: 4 / 10. Тақырыпты басқаша жазып көр немесе бос "
+                   "қалдырып, бүкіл пәннен ойна.")
         self.assertTrue(localize(message, "en").startswith("Not enough questions for this game: 4 / 10."))
         self.assertEqual(localize(message, "kk"), message)
 

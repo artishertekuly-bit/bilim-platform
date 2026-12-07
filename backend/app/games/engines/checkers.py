@@ -258,7 +258,7 @@ async def act(state: dict[str, Any], user_id: str, action: dict[str, Any], ctx: 
     if state["phase"] == "finished":
         raise GameRuleError("FINISHED", "Ойын аяқталды.")
     if _current(state)["id"] != user_id:
-        raise GameRuleError("NOT_YOUR_TURN", "Қазір сіздің кезегіңіз емес.")
+        raise GameRuleError("NOT_YOUR_TURN", "Қазір сенің кезегің емес.")
     kind = action.get("type")
     if kind == "answer" and state["phase"] == "question":
         question = state["question"]

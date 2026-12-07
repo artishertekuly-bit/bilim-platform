@@ -3,7 +3,7 @@
 Source: the pedagogical / psychometric audit of 2026-12-02 (overall 4/10). Waves are executed one at a time;
 each ends with tests, this file and a local commit.
 
-## Wave 1 — Pedagogical shield & anti-gaming (0 LLM cost) — done, except 1.4
+## Wave 1 — Pedagogical shield & anti-gaming (0 LLM cost) — done
 
 ### 1.1 Tutor state machine — `backend/app/tutor/engine.py`, `backend/app/tutor/service.py`
 | Rule | Change | Test |
@@ -32,13 +32,21 @@ each ends with tests, this file and a local commit.
 | Escape room | consecutive errors 10 → 20 → 40 s (`PENALTY_STEPS`), reset after a correct answer | `test_consecutive_errors_escalate_and_a_correct_answer_resets` |
 | X3 15% | already implemented in `examiner/session/tasks.py` (`DEFAULT_TIER_WEIGHTS`, used by every question game via `assemble_tasks`); `games.examiner_mcq_pool` (X1/X2) only feeds Spyfall/Bunker term cards. No code change | `test_examiner_integrity.GameX3QuotaTests`, `test_examiner_game_tasks` |
 
-### 1.4 Tone policy — **not done, needs a decision**
-Switching all student-facing copy to «сен» touches ≈ 300 frontend strings (exam, games, auth, account), ≈ 100
-backend strings (examiner, games messages) and every examiner generation template; existing bank questions stay
-«сіз» (packages are immutable, Т4). Doing only the prompts would make exam items «сен» under «сіз» UI.
+### 1.4 Tone policy — done (decision 2026-12-07: «сен» for the whole student interface)
+| Area | Change | Test |
+|---|---|---|
+| Shared policy | `backend/app/tone.py`: `TONE_POLICY`, `STUDENT_ADDRESS_KK` («сен»), `TEACHER_ADDRESS_KK` («сіз») | `test_tone_policy.TonePolicyTests` |
+| LLM prompts | tutor `_RULES` (prompt 2026-12-07.1), examiner dialog (socratic, teach_ai; 2026-12-07.1), wrong-answer explanation (2026-12-07.1), learning-analysis shared rules (student modes «сен», teacher modes «сіз») use the constants | `test_llm_prompts_share_the_student_rule` |
+| Generation templates | `system.md` and all 12 format templates: «сіз» rule and example stems → «сен»; versions 2026-12-07.1 | `test_generation_templates_address_the_student_with_sen`, `test_examiner_bank…sen_tone` |
+| Backend student messages | examiner (`service.py`, `messages.py`, `input_filter.py`), games (`messages.py`, `service.py`, `errors.py`, `queries.py`, `provider.py`, engines), tutor `errors.py`, `i18n_messages.py` keys, student fallbacks in `learning_analysis_service.py` — phrase-level, registry keys kept equal to raise sites | `test_student_facing_backend_messages_use_sen`, `test_games_multilingual` |
+| Frontend kk copy | `exam.ts` (30), `games.ts` (88), `tutor.ts` (6), `lab.ts` (5), `social.ts` (student chat footer, lessons), `common.ts` (join class) | vitest (see verification) |
+| Kept «сіз» | teacher/admin/parent screens, the teacher host mode of games (`games.host.*`), shared auth/account/error screens (also used by teachers), teacher fallbacks in learning analysis | — |
+| Known gap | existing bank questions keep their «сіз» stems (packages are immutable, Т4); new questions are «сен». ru/en copy unchanged (policy is Kazakh) | — |
+
+Also fixed: `exam.abandonText` (kk/ru/en) said an abandoned session gives no points — false since 1.2; fact check and tower defense rule notes now mention the penalties.
 
 ### Verification
-- Backend: `cd backend; python -m unittest discover -s tests` → 752 tests OK.
+- Backend: `cd backend; python -m unittest discover -s tests` → 752 tests OK (1.1–1.3), 756 OK after 1.4.
 - Frontend: `npm run typecheck` OK; eslint on touched files OK; `npx vitest run src/components/games/Phase2Views.test.tsx src/pages/exam` → 17 tests OK.
 
 ## Wave 2 — Evidence-grounded LLM boundary, grade adaptation, psychometrics — pending

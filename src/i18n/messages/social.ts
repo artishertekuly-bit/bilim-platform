@@ -4,7 +4,7 @@ import { defineMessages } from '../core';
 export const social = defineMessages({
   kk: {
     'chat.foot.teacher': 'Чат тек сіздің сыныптарыңыздың оқушыларымен және олардың ата-аналарымен ашық.',
-    'chat.foot.student': 'Чат тек сыныбыңыздың мұғалімдерімен ашық.',
+    'chat.foot.student': 'Чат тек сыныбыңның мұғалімдерімен ашық.',
     'chat.foot.parent': 'Чат балаңыздың мұғалімдерімен ашық.',
     'chat.foot.head': 'Басқарма әкімшісіне чат қолжетімді емес.',
     'chat.foot.admin': 'Платформа иесіне чат қолжетімді емес.',
@@ -42,10 +42,10 @@ export const social = defineMessages({
     'lessons.noSaved': 'Сақталған сабақ әзірге жоқ',
     'lessons.nothing': 'Ештеңе табылмады',
     'lessons.none': 'Әзірге жарияланған сабақ жоқ',
-    'lessons.firstN': 'Алғашқы {n} сабақ көрсетілді ({total}). Іздеуді нақтылаңыз.',
+    'lessons.firstN': 'Алғашқы {n} сабақ көрсетілді ({total}). Іздеуді нақтыла.',
     'lessons.note': 'Жеке жазба',
-    'lessons.onlyYou': 'Тек сіз көресіз',
-    'lessons.notePh': 'Өзіңізге маңызды ойды жазып қойыңыз',
+    'lessons.onlyYou': 'Тек сен көресің',
+    'lessons.notePh': 'Өзіңе маңызды ойды жазып қой',
     'lessons.minutes': '{n} мин',
     'lessons.openVideo': 'Бейнені ашу ↗',
 

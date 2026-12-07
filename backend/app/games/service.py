@@ -56,7 +56,7 @@ SWEEP_BATCH = 20
 PREPARE_TIMEOUT_S = 10 * 60
 PREPARE_STALE_MINUTES = 20
 STALE_CHECK_S = 60.0
-PREPARE_FAILED = "Тапсырмаларды дайындау кезінде қате шықты. Бөлмені қайта ашыңыз."
+PREPARE_FAILED = "Тапсырмаларды дайындау кезінде қате шықты. Бөлмені қайта аш."
 NAME_WORDS = 2
 # D102: уақытша жабық ойындар. Дебат тезисі § бойынша ойын банкінен алынатын, ал ол бос; тезис оқулықтан емтихан
 # банкі арқылы құрылатын болғанда қайта ашылады. Бұрын ашылған бөлмелер бұрынғыша аяқталады.
@@ -572,10 +572,10 @@ class GamesService:
         except BankShort as exc:
             raise GamesError(409, "BANK_EMPTY", f"Бұл таңдауда ойынға {exc.unit} жеткіліксіз: "
                              f"{exc.found} / {exc.needed}. "
-                             "Тақырыпты басқаша жазып көріңіз немесе бос қалдырып, бүкіл пәннен ойнаңыз.") from None
+                             "Тақырыпты басқаша жазып көр немесе бос қалдырып, бүкіл пәннен ойна.") from None
         except GenerationLimit:
             raise GamesError(429, "GENERATION_LIMIT", "Бүгін жаңа сұрақ құру шегі бітті. Банкте сұрағы көп "
-                             "тақырыпты таңдаңыз не тақырыпты бос қалдырыңыз, ертең қайта көріңіз.") from None
+                             "тақырыпты таңда не тақырыпты бос қалдыр, ертең қайта көр.") from None
 
     async def _insert_room(self, conn: Any, game: str, mode: str, user_id: str, role: str, scope: dict,
                            options: dict, multi: bool, *, status: str | None = None) -> str:
@@ -589,7 +589,7 @@ class GamesService:
                     return row["room_id"]
             except asyncpg.UniqueViolationError:
                 continue
-        raise GamesError(503, "CODE_UNAVAILABLE", "Бөлме кодын жасау мүмкін болмады. Қайталап көріңіз.")
+        raise GamesError(503, "CODE_UNAVAILABLE", "Бөлме кодын жасау мүмкін болмады. Қайталап көр.")
 
     async def _start(self, conn: Any, room: Any, players: Sequence[Any]) -> Outcome:
         try:
