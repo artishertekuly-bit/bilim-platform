@@ -97,8 +97,15 @@ export function avatarStoragePath(url?: string | null): string | null {
   return path && !path.includes('..') ? path : null;
 }
 
-async function setProfileFields(userId: string, patch: { avatar_url?: string | null; full_name?: string }) {
-  const { data, error } = await supabase.from('profiles').update(patch).eq('user_id', userId).select('user_id');
+async function setProfileFields(
+  userId: string,
+  patch: { avatar_url?: string | null; full_name?: string; grade?: number | null },
+) {
+  const { data, error } = await supabase
+    .from('profiles')
+    .update(patch as never)
+    .eq('user_id', userId)
+    .select('user_id');
   if (error) throw new Error(error.message);
   if (!data?.length) throw new Error(tr('err.profileNotFound'));
 }
@@ -134,6 +141,26 @@ export async function removeAllAvatars(userId: string, currentUrl?: string | nul
   const { data } = await supabase.storage.from(AVATAR_BUCKET).list(userId, { limit: 100 });
   const paths = (data ?? []).map((f) => `${userId}/${f.name}`);
   if (paths.length) await supabase.storage.from(AVATAR_BUCKET).remove(paths);
+}
+
+/** D107: оқушының сыныбы (1–11). Тьютор жауабының тілі мен «бүкіл пән» емтиханының тақырыптары соған бейімделеді. */
+export const GRADES = Array.from({ length: 11 }, (_, index) => index + 1);
+
+/** Баған әлі көшірілмесе не оқылмаса — null: баптаулар беті бұзылмайды. */
+export async function fetchGrade(userId: string): Promise<number | null> {
+  const { data, error } = await supabase
+    .from('profiles')
+    .select('grade' as never)
+    .eq('user_id', userId)
+    .maybeSingle();
+  if (error || !data) return null;
+  const grade = Number((data as { grade?: number | null }).grade);
+  return Number.isInteger(grade) && grade >= 1 && grade <= 11 ? grade : null;
+}
+
+export async function updateGrade(userId: string, grade: number | null): Promise<void> {
+  if (grade !== null && !GRADES.includes(grade)) throw new Error(tr('settings.gradeInvalid'));
+  await setProfileFields(userId, { grade });
 }
 
 export async function updateFullName(userId: string, fullName: string): Promise<void> {

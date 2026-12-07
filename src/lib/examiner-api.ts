@@ -166,6 +166,9 @@ export interface SessionResult {
   threshold: number;
   mastered: boolean;
   is_final: boolean;
+  /** D107: P-дің 95% Wilson аралығы (пайыз). «Меңгерілді» — төменгі шегі межеден асқанда не екі сессиядан кейін. */
+  p_low?: number | null;
+  p_high?: number | null;
   part_d?: number | null;
   part_a?: number | null;
   x3_rating_valid?: boolean;

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
@@ -51,6 +52,29 @@ class LevelScore:
     part_a: float | None = None
     is_final: bool = True
     x3_rating_valid: bool = True
+    p_low: float | None = None      # D107: 95% Wilson аралығы, пайыз
+    p_high: float | None = None
+
+
+# D107 (аудит 2.4): 10 тапсырмадан алынған P-дің 95% аралығы ±25 пункттей. Бір сессиядағы 85% «меңгерілді»
+# дегенге жеткіліксіз: белгі аралықтың төменгі шегі межеден асқанда не межеден екі тәуелсіз сессия асқанда қойылады.
+WILSON_Z = 1.96
+
+
+def wilson_interval(k: float, n: int, z: float = WILSON_Z) -> tuple[float, float]:
+    """`k` сәттілік (бөлшек болуы мүмкін: Σs/4) `n` әрекеттен; (төменгі, жоғарғы) шек 0..1."""
+    if n <= 0:
+        return 0.0, 1.0
+    p = min(1.0, max(0.0, k / n))
+    z2 = z * z
+    denom = 1 + z2 / n
+    centre = (p + z2 / (2 * n)) / denom
+    half = z * math.sqrt(p * (1 - p) / n + z2 / (4 * n * n)) / denom
+    return max(0.0, centre - half), min(1.0, centre + half)
+
+
+def wilson_lower_bound(k: float, n: int, z: float = WILSON_Z) -> float:
+    return wilson_interval(k, n, z)[0]
 
 
 def x3_eligible(items: Sequence[GradedItem]) -> bool:
@@ -58,7 +82,9 @@ def x3_eligible(items: Sequence[GradedItem]) -> bool:
     return bool(base) and all(item.s is not None and item.s >= PASS_SCORE for item in base)
 
 
-def level_score(level: int, items: Sequence[GradedItem], *, x3_available: bool = True) -> LevelScore:
+def level_score(level: int, items: Sequence[GradedItem], *, x3_available: bool = True,
+                prior_mastered: bool = False) -> LevelScore:
+    """`prior_mastered` (D107): осы деңгейде бұрын межеден асқан басқа сессия бар ма."""
     base = [item for item in items if item.tier != "X3"]
     if not base or any(item.s is None for item in base):
         raise ValueError("Барлық X1/X2 тапсырмасы бағаланбаған")
@@ -97,9 +123,10 @@ def level_score(level: int, items: Sequence[GradedItem], *, x3_available: bool =
         status, reason = "not_eligible", "Деңгей боссының сұрағы банкте әлі жоқ."
     else:
         raise ValueError("X3 тапсырмасы бағаланбаған")
+    low, high = wilson_interval(p / 100 * len(base), len(base))
     return LevelScore(
         p=p,
-        mastered=p >= threshold,
+        mastered=mastery_confirmed(p, low * 100, threshold, prior_mastered),
         threshold=threshold,
         breakdown=rows,
         score=score,
@@ -110,15 +137,22 @@ def level_score(level: int, items: Sequence[GradedItem], *, x3_available: bool =
         part_a=part_a,
         is_final=all(item.is_final for item in items),
         x3_rating_valid=x3_rating_valid,
+        p_low=round(low * 100, 2),
+        p_high=round(high * 100, 2),
     )
 
 
-def abandoned_level_score(level: int, items: Sequence[GradedItem]) -> LevelScore:
+def mastery_confirmed(p: float, p_low: float, threshold: int, prior_mastered: bool) -> bool:
+    """D107: аралықтың төменгі шегі межеден асты, не P межеден асты және бұрын да асқан (екі тәуелсіз сессия)."""
+    return p_low >= threshold or (p >= threshold and prior_mastered)
+
+
+def abandoned_level_score(level: int, items: Sequence[GradedItem], *, prior_mastered: bool = False) -> LevelScore:
     """D107: тасталған сессияның балы. Бұрын тасталған сессия профильге мүлде кірмейтін: нашар басталған емтиханды
     тастап, жақсысы шыққанша қайта бастауға болатын (тек соңғы аяқталғаны есептеледі).
 
     Жауап берілмеген (не бағасы әлі жоқ) X1/X2 тапсырмасы `s = 0`; X3 есептелмейді (боссқа жетпеді). Шақырушы
     `is_final`-ды береді: жауап берілмеген тапсырманың 0-і — ақырғы, бағасы күтілетіндікі — алдын ала."""
     base = [replace(item, s=item.s if item.s is not None else 0) for item in items if item.tier != "X3"]
-    score = level_score(level, base, x3_available=False)
+    score = level_score(level, base, x3_available=False, prior_mastered=prior_mastered)
     return replace(score, x3_status="not_eligible", x3_reason=ABANDONED_REASON, x3_rating_valid=True)

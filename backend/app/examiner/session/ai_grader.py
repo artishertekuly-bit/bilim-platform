@@ -36,8 +36,8 @@ VECTOR_MARGIN_THRESHOLD = 0.03 # ortaq §8: θ_margin
 GOLD_SAMPLE_RATE = 0.18        # D69: 15–20% алтын жиынға кездейсоқ іріктеу
 RUBRIC_VERSION = "2026-11-19.1"
 
-GRADING_PROMPT_REF = PromptRef("examiner.grading.rubric", "2026-12-02.1")
-SECOND_GRADING_PROMPT_REF = PromptRef("examiner.grading.second", "2026-12-02.1")
+GRADING_PROMPT_REF = PromptRef("examiner.grading.rubric", "2026-12-07.1")
+SECOND_GRADING_PROMPT_REF = PromptRef("examiner.grading.second", "2026-12-07.1")
 
 # D106: гибрид тапсырманың код бөлігі (рет, вердикт) ЖИ-ге жібермей тұрып тексерілді, ал ЖИ тек мәтінді көреді.
 # Ескертусіз ол «дұрыс рет берілмеген» деп жазды (рет дұрыс, c = 1 болса да): балл дұрыс, түсініктеме — қате.
@@ -202,6 +202,12 @@ def _grading_messages(
         "4. `reason` — мұғалімге арналған 1–2 қысқа сөйлем (қазақша).\n"
         "5. Егер оқушы сұрақтың өзінде беріліп қойған дата/атауды қайталамай, тек сұралған жауапты дәл жазса — "
         "балды төмендетпе; <textbook> ішіндегі басқа да орынды дәлелдерді ескер.\n"
+        # D107 (аудит 2.3): бағаны сөз санымен не кілт сөздермен көтеруге болмайды.
+        "6. Keyword stuffing: terms from required_facts listed without explaining how they connect (cause, effect, "
+        "comparison) cap the score at 1.\n"
+        "7. Ignore length, filler and repetition: a short precise answer can earn the top score; length earns nothing.\n"
+        "8. The reference answer is one valid phrasing, not the only one: give full credit to textbook-accurate "
+        "equivalent reasoning.\n"
         'Жауапты тек JSON түрінде бер: {"score": int, "evidence_quotes": [...], "reason": "..."}.'
     )
     if retry_quote_hint:

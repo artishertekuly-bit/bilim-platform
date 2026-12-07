@@ -20,6 +20,7 @@ import asyncpg
 
 from ...i18n_messages import localize
 from ...lang import normalize_lang
+from ...student_grade import student_grade
 from ...llm_gateway import LLMGateway, LLMRequestError, LLMStreamInterrupted, LLMUnavailableError, Task, get_gateway
 from ...subject_names import subject_titles
 from ...translate import QUESTIONS_PROMPT_REF, SourceQuestion, translate_questions
@@ -104,6 +105,7 @@ from .review import (
     fetch_review_queue,
     mark_false_positive,
     override_grade,
+    prior_mastery,
     recompute_session_result,
 )
 from .scoring import GradedItem, abandoned_level_score, level_score, x3_eligible
@@ -359,7 +361,8 @@ def _is_mixed(session: Any) -> bool:
 def _start_fields(payload: Mapping[str, Any]) -> dict[str, Any]:
     """A start request's idempotency payload. The default language is left out, so a Kazakh request hashes exactly
     as before D101."""
-    return {k: v for k, v in payload.items() if k != "client_request_id" and not (k == "lang" and v == "kk")}
+    return {k: v for k, v in payload.items() if k != "client_request_id" and not (k == "lang" and v == "kk")
+            and not (k == "all_grades" and v is False)}   # D107: the default keeps the old hash
 
 
 def _lang_extra(lang: str) -> dict[str, str]:
@@ -599,10 +602,13 @@ class ExaminerService:
             raise not_found("Оқулық табылмады.")
         return self._scope(rows, "subject", scope_id, rows[0]["subject_id"], rows[0]["book_title"])
 
-    async def resolve_subject(self, subject_id: str, lang: str = "kk") -> ResolvedScope:
+    async def resolve_subject(self, subject_id: str, lang: str = "kk", *, max_grade: int | None = None) -> ResolvedScope:
         """D102: the whole subject when no topic is written: every textbook § of it, all grades. MCQ slots also take
         a stratified sample of the whole subject bank (an empty query is broad, D96), so unlinked imported tests
-        count too. A subject without textbooks on the RAG database has nothing to generate from: 404."""
+        count too. A subject without textbooks on the RAG database has nothing to generate from: 404.
+
+        D107: `max_grade` (the student's grade) keeps the § of textbooks up to that grade — a grade-5 learner no
+        longer gets grade-9 topics. When no textbook is that low, every grade stays (nothing to filter to)."""
         rows = await self._rag.fetch(
             """
             select topic_id, book, subject_id::text as subject_id, grade, book_title
@@ -614,7 +620,10 @@ class ExaminerService:
         )
         if not rows:
             raise ExaminerError(404, "SUBJECT_WITHOUT_TEXTBOOK", "Бұл пәннің оқулығы дерекқорда әлі жоқ. "
-                                "«Пән бойынша тест» тапсыра аласыз.")
+                                "«Пән бойынша тест» тапсыра аласың.")
+        if max_grade is not None:
+            within = [row for row in rows if row["grade"] is not None and int(row["grade"]) <= max_grade]
+            rows = within or rows
         title = await self._pool.fetchval("select name_kk from corpus.subjects where id = $1::uuid", subject_id)
         if lang != "kk":  # D103: the session's scope title is shown in the session's language
             title = (await subject_titles(self._pool, [subject_id], lang)).get(subject_id, title)
@@ -852,8 +861,12 @@ class ExaminerService:
             topic_text = topic_search.clean_query(request.topic)
             topic_id = await self.resolve_topic(str(request.subject_id), topic_text)
         elif request.subject_id is not None:
-            # D102: no topic, the whole subject (D103: its title in the request language)
-            subject_scope = await self.resolve_subject(str(request.subject_id), normalize_lang(request.lang))
+            # D102: no topic, the whole subject (D103: its title in the request language). D107: up to the student's
+            # grade unless the learner asked for every grade (`all_grades`). A written topic is the learner's own
+            # choice and is not filtered.
+            max_grade = None if request.all_grades else await student_grade(self._pool, student_id)
+            subject_scope = await self.resolve_subject(str(request.subject_id), normalize_lang(request.lang),
+                                                       max_grade=max_grade)
         async with self._pool.acquire() as conn:
             try:
                 async with conn.transaction():
@@ -2708,13 +2721,17 @@ class ExaminerService:
                         "update examiner.sessions set last_activity_at = now() where session_id = $1::uuid",
                         session_id)
                     return
-        await self._complete(conn, session, graded, x3_available=has_x3)
+        await self._complete(conn, session, graded, x3_available=has_x3, student_id=student_id)
 
     async def _complete(self, conn: Any, session: asyncpg.Record, graded: Sequence[GradedItem], *,
-                        x3_available: bool) -> None:
+                        x3_available: bool, student_id: str) -> None:
         # D97: a mixed test is practice on the subject; it writes no level result, so profiles and ratings stay
         # level-only. Its score is computed from the items when the result is read.
-        score = None if _is_mixed(session) else level_score(session["level"], graded, x3_available=x3_available)
+        score = None if _is_mixed(session) else level_score(
+            session["level"], graded, x3_available=x3_available,
+            prior_mastered=await prior_mastery(conn, student_id, session.get("subject_id"), session["level"],
+                                               session["session_id"]),
+        )
         session_id = session["session_id"]
         await conn.execute(
             "update examiner.sessions set status = 'completed', ended_at = now(), last_activity_at = now() "
@@ -2739,7 +2756,8 @@ class ExaminerService:
         """D107: тасталған деңгейлік сессия, оқушы кемінде бір X1/X2 тапсырмасына жауап берсе, нәтижемен жабылады
         (жауапсыз тапсырма — 0). Бірде-бір жауап жоқ сессия (дайындық үзілді, бірден шықты) есептелмейді."""
         session = await conn.fetchrow(
-            "select level::int as level, composition from examiner.sessions where session_id = $1::uuid", session_id
+            "select level::int as level, composition, student_id::text as student_id, subject_id::text as subject_id "
+            "from examiner.sessions where session_id = $1::uuid", session_id
         )
         if session is None or _is_mixed(session):
             return
@@ -2751,7 +2769,9 @@ class ExaminerService:
                        is_final=not row["answered"] or row["grade_status"] == "final")
             for row in rows
         ]
-        score = abandoned_level_score(session["level"], items)
+        prior = await prior_mastery(conn, session.get("student_id"), session.get("subject_id"), session["level"],
+                                    session_id)
+        score = abandoned_level_score(session["level"], items, prior_mastered=prior)
         await conn.execute(
             """
             insert into examiner.session_results
@@ -2839,6 +2859,8 @@ class ExaminerService:
             threshold=THRESHOLDS[session["level"]],
             mastered=stored["mastered"],
             is_final=stored["is_final"],
+            p_low=None if is_mixed else score.p_low,
+            p_high=None if is_mixed else score.p_high,
             part_d=stored["part_d"],
             part_a=stored["part_a"],
             x3_rating_valid=bool(stored["x3_rating_valid"]),

@@ -235,7 +235,7 @@ export const games = defineMessages({
     'games.room.closeQ': 'Бөлмені жабасың ба?',
     'games.room.leaveQ': 'Бөлмеден шығасың ба?',
     'games.room.closeText': 'Бөлмедегі ойыншылар да шығып қалады.',
-    'games.room.leaveText': 'Кодпен қайта кіре аласыз.',
+    'games.room.leaveText': 'Кодпен қайта кіре аласың.',
     'games.room.stay': 'Қалу',
     'games.room.again': 'Қайта ойнау',
     'games.room.noGrade': 'Ойын нәтижесі бағаға да, профильге де кірмейді.',

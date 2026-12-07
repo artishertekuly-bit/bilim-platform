@@ -49,6 +49,41 @@ Also fixed: `exam.abandonText` (kk/ru/en) said an abandoned session gives no poi
 - Backend: `cd backend; python -m unittest discover -s tests` → 752 tests OK (1.1–1.3), 756 OK after 1.4.
 - Frontend: `npm run typecheck` OK; eslint on touched files OK; `npx vitest run src/components/games/Phase2Views.test.tsx src/pages/exam` → 17 tests OK.
 
-## Wave 2 — Evidence-grounded LLM boundary, grade adaptation, psychometrics — pending
+## Wave 2 — Evidence-grounded LLM boundary, grade adaptation, psychometrics — done
+
+### 2.1 Textbook-grounded tagging — `backend/app/tutor/tags.py`, `tutor/service.py`
+| Change | Test |
+|---|---|
+| `canonical_fact(description, name, type)`: first sentences of the node description, ≤ 200 chars, no LLM, no backfill (fallback: name + type); every candidate line carries `— fact: …` | `test_wave2_grounding.CanonicalFactTests` |
+| Tagger prompt (tutor.tags 2026-12-07.1): MISC only on explicit contradiction of the focal fact; FULL / ANALYZE / EVALUATE need explicit causal reasoning agreeing with the fact; vague claims cap at ECHO / REMEMBER | `test_tagger_sees_the_fact_and_the_grounding_rules` |
+
+### 2.2 Grade adaptation
+| Change | Test |
+|---|---|
+| There was no student grade anywhere. Migration `20261207090000_profiles_grade.sql`: `profiles.grade` (1–11, nullable) + read grants for tutor_svc / examiner_svc. **Not applied** | — |
+| `backend/app/student_grade.py`: tolerant `student_grade()` (missing column / role → None), `grade_band()` | `GradeAdaptationTests.test_bands`, `test_missing_column_or_role_gives_no_grade` |
+| Tutor: `<audience>` band rule (5–6 / 7–9 / 10–11, never named to the student) from the student's grade, else the focal node's textbook grade; grade cached 10 min per student (one query, not per turn) | `test_tutor_reply_gets_an_audience_note…`, `test_tutor_service` (query list) |
+| Examiner: whole-subject level sessions keep textbooks ≤ the student's grade (`resolve_subject(max_grade=)`); `StartSessionRequest.all_grades` bypasses; a written topic is the learner's choice and is not filtered; old request hashes unchanged | `test_whole_subject_exam_keeps_textbooks_up_to_the_grade`, `test_examiner_translations` |
+| Settings: students pick their grade (`GradeField`, `profile-api.fetchGrade/updateGrade`), read separately so login never depends on the new column | typecheck |
+
+### 2.3 Grader and L2 rubric
+| Change | Test |
+|---|---|
+| `_grading_messages` (rubric + second grader 2026-12-07.1): keyword stuffing caps at 1; length/filler ignored; reference is not the only valid phrasing; T9 quote check unchanged | `GraderRulesTests.test_anti_gaming_rules_in_the_grader` |
+| `true_false_fix.md` 2026-12-07.2: a = 2 needs the applied rule / cause / mechanism (bagalau §2.2), a = 1 = correct fix without reason; stem asks for the reason; UI hint updated | `test_level2_true_false_top_anchor_needs_the_rule` |
+
+### 2.4 Psychometrics
+| Change | Test |
+|---|---|
+| `scoring.wilson_interval`, `mastery_confirmed`: «mastered» only when the 95% Wilson lower bound ≥ threshold or P ≥ threshold in a second independent session (`review.prior_mastery`); `p_low/p_high` in `SessionResult`; result page shows the interval and «confirm with one more session» | `WilsonTests`, `test_examiner_session.ScoringTests.test_p_and_mastery` |
+| Т10 `examiner/bank/item_stats.py`: p and point-biserial r per item (completed + abandoned sessions, X1/X2), flags n ≥ 30 with r < 0.15, p < 0.15 or p > 0.95; dry-run default, `--write` → `examiner.item_stats`, `--review` → `question_state.status = 'review'` | `ItemStatsTests` |
+| Т8 `examiner/session/regrade.py`: samples 3% of hash/vector-cached grades from the last 7 days, second grader, `examiner.regrade_log`, two drifts on a question in 30 days → its verified clusters `suspended`; grades unchanged (Т4); hard cap `T8_MAX_DAILY_REGRADES` (default 50); dry-run default, paid calls only with `--run`; not scheduled automatically | `RegradeTests` |
+| Migration `20261207091000_examiner_item_stats_regrade_log.sql` (item_stats, regrade_log). **Not applied** | — |
+
+Notes: a 10-item session can no longer give «mastered» on its own (100% → lower bound 72%); mixed practice tests are not grade-filtered yet (their MCQs sample the whole subject bank).
+
+### Verification (Wave 2)
+- Backend: `cd backend; python -m unittest discover -s tests` → 771 tests OK.
+- Frontend: `npm run typecheck` OK; eslint on touched files OK; `npx vitest run src/pages/exam src/pages/account` → 7 OK (no account page tests exist).
 ## Wave 3 — Evidence ledger & closed loop — pending
 ## Wave 4 — Spec sync & final verification — pending

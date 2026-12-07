@@ -191,7 +191,10 @@ class ScoringTests(unittest.TestCase):
     def test_p_and_mastery(self) -> None:
         score = level_score(1, self.items([4, 4, 4, 4, 4, 4, 4, 0]))
         self.assertEqual(score.p, 87.5)
-        self.assertTrue(score.mastered)
+        # D107: 8 тапсырмада 87.5% — Wilson төменгі шегі 52.9%: бір сессия жеткіліксіз, екіншісі растайды.
+        self.assertFalse(score.mastered)
+        self.assertAlmostEqual(score.p_low or 0, 52.91, places=1)
+        self.assertTrue(level_score(1, self.items([4, 4, 4, 4, 4, 4, 4, 0]), prior_mastered=True).mastered)
         self.assertEqual(score.x3_status, "not_eligible")
         self.assertEqual({(r.format, r.score, r.max) for r in score.breakdown}, {("mcq", 20, 20), ("matching", 8, 12)})
 

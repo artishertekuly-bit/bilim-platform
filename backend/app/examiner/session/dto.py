@@ -31,6 +31,7 @@ class StartSessionRequest(BaseModel):
     topic: str | None = Field(default=None, min_length=2, max_length=200)
     level: int = Field(ge=1, le=4)
     lang: Lang = "kk"   # D101: 'ru' serves translated bank questions (same question_id), Kazakh where none exists
+    all_grades: bool = False   # D107: whole-subject review across every grade (default: up to the student's grade)
 
     @model_validator(mode="after")
     def _one_way(self) -> "StartSessionRequest":
@@ -293,6 +294,8 @@ class SessionResult(BaseModel):
     threshold: int
     mastered: bool
     is_final: bool
+    p_low: float | None = None    # D107: 95% Wilson аралығы (пайыз)
+    p_high: float | None = None
     part_d: float | None = None
     part_a: float | None = None
     x3_rating_valid: bool = True

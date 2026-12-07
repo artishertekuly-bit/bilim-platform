@@ -246,7 +246,8 @@ class KazakhRegressionTests(unittest.TestCase):
         request = StartSessionRequest(client_request_id=uuid.uuid4(), scope_type="topic", scope_id="kz7#§1", level=1)
         self.assertEqual(request.lang, "kk")
         payload = request.model_dump(mode="json")
-        before = {k: v for k, v in payload.items() if k not in ("client_request_id", "lang")}
+        # D107: `all_grades` әдепкіде (false) хэшке кірмейді — D107-ге дейінгі сұраныс та сол хэшпен.
+        before = {k: v for k, v in payload.items() if k not in ("client_request_id", "lang", "all_grades")}
         self.assertEqual(S._start_fields(payload), before)
         self.assertEqual(S._lang_extra("kk"), {})
         ru = StartMixedRequest(client_request_id=uuid.uuid4(), subject_id=uuid.uuid4(), count=10, lang="ru")

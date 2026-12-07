@@ -527,7 +527,7 @@ class FakeReviewConn:
                 "grader_model": "m1",
                 "prompt_version": "p1",
             }
-        if "select status, level::int as level from examiner.sessions" in sql:
+        if "select status, level::int as level" in sql and "from examiner.sessions" in sql:
             return {"status": self.session_status, "level": self.session_level}
         if "from examiner.moderation_events" in sql:
             return {

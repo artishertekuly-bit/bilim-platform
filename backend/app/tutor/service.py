@@ -25,6 +25,7 @@ import logging
 import math
 import os
 import re
+import time
 import uuid
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field, replace
@@ -70,7 +71,17 @@ from .prompts import (
     safety_texts,
     suggestions_for,
 )
-from .tags import TAGS_PROMPT_REF, Candidate, TagSchema, apply_help_guard, build_tags_messages, tags_meta, to_tags
+from ..student_grade import student_grade
+from .tags import (
+    TAGS_PROMPT_REF,
+    Candidate,
+    TagSchema,
+    apply_help_guard,
+    build_tags_messages,
+    canonical_fact,
+    tags_meta,
+    to_tags,
+)
 
 logger = logging.getLogger("bilim.tutor")
 
@@ -79,6 +90,7 @@ RATE_LIMIT_PER_MINUTE = 6
 COOLDOWN = timedelta(minutes=30)
 SECOND_ALERT_WINDOW = timedelta(hours=24)
 EPISODIC_K = 4           # жауап промптына соңғы 4 хабарлама (тьютордікі қысқартылып, D88)
+GRADE_TTL_S = 600        # D107: оқушы сыныбының жадтағы мерзімі
 HISTORY_ROWS = 6         # тьютордың соңғы сұрағын табу үшін сәл көбірек
 PENDING_WAIT_S = 90.0
 CHARS_PER_TOKEN = 2.5
@@ -600,6 +612,17 @@ class TutorService:
                 await self._add_tokens(turn.student_id, usage.tokens, day)
             await queue.put(None)
 
+    async def _student_grade(self, student_id: str) -> int | None:
+        """D107: оқушының сыныбы, GRADE_TTL ішінде жадтан — әр қадамға бөлек сұрау жоқ."""
+        cache: dict[str, tuple[float, int | None]] = self.__dict__.setdefault("_grade_cache", {})
+        now = time.monotonic()
+        hit = cache.get(student_id)
+        if hit is not None and now - hit[0] < GRADE_TTL_S:
+            return hit[1]
+        grade = await student_grade(self._pool, student_id, label="tutor:grade")
+        cache[student_id] = (now, grade)
+        return grade
+
     async def _mark_failed(self, tutor_message_id: str) -> None:
         try:
             await self._pool.execute(
@@ -667,7 +690,8 @@ class TutorService:
         ordered = ordered[: R.MAX_CANDIDATES]
         info: dict[int, R.NodeInfo] = {i: cdata.nodes[i] for i in ordered}
         candidates = [
-            Candidate(f"n{k + 1}", n.node_id, n.name, n.entity_type, n.grade, n.paragraph_no)
+            Candidate(f"n{k + 1}", n.node_id, n.name, n.entity_type, n.grade, n.paragraph_no,
+                      fact=canonical_fact(n.description, n.name, n.entity_type))
             for k, n in enumerate(info.values())
         ]
         alias_to_node = {c.alias: c.node_id for c in candidates}
@@ -770,10 +794,14 @@ class TutorService:
             reply_text = not_in_database_reply(turn.lang)
             await queue.put(("token", {"text": reply_text}))
         else:
+            # D107: жауап оқушының сыныбына бейімделеді; сыныбы көрсетілмесе — негізгі тақырыптың оқулығының сыныбы.
+            grade = await self._student_grade(turn.student_id)
+            if grade is None:
+                grade = next((n.grade for n in plan.nodes if n.role == "focal" and n.grade), None)
             messages = build_reply_messages(
                 scenario=plan.scenario, style=plan.style, nodes=plan.nodes, chunks=chunks, episodic=episodic,
                 student_text=text, digest=plan.digest, notes=[*plan.notes, *scope_notes, *visual_notes],
-                lang=turn.lang, visuals=[c.prompt_line() for c in visual_candidates],
+                lang=turn.lang, visuals=[c.prompt_line() for c in visual_candidates], grade=grade,
             )
             started = False
             async for piece in gw.stream(Task.TUTOR_REPLY, REPLY_PROMPT_REF, messages, variant=variant):

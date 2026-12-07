@@ -7,6 +7,7 @@ Python оны `node_id`-ге қайтарады; тізімнен тыс id ел
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Literal
@@ -16,7 +17,7 @@ from pydantic import BaseModel, Field
 from ..llm_gateway import Message, PromptRef, wrap_untrusted
 from .engine import BLOOM_ORDER, Tags
 
-TAGS_PROMPT_REF = PromptRef("tutor.tags", "2026-11-24.4")
+TAGS_PROMPT_REF = PromptRef("tutor.tags", "2026-12-07.1")
 MAX_TUTOR_CONTEXT_CHARS = 400  # тьютордың соңғы хабарламасының соңы: сұрағы сонда
 
 # Оқуға ниетті сұраныс пен шаршауды ажырату (D87): тег моделі «Білмеймін, түсіндірші» дегенді FRUSTRATION деп
@@ -71,6 +72,10 @@ evidence_mode: PASSIVE_ASK (asks, gives no own claim) | ACTIVE_CLAIM (states own
 arg_depth: NONE (a question or a bare fact) | ECHO (one word, repeats the tutor, or a thesis without reasons) | FULL (own cause–effect reasoning).
 bloom_level: level of the student's own thinking: REMEMBER | UNDERSTAND | APPLY | ANALYZE | EVALUATE | CREATE.
 error_type: NONE (no claim or a correct claim) | GAP (missing or incomplete knowledge, «білмеймін», a plausible but wrong fact) | MISC (a confident misconception that contradicts the textbook).
+Grounding (each candidate may carry `fact:` from the textbook):
+- MISC only when the claim explicitly contradicts the focal candidate's fact. A claim the fact does not cover is never MISC (GAP if it looks wrong, otherwise NONE).
+- FULL, ANALYZE or EVALUATE need explicit causal reasoning (because / therefore / so that) that agrees with the fact. Confident or long phrasing alone is not reasoning.
+- A vague, one-line or unsupported claim: arg_depth at most ECHO and bloom_level REMEMBER.
 hl_keywords: 1–3 high-level topics in Kazakh. ll_keywords: up to 6 specific names, terms, events or years in Kazakh,
   written as they appear in a textbook. Write a year range as separate years («1465», «1466»), never «1465-1466».
 
@@ -104,6 +109,27 @@ class Candidate:
     entity_type: str
     grade: int | None
     paragraph_no: str | None
+    fact: str = ""      # D107: canonical_fact — түйін сипаттамасынан детерминистік (≤ CANONICAL_FACT_CHARS)
+
+
+CANONICAL_FACT_CHARS = 200
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+
+
+def canonical_fact(description: str, name: str, entity_type: str = "") -> str:
+    """D107: тег моделі «оқушының пікірі оқулыққа қайшы ма» дегенді оқулықсыз шешетін. Енді әр үміткердің қысқа
+    дерегі беріледі: түйін сипаттамасының алғашқы сөйлемдері (≤ 200 таңба, LLM-сіз). Сипаттама жоқ болса — атауы
+    мен типі (оған қайшы пікір жоқ: MISC қойылмайды)."""
+    text = " ".join((description or "").split())
+    if not text:
+        return f"{name} ({entity_type})" if entity_type else name
+    fact = ""
+    for sentence in _SENTENCE_END.split(text):
+        candidate = f"{fact} {sentence}".strip()
+        if len(candidate) > CANONICAL_FACT_CHARS:
+            break
+        fact = candidate
+    return fact or text[: CANONICAL_FACT_CHARS - 1].rstrip() + "…"
 
 
 def build_tags_messages(candidates: Sequence[Candidate], tutor_last: str, student_text: str,
@@ -114,6 +140,7 @@ def build_tags_messages(candidates: Sequence[Candidate], tutor_last: str, studen
         f"{c.alias}: {c.name} ({c.entity_type}"
         + (f", {c.grade}-сынып §{c.paragraph_no}" if c.grade and c.paragraph_no else "")
         + ")"
+        + (f" — fact: {c.fact}" if c.fact else "")
         for c in candidates
     ]
     payload = (

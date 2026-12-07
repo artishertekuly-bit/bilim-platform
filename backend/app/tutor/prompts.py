@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from ..i18n_messages import register
 from ..lang import LANG_ENGLISH, normalize_lang
 from ..llm_gateway import Message, PromptRef, wrap_untrusted
+from ..student_grade import grade_band
 from ..tone import STUDENT_ADDRESS_KK
 
 REPLY_PROMPT_REF = PromptRef("tutor.reply", "2026-12-07.1")
@@ -315,6 +316,24 @@ def _episodic_block(episodic: Sequence[tuple[str, str]]) -> str:
     return "\n".join(lines)
 
 
+# D107: жауап оқушының сыныбына бейімделеді (бұрын барлығына бірдей). Сынып жауапта аталмайды (9-ереже).
+GRADE_BAND_RULES: dict[str, str] = {
+    "5-6": ("use concrete everyday analogies and short sentences (at most two per idea); avoid abstract jargon and "
+            "explain any term you must use"),
+    "7-9": "frame cause and effect clearly; use the core textbook terms, each with a brief example",
+    "10-11": ("aim for analytical synthesis: connect causes, consequences and context using the subject's primary "
+              "concepts"),
+}
+
+
+def audience_note(grade: int | None) -> str | None:
+    band = grade_band(grade)
+    if band is None:
+        return None
+    return (f"<audience>The student is in grade {grade}: {GRADE_BAND_RULES[band]}. "
+            "Never mention the grade.</audience>")
+
+
 def build_reply_messages(
     *,
     scenario: str,
@@ -327,6 +346,7 @@ def build_reply_messages(
     notes: Sequence[str] = (),
     lang: str = "kk",
     visuals: Sequence[str] = (),
+    grade: int | None = None,
 ) -> list[Message]:
     """`visuals` — ≤ 2 мәтіндік `[VISUAL_CANDIDATE …]` жолы (0 vision token); бос болса, блок мүлде жоқ."""
     if scenario not in SCENARIO_GUIDE or style not in STYLE_GUIDE:
@@ -339,6 +359,9 @@ def build_reply_messages(
         textbook = textbook or f"(дерекқордан бұл сұраққа үзінді табылмады: «{NOT_IN_DATABASE}» деп айт)"
 
     context = [f"<route>scenario={scenario}; style={style}</route>"]
+    audience = audience_note(grade)
+    if audience is not None:
+        context.append(audience)
     if notes:
         context.append("<notes>\n" + "\n".join(f"- {note}" for note in notes) + "\n</notes>")
     context += [

@@ -335,7 +335,7 @@ class CompletionTests(unittest.IsolatedAsyncioTestCase):
         svc = ExaminerService(mock.MagicMock())  # type: ignore[arg-type]
         session = {"session_id": "sess-1", "level": 1, "composition": json.dumps({"mode": "mixed"})}
         graded = [GradedItem("X1", "mcq", None, 4), GradedItem("X1", "matching", None, 2)]
-        await svc._complete(conn, session, graded, x3_available=False)
+        await svc._complete(conn, session, graded, x3_available=False, student_id="stu-1")
         self.assertTrue(any("status = 'completed'" in sql for sql in conn.executed))
         self.assertFalse(any("session_results" in sql for sql in conn.executed))
 
@@ -344,7 +344,7 @@ class CompletionTests(unittest.IsolatedAsyncioTestCase):
         svc = ExaminerService(mock.MagicMock())  # type: ignore[arg-type]
         session = {"session_id": "sess-1", "level": 1, "composition": json.dumps({"level": 1})}
         graded = [GradedItem("X1", "mcq", None, 4), GradedItem("X1", "matching", None, 2)]
-        await svc._complete(conn, session, graded, x3_available=False)
+        await svc._complete(conn, session, graded, x3_available=False, student_id="stu-1")
         self.assertTrue(any("session_results" in sql for sql in conn.executed))
 
 

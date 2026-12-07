@@ -23,6 +23,7 @@ from .dto import (
     TeacherGradeDetail,
 )
 from .errors import ExaminerError, not_found, validation
+from .composition import THRESHOLDS
 from .scoring import GradedItem, abandoned_level_score, level_score
 
 
@@ -82,10 +83,31 @@ def _teacher_sees(teacher: str, student: str, subject: str, class_param: str = "
         )"""
 
 
+PRIOR_MASTERY = """
+select exists (
+  select 1
+  from examiner.sessions s
+  join examiner.session_results r on r.session_id = s.session_id
+  where s.student_id = $1::uuid and s.subject_id = $2::uuid and s.level = $3::smallint
+    and s.session_id <> $4::uuid and s.status in ('completed', 'abandoned') and r.p >= $5::numeric
+)
+"""
+
+
+async def prior_mastery(conn: Any, student_id: Any, subject_id: Any, level: int, session_id: Any) -> bool:
+    """D107: осы деңгейде межеден асқан басқа (тәуелсіз) сессия бар ма — «меңгерілді» екінші рет расталады."""
+    if student_id is None or subject_id is None:
+        return False
+    found = await conn.fetchval(PRIOR_MASTERY, str(student_id), str(subject_id), level, str(session_id),
+                                THRESHOLDS[level])
+    return found is True
+
+
 async def recompute_session_result(conn: Any, session_id: str) -> tuple[float, bool, bool] | None:
     """Мұғалім растағаннан немесе түзеткеннен кейін сессия нәтижесін қайта есептейді (Т11, D37)."""
     session = await conn.fetchrow(
-        "select status, level::int as level from examiner.sessions where session_id = $1::uuid",
+        "select status, level::int as level, student_id::text as student_id, subject_id::text as subject_id "
+        "from examiner.sessions where session_id = $1::uuid",
         session_id,
     )
     if session is None or session["status"] not in ("completed", "abandoned"):
@@ -107,13 +129,15 @@ async def recompute_session_result(conn: Any, session_id: str) -> tuple[float, b
         GradedItem(row["tier"], row["format"], row["block"], row["s"], is_final=bool(row["is_final"]))
         for row in rows
     ]
+    if not abandoned and any(item.s is None for item in graded if item.tier != "X3"):
+        return None
+    prior = await prior_mastery(conn, session.get("student_id"), session.get("subject_id"), session["level"],
+                                session_id)
     if abandoned:
-        score = abandoned_level_score(session["level"], graded)
+        score = abandoned_level_score(session["level"], graded, prior_mastered=prior)
     else:
-        if any(item.s is None for item in graded if item.tier != "X3"):
-            return None
         has_x3 = any(item.tier == "X3" for item in graded)
-        score = level_score(session["level"], graded, x3_available=has_x3)
+        score = level_score(session["level"], graded, x3_available=has_x3, prior_mastered=prior)
     await conn.execute(
         """
         update examiner.session_results

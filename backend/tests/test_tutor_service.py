@@ -292,6 +292,8 @@ class FakeDB:
             return (args[0], args[1]) in self.links
         if "select conversation_id::text from tutor.conversations" in sql:
             return next(k for k, c in self.conversations.items() if c["student_id"] == args[0])
+        if "from public.profiles" in sql:   # D107: оқушының сыныбы
+            return getattr(self, "student_grade", None)
         raise AssertionError(f"unexpected fetchval: {sql[:120]}")
 
     async def execute(self, sql: str, *args: Any) -> str:
@@ -344,7 +346,8 @@ async def collect(stream) -> list[tuple[str, dict[str, Any]]]:
     return events
 
 
-TURN_QUERIES = ["intake", "vector_hits", "candidates", "graph", "node_chunks", "finalize"]
+# D107: `grade` — оқушының сыныбы, сервистің жадында 10 минут сақталады (әр қадамда емес).
+TURN_QUERIES = ["intake", "vector_hits", "candidates", "graph", "node_chunks", "grade", "finalize"]
 RAG_QUERIES = {"vector_hits", "node_chunks"}   # RAG_DATABASE_URL базасында жүретін сұраулар
 
 
@@ -612,7 +615,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("Ұмытыла бастаған:", prompt)
         self.assertIn(NO_TEXTBOOK_TEXT, prompt)
         self.assertNotIn("embed:corpus", gw.calls)
-        self.assertEqual(self.db.queries, ["intake", "digest", "finalize"])
+        self.assertEqual(self.db.queries, ["intake", "digest", "grade", "finalize"])
         self.assertEqual(gw.variants, ["light"])
 
     async def test_parallel_turn_conflict_falls_back_to_locked_path(self) -> None:

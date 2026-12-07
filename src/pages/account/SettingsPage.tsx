@@ -41,7 +41,7 @@ import {
   platformKeys,
 } from '@/lib/platform-api';
 import { listNotifications, notificationKeys } from '@/lib/notifications-api';
-import { removeAllAvatars, updateFullName } from '@/lib/profile-api';
+import { fetchGrade, GRADES, removeAllAvatars, updateFullName, updateGrade } from '@/lib/profile-api';
 
 
 
@@ -246,6 +246,40 @@ const DELETE_EXTRA: Partial<Record<UserRole, MessageKey>> = {
   parent: 'delete.extra.parent',
 };
 
+/** D107: оқушы сыныбын өзі көрсетеді — тьютор мен «бүкіл пән» емтиханы соған бейімделеді. */
+function GradeField({ userId }: { userId: string }) {
+  const { t } = useT();
+  const queryClient = useQueryClient();
+  const grade = useQuery({ queryKey: ['profile', 'grade', userId], queryFn: () => fetchGrade(userId) });
+  const save = useMutation({
+    mutationFn: (value: number | null) => updateGrade(userId, value),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['profile', 'grade', userId] }),
+  });
+  return (
+    <Field
+      label={t('settings.grade')}
+      htmlFor="settings-grade"
+      hint={t('settings.gradeHint')}
+      error={save.isError ? (save.error as Error).message : undefined}
+    >
+      <select
+        id="settings-grade"
+        className="h-[52px] w-full rounded-[14px] border border-bl-line bg-white px-3.5 text-base text-bl-ink"
+        value={grade.data ?? ''}
+        disabled={grade.isLoading || save.isPending}
+        onChange={(e) => save.mutate(e.target.value ? Number(e.target.value) : null)}
+      >
+        <option value="">{t('settings.gradeNone')}</option>
+        {GRADES.map((value) => (
+          <option key={value} value={value}>
+            {t('settings.gradeOption', { n: value })}
+          </option>
+        ))}
+      </select>
+    </Field>
+  );
+}
+
 function DeleteAccount({ role }: { role: UserRole }) {
   const { user, logout } = useAuth();
   const { t } = useT();
@@ -400,6 +434,7 @@ export default function SettingsPage() {
             </Button>
           ) : null}
           {saved && !dirty ? <Banner tone="good">{t('settings.saved')}</Banner> : null}
+          {role === 'student' ? <GradeField userId={user.id} /> : null}
         </section>
 
         <ListGroup>

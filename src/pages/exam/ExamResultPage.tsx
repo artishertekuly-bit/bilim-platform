@@ -90,6 +90,14 @@ export default function ExamResultPage() {
           <span className="rounded-full bg-[#ECE9E3] px-3 py-1.5 text-sm font-semibold text-[#4A4A4A]">{t('exam.notMastered')}</span>
         )}
         {mixed ? null : <span className="text-[13px] text-[#5E5E5E]">{t('exam.thresholdIs', { p: data.threshold })}</span>}
+        {!mixed && data.p_low != null && data.p_high != null ? (
+          <span className="text-[13px] text-[#5E5E5E]">
+            {t('exam.result.interval', { low: Math.round(data.p_low), high: Math.round(data.p_high) })}
+          </span>
+        ) : null}
+        {!mixed && !data.mastered && data.p >= data.threshold ? (
+          <span className="max-w-[320px] text-center text-[13px] text-[#5E5E5E]">{t('exam.result.confirmNext')}</span>
+        ) : null}
       </Card>
 
       <Card className="flex flex-col">
