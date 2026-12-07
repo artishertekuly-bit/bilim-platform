@@ -25,6 +25,7 @@ class Task(StrEnum):
     CONCEPT_EXTRACTION = "concept_extraction"  # §-тің ұғымдары, әр чанк бір рет (D76)
     GAME_JUDGE = "game_judge"  # Дебат аренасының ЖИ-төрешісі (geimifikatsiya §4.4, D51)
     TRANSLATION = "translation"  # D103: тьютордың іздеу сұрауы ru/en → kk, банк сұрағы kk → ru/en
+    LEARNING_ANALYSIS = "learning_analysis"  # AI Tracker / AI Assistant (бұрын gateway-ден тыс тікелей OpenAI клиенті)
 
 
 class Priority(IntEnum):
@@ -46,6 +47,7 @@ TASK_PRIORITY: dict[Task, Priority] = {
     Task.EXPLANATION: Priority.INTERACTIVE,
     Task.GAME_JUDGE: Priority.INTERACTIVE,
     Task.TRANSLATION: Priority.INTERACTIVE,  # оқушы күтіп отыр: тьютор жауабы, сессия не бөлме ашылуы
+    Task.LEARNING_ANALYSIS: Priority.INTERACTIVE,  # оқушы не мұғалім панельде жауап күтіп отыр
     # Фондық жұмыс.
     Task.SECOND_GRADING: Priority.BACKGROUND,
     Task.MCQ_SOLVER_CHECK: Priority.BACKGROUND,

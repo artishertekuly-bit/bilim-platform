@@ -19,8 +19,9 @@ from unittest import mock
 
 from app.examiner.session import service as S
 from app.examiner.session.ai_grader import (
-    EXPLANATION_SYSTEM_KK,
+    EXPLANATION_SYSTEM,
     _grading_messages,
+    explanation_language_note,
     explanation_system,
 )
 from app.examiner.session.api import _with_lang
@@ -150,9 +151,11 @@ class PromptLanguageTests(unittest.TestCase):
         self.assertIn("Write `reason` in Kazakh", ru[-1].content)           # мұғалімге — қазақша
 
     def test_explanation_prompt(self) -> None:
-        self.assertIs(explanation_system("kk"), EXPLANATION_SYSTEM_KK)
-        self.assertIn("ONLY in English", explanation_system("en"))
-        self.assertIn("ONLY in Russian", explanation_system("ru"))
+        # 2026-12-08: one static system prompt for every language (cache prefix); the language is in the tail.
+        self.assertTrue(explanation_system("kk") is explanation_system("ru") is EXPLANATION_SYSTEM)
+        self.assertIsNone(explanation_language_note("kk"))
+        self.assertIn("ONLY in English", explanation_language_note("en") or "")
+        self.assertIn("ONLY in Russian", explanation_language_note("ru") or "")
 
     def test_dialog_note_in_the_last_message_only(self) -> None:
         args = dict(format_name="socratic", content={"situation": "x", "opening_question": "Неге?"}, key={},

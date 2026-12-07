@@ -37,7 +37,9 @@ from concurrent.futures import ThreadPoolExecutor
 from . import rag_db, rate_limit
 from .api.learning_analysis_api import router as learning_analysis_router
 from .examiner.session.api import PREFIX as EXAMINER_PREFIX
+from .examiner.bank import item_stats
 from .examiner.session.api import close_service as close_examiner_service
+from .examiner.session.api import get_pool as get_examiner_pool
 from .examiner.session.api import install as install_examiner_api
 from .tutor.api import PREFIX as TUTOR_PREFIX
 from .tutor.api import close_service as close_tutor_service
@@ -143,8 +145,13 @@ async def lifespan(app: FastAPI):
     games = None
     if os.getenv("GAMES_DATABASE_URL", "").strip() and os.getenv("GAMES_SWEEPER", "1") != "0":
         games = asyncio.create_task(start_games_background())
+    # Т10 (D107): апталық сұрақ статистикасы, $0 LLM. Жексенбі 02:00–06:00 (UTC+5); advisory lock + соңғы іске
+    # қосылу тексерісі қайта іске қосылуда не бірнеше репликада қайталанбауы үшін. Өшіру: T10_SCHEDULER=0.
+    item_stats_task = None
+    if os.getenv("EXAMINER_DATABASE_URL", "").strip() and item_stats.scheduler_enabled():
+        item_stats_task = asyncio.create_task(item_stats.scheduler_loop(get_examiner_pool))
     yield
-    for task in (rag, warm, games):
+    for task in (rag, warm, games, item_stats_task):
         if task is not None and not task.done():
             task.cancel()
     await close_examiner_service()
@@ -319,6 +326,8 @@ async def admin_healthcheck(user_id: str = Depends(require_admin_role)):
 # Security audit C3: the legacy /api/ai/* tools call OpenAI directly and the web client does not use them,
 # so generation and free-form evaluation are author (admin) tools, and every paid endpoint has per-user and
 # per-IP limits on top of the daily spend cap.
+# DEPRECATED (2026-12-08): /api/ai/* (ai_engine.py) is kept working for the admin author tools only. New work uses
+# the v2 services (Examiner, Tutor, Games, learning analysis), which call the LLM only through app.llm_gateway.
 
 
 @app.post("/api/ai/generate-questions")

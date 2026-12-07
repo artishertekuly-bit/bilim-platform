@@ -144,6 +144,7 @@ def level_score(level: int, items: Sequence[GradedItem], *, x3_available: bool =
 
 def mastery_confirmed(p: float, p_low: float, threshold: int, prior_mastered: bool) -> bool:
     """D107: аралықтың төменгі шегі межеден асты, не P межеден асты және бұрын да асқан (екі тәуелсіз сессия)."""
+    # Қазіргі n = 15/10/10/3 кезінде p_low ≥ шек орындалмайды (100%: 79.6/72.2/72.2/43.8) — әдейі, bagalau §4.3, D107.
     return p_low >= threshold or (p >= threshold and prior_mastered)
 
 

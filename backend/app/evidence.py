@@ -79,9 +79,16 @@ select question_id::text as question_id, topic_id from examiner.questions
 where question_id = any($1::text[]::uuid[]) and position('#' in topic_id) > 0
 """
 
+# Ойынның дұрыс жауаптары § бойынша ең көбі 0.75-ке тазартады: ойын жалғыз өзі емтихан қатесін (1.00) ешқашан
+# өшірмейді, ойын қатесі (+0.25) шектелмейді. coalesce — тек емтихан не тек ойын оқиғасы бар § үшін.
+GAME_CLEAR_CAP = 0.75
+_NET = "case when is_correct then -weight else weight end"
+REMEDIATION_SCORE = (f"coalesce(sum({_NET}) filter (where source = 'exam'), 0)"
+                     f" + greatest(coalesce(sum({_NET}) filter (where source = 'game'), 0), -{GAME_CLEAR_CAP})")
+
 REMEDIATION_SQL = f"""
 select node_id,
-       sum(case when is_correct then -weight else weight end)::float8 as score,
+       ({REMEDIATION_SCORE})::float8 as score,
        count(*) filter (where not is_correct)::int as failures,
        array_agg(distinct source) filter (where not is_correct) as sources,
        max(created_at) as last_at
@@ -89,7 +96,7 @@ from public.student_evidence_events
 where student_id = $1::uuid and source in ('exam', 'game')
   and created_at > now() - interval '{REMEDIATION_DAYS} days'
 group by node_id
-having sum(case when is_correct then -weight else weight end) > 0
+having {REMEDIATION_SCORE} > 0
 order by score desc, last_at desc
 limit $2
 """

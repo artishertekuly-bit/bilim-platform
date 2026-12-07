@@ -35,7 +35,7 @@ class GenericWordTests(unittest.TestCase):
 
 class PromptRuleTests(unittest.TestCase):
     def test_natural_teacher_voice(self) -> None:
-        self.assertIn("9. Тірі мұғалім сияқты табиғи сөйле", SYSTEM)
+        self.assertIn("9. Speak naturally, like a live teacher", SYSTEM)
         self.assertNotIn("«дерекқорда бұл туралы нақты дерек жоқ» деп айт", SYSTEM)
 
     def test_reply_prompt_has_no_node_ids_or_state_codes(self) -> None:
@@ -56,7 +56,7 @@ class PromptRuleTests(unittest.TestCase):
         self.assertNotIn("<reply_language>", SYSTEM)   # тіл ережесі бейтарап; ru/en нұсқауы бөлек
 
     def test_length_rule_defers_to_notes(self) -> None:
-        self.assertIn("Жауап ұзындығы <notes>-та берілсе — соны ұста", SYSTEM)
+        self.assertIn("If <notes> gives the reply length, keep to it", SYSTEM)
 
 
 class NodeStateTests(unittest.TestCase):

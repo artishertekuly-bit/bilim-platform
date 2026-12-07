@@ -83,12 +83,16 @@ def _teacher_sees(teacher: str, student: str, subject: str, class_param: str = "
         )"""
 
 
+# Растайтын сессия ағымдағысымен бір масштабта болуы керек (scope_type + scope_id, D35): әр масштабқа бір пән жазылады,
+# сондықтан бұрын бір § бойынша тар (жеңілірек) сессия бүкіл пәннің «меңгерілді» белгісін растай алатын.
 PRIOR_MASTERY = """
 select exists (
   select 1
   from examiner.sessions s
   join examiner.session_results r on r.session_id = s.session_id
+  join examiner.sessions cur on cur.session_id = $4::uuid
   where s.student_id = $1::uuid and s.subject_id = $2::uuid and s.level = $3::smallint
+    and s.scope_type = cur.scope_type and s.scope_id = cur.scope_id
     and s.session_id <> $4::uuid and s.status in ('completed', 'abandoned') and r.p >= $5::numeric
 )
 """

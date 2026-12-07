@@ -192,9 +192,9 @@ class HybridGradingNoteTests(unittest.TestCase):
 
     def test_grader_knows_the_code_part_is_correct(self) -> None:
         priority = _grading_messages(max_score=2, format_name="priority", **self.ARGS)
-        self.assertIn("оқушының реті ДҰРЫС", priority[-1].content)
+        self.assertIn("the student's order is CORRECT", priority[-1].content)
         verdict = _grading_messages(max_score=2, format_name="true_false_fix", **self.ARGS)
-        self.assertIn("ДҰРЫС анықтады", verdict[-1].content)
+        self.assertIn("CORRECTLY identified the statement as false", verdict[-1].content)
         plain = _grading_messages(max_score=4, format_name="short_answer", **self.ARGS)
         self.assertNotIn("<grading_note>", plain[-1].content)
         # Жүйелік промпт өзгермейді: prompt cache сақталады.
@@ -226,12 +226,12 @@ class SocraticCheckpointTests(unittest.TestCase):
         self.assertNotIn("Сыртқы саясаттағы", first)
         self.assertIn("Сыртқы саясаттағы", second)
         final = self.messages(MAX_DIALOG_TURNS)[-1].content
-        self.assertNotIn("бақылау нүктесіне арна", final)
-        self.assertIn("Жаңа сұрақ қойма", final)
+        self.assertNotIn("Aim your next question at this checkpoint", final)
+        self.assertIn("Ask no new question", final)
 
     def test_system_prompt_and_teach_ai_unchanged(self) -> None:
         self.assertEqual(self.messages(1)[0].content, self.messages(3)[0].content)
-        self.assertNotIn("бақылау нүктесіне арна", self.messages(1, "teach_ai")[-1].content)
+        self.assertNotIn("Aim your next question at this checkpoint", self.messages(1, "teach_ai")[-1].content)
 
 
 if __name__ == "__main__":

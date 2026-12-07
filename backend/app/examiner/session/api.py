@@ -86,6 +86,13 @@ async def get_service() -> ExaminerService:
     return _service
 
 
+async def get_pool() -> asyncpg.Pool:
+    """The examiner_svc pool (opened with the service): for background jobs such as the weekly Т10 run."""
+    await get_service()
+    assert _pool is not None
+    return _pool
+
+
 async def close_service() -> None:
     global _service, _pool
     if _service is not None:

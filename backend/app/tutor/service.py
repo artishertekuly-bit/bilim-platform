@@ -101,8 +101,8 @@ SECOND_ALERT_WINDOW = timedelta(hours=24)
 EPISODIC_K = 4           # жауап промптына соңғы 4 хабарлама (тьютордікі қысқартылып, D88)
 GRADE_TTL_S = 600        # D107: оқушы сыныбы мен әлсіз тақырыптарының жадтағы мерзімі
 REMEDIATION_LIMIT = 3
-REMEDIATION_NOTE = ("Оқушы бұл тақырыптан жақында емтиханда не ойында қателескен: негізгі дерекке ерекше назар аудар, "
-                    "соңында түсінгенін тексеретін 1 сұрақ қой. Емтиханды не ойынды атама.")
+REMEDIATION_NOTE = ("The student recently got this topic wrong in an exam or a game: stress the core facts and end "
+                    "with 1 question that checks understanding. Never mention the exam or the game.")
 HISTORY_ROWS = 6         # тьютордың соңғы сұрағын табу үшін сәл көбірек
 PENDING_WAIT_S = 90.0
 CHARS_PER_TOKEN = 2.5

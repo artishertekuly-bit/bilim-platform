@@ -3,8 +3,10 @@
 
 from __future__ import annotations
 
+import re
 import unittest
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
@@ -182,6 +184,27 @@ class LegacyEngineBudgetTests(unittest.TestCase):
         response = SimpleNamespace(usage=SimpleNamespace(input_tokens=100, output_tokens=100))
         self.assertIs(ai_engine._budgeted(lambda: response, "prompt"), response)
         self.assertGreater(self.budget.snapshot()["spent_usd"], before)
+
+
+class LegacyEngineIsolationTests(unittest.TestCase):
+    """2026-12-08: ai_engine is deprecated; only the admin /api/ai/* bridge (ai_adapter) may import it."""
+
+    def test_no_v2_module_imports_the_legacy_engine(self) -> None:
+        app_dir = Path(__file__).resolve().parents[1] / "app"
+        allowed = {app_dir / "ai_adapter.py", app_dir / "ai_engine.py"}
+        offenders = [
+            str(path.relative_to(app_dir))
+            for path in app_dir.rglob("*.py")
+            if path not in allowed
+            and re.search(r"^\s*(from|import)\s.*\bai_engine\b", path.read_text(encoding="utf-8"), re.MULTILINE)
+        ]
+        self.assertEqual(offenders, [])
+
+    def test_learning_analysis_has_no_direct_openai_client(self) -> None:
+        source = (Path(__file__).resolve().parents[1] / "app" / "services" / "learning_analysis_llm.py").read_text(
+            encoding="utf-8")
+        self.assertIsNone(re.search(r"^\s*(from|import)\s+openai\b", source, re.MULTILINE))
+        self.assertIn("Task.LEARNING_ANALYSIS", source)
 
 
 class RoleLookupTests(unittest.TestCase):

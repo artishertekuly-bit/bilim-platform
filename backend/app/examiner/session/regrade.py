@@ -4,13 +4,16 @@
 шектен асса, оның кластерлері `suspended` болады; бұрын қойылған бағалар өзгермейді (Т4)». Коды жоқ еді: hash не
 вектор кэші бір рет қате баға алса, ол сол жауапты жазған барлық оқушыға қайталана беретін.
 
-Бұл модуль ақылы шақыру жасайды (екінші бағалаушы модель), сондықтан:
+Бұл модуль ақылы шақыру жасайды (екінші бағалаушы модель, `second_grading` → gpt-5.4), сондықтан:
+- `T8_REGRADE_ENABLED` (әдепкі 0) — қосқыш. 0 болса, `--run` берілсе де тек dry-run: LLM шақырылмайды, $0;
 - әдепкіде dry-run — тек іріктеуді көрсетеді, LLM шақырмайды, базаға жазбайды;
 - `T8_MAX_DAILY_REGRADES` (әдепкі 50) — тәуліктік қатаң шек (`examiner.regrade_log` бойынша есептеледі);
+- `T8_MAX_WEEKLY_REGRADES` (әдепкі 15) — соңғы 7 күндегі қатаң шек: қосылған T8 $1.5 тәуліктік бюджетті
+  үнсіз жеп қоймауы үшін; іс жүзіндегі шек — екеуінің кішісі;
 - автоматты жоспарлаушыға қосылмаған: cron/Dokploy тапсырмасы ретінде `--run` арқылы іске қосылады.
 
     python -m app.examiner.session.regrade            # dry-run
-    python -m app.examiner.session.regrade --run      # ақылы: ≤ T8_MAX_DAILY_REGRADES шақыру
+    T8_REGRADE_ENABLED=1 python -m app.examiner.session.regrade --run   # ақылы: ≤ min(тәуліктік, апталық) шақыру
 """
 
 from __future__ import annotations
@@ -32,8 +35,11 @@ from .ai_grader import SECOND_GRADING_PROMPT_REF, GradeDecision, _grading_messag
 
 logger = logging.getLogger("bilim.examiner.regrade")
 
+ENABLED_ENV = "T8_REGRADE_ENABLED"
 DAILY_CAP_ENV = "T8_MAX_DAILY_REGRADES"
 DEFAULT_DAILY_CAP = 50
+WEEKLY_CAP_ENV = "T8_MAX_WEEKLY_REGRADES"
+DEFAULT_WEEKLY_CAP = 15
 DEFAULT_RATE = 0.03           # 2–5% аралығының ортасы
 LOOKBACK_DAYS = 7
 DRIFT_SUSPEND = 2             # бір сұрақта 30 күнде осынша сәйкессіздік — кластерлер suspended
@@ -50,6 +56,7 @@ where al.grade_source in ('hash', 'vector') and al.answer_text is not null and a
   and not exists (select 1 from examiner.regrade_log r where r.answer_id = al.answer_id)
 """
 DONE_TODAY_SQL = "select count(*)::int from examiner.regrade_log where created_at >= date_trunc('day', now())"
+DONE_WEEK_SQL = "select count(*)::int from examiner.regrade_log where created_at > now() - interval '7 days'"
 INSERT_SQL = """
 insert into examiner.regrade_log (answer_id, question_id, cached_score, second_score, drift, grade_source, model)
 values ($1::uuid, $2::uuid, $3::smallint, $4::smallint, $5::smallint, $6, $7)
@@ -65,11 +72,24 @@ where question_id = $1::uuid and cluster_state = 'verified'
 """
 
 
-def daily_cap() -> int:
+def _env_cap(name: str, default: int) -> int:
     try:
-        return max(0, int(os.getenv(DAILY_CAP_ENV, str(DEFAULT_DAILY_CAP))))
+        return max(0, int(os.getenv(name, str(default))))
     except ValueError:
-        return DEFAULT_DAILY_CAP
+        return default
+
+
+def daily_cap() -> int:
+    return _env_cap(DAILY_CAP_ENV, DEFAULT_DAILY_CAP)
+
+
+def weekly_cap() -> int:
+    return _env_cap(WEEKLY_CAP_ENV, DEFAULT_WEEKLY_CAP)
+
+
+def regrade_enabled() -> bool:
+    """Paid T8 only when explicitly switched on: T8_REGRADE_ENABLED=1 (default 0 → dry-run, $0)."""
+    return os.getenv(ENABLED_ENV, "0").strip().lower() in {"1", "true", "yes", "on"}
 
 
 def pick_sample(candidates: Sequence[Any], *, rate: float, budget: int, rng: random.Random) -> list[Any]:
@@ -93,18 +113,24 @@ class RegradeReport:
     drifted: int = 0
     suspended: list[str] = field(default_factory=list)
     dry_run: bool = True
+    enabled: bool = False
 
 
 async def run(pool: Any, gateway: LLMGateway | None, *, rate: float = DEFAULT_RATE, cap: int | None = None,
-              dry_run: bool = True, rng: random.Random | None = None) -> RegradeReport:
+              weekly: int | None = None, dry_run: bool = True, enabled: bool | None = None,
+              rng: random.Random | None = None) -> RegradeReport:
     rng = rng or random.Random()
     cap = daily_cap() if cap is None else cap
-    report = RegradeReport(dry_run=dry_run)
+    weekly = weekly_cap() if weekly is None else weekly
+    enabled = regrade_enabled() if enabled is None else enabled
+    dry_run = dry_run or not enabled   # the env switch wins over --run: no paid call unless T8_REGRADE_ENABLED=1
+    report = RegradeReport(dry_run=dry_run, enabled=enabled)
     async with pool.acquire() as conn:
         rows = list(await conn.fetch(CANDIDATES_SQL))
         done = int(await conn.fetchval(DONE_TODAY_SQL) or 0)
+        done_week = int(await conn.fetchval(DONE_WEEK_SQL) or 0)
     report.candidates = len(rows)
-    report.budget = max(0, cap - done)
+    report.budget = max(0, min(cap - done, weekly - done_week))
     sample = pick_sample(rows, rate=rate, budget=report.budget, rng=rng)
     report.sampled = len(sample)
     if dry_run or gateway is None:
@@ -149,19 +175,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
 
+    paid = args.run and regrade_enabled()
+    if args.run and not paid:
+        print(f"{ENABLED_ENV} is not 1: running as dry-run ($0). Set {ENABLED_ENV}=1 to allow paid calls.")
+
     async def go() -> RegradeReport:
         from ...llm_gateway import get_gateway
         from ..bank.repository import create_pool
 
         pool = await create_pool()
         try:
-            return await run(pool, get_gateway() if args.run else None, rate=args.rate, dry_run=not args.run)
+            return await run(pool, get_gateway() if paid else None, rate=args.rate, dry_run=not paid)
         finally:
             await pool.close()
 
     report = asyncio.run(go())
-    print(f"candidates={report.candidates} daily_budget={report.budget} sampled={report.sampled} "
-          f"regraded={report.regraded} drifted={report.drifted} suspended={len(report.suspended)} "
+    print(f"candidates={report.candidates} budget(min daily {daily_cap()}, weekly {weekly_cap()})={report.budget} "
+          f"sampled={report.sampled} regraded={report.regraded} drifted={report.drifted} "
+          f"suspended={len(report.suspended)} "
           f"{'(dry-run: no LLM calls, nothing written)' if report.dry_run else ''}")
     return 0
 

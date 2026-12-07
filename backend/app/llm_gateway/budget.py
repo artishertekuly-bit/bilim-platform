@@ -100,7 +100,8 @@ class DailyBudget:
         return max(60.0, (midnight - now).total_seconds())
 
 
-# Direct OpenAI clients outside the gateway (legacy `ai_engine`, learning analysis) count against the same cap.
+# The direct OpenAI client outside the gateway (legacy `ai_engine`) counts against the same cap.
+# (Learning analysis moved into the gateway on 2026-12-08: route `learning_analysis`.)
 # They are priced like the gateway's "small" model, which is not cheaper than their default models.
 DIRECT_INPUT_PER_MTOK = 0.75
 DIRECT_OUTPUT_PER_MTOK = 4.5

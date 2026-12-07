@@ -1,3 +1,10 @@
+"""DEPRECATED (2026-12-08): legacy v1 AI engine behind the admin-only `/api/ai/*` endpoints (main.py → ai_adapter).
+
+It keeps its own OpenAI client (counted against the shared daily budget via `_budgeted`) and stays functional for
+the author tools, but no v2 module (examiner, tutor, games, learning analysis) may import it: every v2 LLM call goes
+through `app.llm_gateway`. `tests/test_security_hardening.py` guards that rule. Do not add features here.
+"""
+
 from __future__ import annotations
 
 import json

@@ -617,10 +617,10 @@ class PromptTests(unittest.TestCase):
         self.assertNotIn("мысалмен түсіндір\"", load_prompt("feynman").body)
 
         dialog_src = inspect.getsource(dialog.build_dialog_messages)
-        self.assertGreaterEqual(dialog_src.count("STUDENT_ADDRESS_KK"), 2)
+        self.assertGreaterEqual(dialog_src.count("STUDENT_ADDRESS"), 2)
         grader_src = inspect.getsource(ai_grader)
-        self.assertIn("сұрақтың өзінде беріліп қойған", grader_src)
-        self.assertIn("STUDENT_ADDRESS_KK", grader_src)
+        self.assertIn("without repeating a date or name already given in the", grader_src)
+        self.assertIn("STUDENT_ADDRESS", grader_src)
 
 
 # ------------------------------------------------------------------ банк аудиті (D73)

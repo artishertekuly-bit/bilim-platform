@@ -367,10 +367,10 @@ class DialogAndContractTests(unittest.TestCase):
             middle = build_dialog_messages(format_name=name, turn_no=2, **common, **extra)
             final = build_dialog_messages(format_name=name, turn_no=3, **common, **extra)
             self.assertEqual([m.content for m in middle[:-1]], [m.content for m in final[:-1]], name)
-            self.assertNotIn("соңғы 3-қадамы", middle[-1].content, name)
+            self.assertNotIn("turn 3, the last turn", middle[-1].content, name)
             note = final[-1].content.split("</student_answer>", 1)[1]
-            self.assertIn("соңғы 3-қадамы", note, name)
-            self.assertIn("Жаңа сұрақ қойма", note, name)
+            self.assertIn("turn 3, the last turn", note, name)
+            self.assertIn("Ask no new question", note, name)
             self.assertIn("[DIALOG_END]", note, name)
 
     def test_stream_filter_sends_exactly_the_stored_text(self) -> None:

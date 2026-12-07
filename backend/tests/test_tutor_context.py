@@ -133,7 +133,7 @@ class ReplyPromptTests(unittest.TestCase):
         self.assertIn("1465", text)
 
     def test_system_forbids_ready_test_answers(self) -> None:
-        self.assertIn("тест сұрақтарын өзің шешіп берме", SYSTEM)
+        self.assertIn("Do not solve the tasks and test questions found in <textbook> for the student", SYSTEM)
 
     def test_static_prefix_does_not_depend_on_turn(self) -> None:
         # D88: жүйелік промпт әр қадамда бірдей (кэш үшін); өзгеретіні — <route> пен контекст.
@@ -144,7 +144,8 @@ class ReplyPromptTests(unittest.TestCase):
         self.assertEqual(a[0].content, b[0].content)
         self.assertEqual(a[0].content, SYSTEM)
         self.assertIn("<route>scenario=3A; style=CLEAR_EXPLAINER</route>", a[1].content)
-        self.assertGreater(len(SYSTEM), 4000)  # ≥ 1024 токен: префикс кэші іске қосылады
+        # ≥ 1024 токен: префикс кэші іске қосылады. Ағылшын мәтіні ~4 таңба/токен (2026-12-08), сондықтан шек 5000 таңба.
+        self.assertGreater(len(SYSTEM), 5000)
 
     def test_compact_nodes_and_episodic(self) -> None:
         candidates = [NodeLine(alias=f"n{i}", name=f"Ұғым {i}", code=f"n{i}:U", role="candidate",
@@ -167,7 +168,7 @@ class ReplyPromptTests(unittest.TestCase):
     def test_meta_guide_does_not_invent_missing_groups(self) -> None:
         # D105: қайталау тақырыбын бэкенд таңдайды (дайджесттегі «Қайталауға»), ереже қысқа.
         guide = SCENARIO_GUIDE["META"]
-        self.assertIn("онда жоқ топты атама", guide)
+        self.assertIn("never name a group that is not there", guide)
         self.assertIn("«Қайталауға»", guide)
 
 

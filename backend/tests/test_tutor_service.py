@@ -761,7 +761,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         from app.tutor.prompts import NOT_IN_DATABASE
 
         self.assertNotIn("Қазақстан тарихы бойынша", SYSTEM)
-        self.assertIn("кез келген пәннен", SYSTEM)
+        self.assertIn("You help with any school subject", SYSTEM)
         self.assertIn(NOT_IN_DATABASE, SYSTEM)
 
     async def test_teacher_unblock_and_lock(self) -> None:

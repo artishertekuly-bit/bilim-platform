@@ -123,7 +123,9 @@ class ItemStatsTests(unittest.TestCase):
             strong = i % 2 == 0
             rows += [(f"s{i}", "good", 4 if strong else 0), (f"s{i}", "flat", 4),
                      (f"s{i}", "other", 4 if strong else 1)]
-        stats = {s.question_id: s for s in T10.item_statistics(rows)}
+        # 3-item sessions: 2 other items each, so lower min_rest (default R_MIN_REST=4 would leave r = None).
+        stats = {s.question_id: s for s in T10.item_statistics(rows, min_rest=2)}
+        self.assertIsNone({s.question_id: s for s in T10.item_statistics(rows)}["good"].r)
         self.assertEqual(stats["good"].n, 40)
         self.assertAlmostEqual(stats["good"].p, 0.5)
         self.assertGreater(stats["good"].r or 0, 0.9)
@@ -181,18 +183,127 @@ class RegradeTests(unittest.IsolatedAsyncioTestCase):
         gateway = mock.Mock()
         gateway.complete = mock.AsyncMock(return_value=mock.Mock(parsed=GradeDecision(
             score=3, evidence_quotes=[], reason="ok"), model="m"))
-        report = await T8.run(Pool(), gateway, cap=50, dry_run=False, rng=random.Random(2))
+        # 2026-12-08: paid T8 needs the explicit switch (enabled=True ↔ T8_REGRADE_ENABLED=1).
+        report = await T8.run(Pool(), gateway, cap=50, dry_run=False, enabled=True, rng=random.Random(2))
         self.assertEqual((report.budget, report.sampled, report.regraded), (2, 2, 2))
         self.assertEqual(gateway.complete.await_count, 2)
-        dry = await T8.run(Pool(), gateway, cap=50, dry_run=True)
+        dry = await T8.run(Pool(), gateway, cap=50, dry_run=True, enabled=True)
         self.assertEqual((dry.sampled, dry.regraded), (2, 0))
         self.assertEqual(gateway.complete.await_count, 2)   # dry-run шақырмайды
 
+    async def test_disabled_switch_wins_over_run(self) -> None:
+        conn = FakeRegradeConn(self.rows(100), done_today=0)
+
+        class Pool:
+            @asynccontextmanager
+            async def acquire(self):
+                yield conn
+
+        gateway = mock.Mock()
+        gateway.complete = mock.AsyncMock()
+        with mock.patch.dict("os.environ", {}, clear=True):   # T8_REGRADE_ENABLED unset → 0
+            report = await T8.run(Pool(), gateway, dry_run=False)
+        self.assertTrue(report.dry_run)
+        self.assertFalse(report.enabled)
+        self.assertEqual(gateway.complete.await_count, 0)
+        self.assertEqual(conn.inserted, [])
+
+    async def test_weekly_cap_binds_before_the_daily_one(self) -> None:
+        class WeekConn(FakeRegradeConn):
+            async def fetchval(self, sql: str, *args: Any) -> Any:
+                return 13 if "interval '7 days'" in sql else 0
+
+        conn = WeekConn(self.rows(5000), done_today=0)
+
+        class Pool:
+            @asynccontextmanager
+            async def acquire(self):
+                yield conn
+
+        gateway = mock.Mock()
+        gateway.complete = mock.AsyncMock(return_value=mock.Mock(parsed=GradeDecision(
+            score=3, evidence_quotes=[], reason="ok"), model="m"))
+        report = await T8.run(Pool(), gateway, cap=50, weekly=15, dry_run=False, enabled=True, rng=random.Random(3))
+        self.assertEqual((report.budget, report.regraded), (2, 2))   # 15 − 13 this week, not 50 − 0 today
+
     def test_cap_comes_from_the_environment(self) -> None:
-        with mock.patch.dict("os.environ", {T8.DAILY_CAP_ENV: "7"}):
-            self.assertEqual(T8.daily_cap(), 7)
+        with mock.patch.dict("os.environ", {T8.DAILY_CAP_ENV: "7", T8.WEEKLY_CAP_ENV: "3"}):
+            self.assertEqual((T8.daily_cap(), T8.weekly_cap()), (7, 3))
         with mock.patch.dict("os.environ", {}, clear=True):
-            self.assertEqual(T8.daily_cap(), 50)
+            self.assertEqual((T8.daily_cap(), T8.weekly_cap()), (50, 15))
+            self.assertFalse(T8.regrade_enabled())
+        with mock.patch.dict("os.environ", {T8.ENABLED_ENV: "1"}):
+            self.assertTrue(T8.regrade_enabled())
+
+
+class T10ScheduleTests(unittest.IsolatedAsyncioTestCase):
+    """2026-12-08: weekly automated T10 (Sunday 02:00–06:00 UTC+5), idempotent via advisory lock + last run."""
+
+    # 2026-12-12 22:00 UTC = Sunday 2026-12-13 03:00 in Kazakhstan (UTC+5).
+    SUNDAY_3AM_KZ = __import__("datetime").datetime(2026, 12, 12, 22, 0, tzinfo=__import__("datetime").UTC)
+
+    def test_due_only_in_the_sunday_window_once_a_week(self) -> None:
+        from datetime import timedelta
+
+        sunday = self.SUNDAY_3AM_KZ
+        self.assertEqual(sunday.astimezone(T10.KZ_TZ).weekday(), 6)
+        now = sunday + timedelta(days=1)                           # Monday 03:00 local
+        self.assertTrue(T10.is_due(sunday, None))
+        self.assertTrue(T10.is_due(sunday, sunday - timedelta(days=7)))
+        self.assertFalse(T10.is_due(sunday, sunday - timedelta(hours=1)))       # already ran this window
+        self.assertFalse(T10.is_due(sunday + timedelta(hours=4), None))         # 07:00: outside the window
+        self.assertFalse(T10.is_due(now, now - timedelta(days=7)))              # Monday: wait for Sunday …
+        self.assertTrue(T10.is_due(now, now - timedelta(days=8)))               # … unless a week was missed
+
+    async def test_lock_and_last_run_make_it_idempotent(self) -> None:
+        from datetime import timedelta
+
+        sunday = self.SUNDAY_3AM_KZ
+
+        class Conn:
+            def __init__(self, locked: bool, last: Any) -> None:
+                self.locked, self.last, self.executed = locked, last, []
+
+            @asynccontextmanager
+            async def transaction(self):
+                yield
+
+            async def fetchval(self, sql: str, *args: Any) -> Any:
+                return self.locked if "advisory" in sql else self.last
+
+            async def fetch(self, sql: str, *args: Any) -> list[dict]:
+                return [{"session_id": f"s{i}", "question_id": q, "s": (4 if q == "easy" else i % 5)}
+                        for i in range(40) for q in ("easy", "other")]
+
+            async def execute(self, sql: str, *args: Any) -> str:
+                self.executed.append(sql)
+                return "OK"
+
+        def pool(conn: Conn):
+            class Pool:
+                @asynccontextmanager
+                async def acquire(self):
+                    yield conn
+            return Pool()
+
+        busy = Conn(locked=False, last=None)                      # another replica is running it
+        self.assertIsNone(await T10.run_scheduled(pool(busy), now=sunday))
+        self.assertEqual(busy.executed, [])
+        done = Conn(locked=True, last=sunday - timedelta(hours=2))  # restarted after this week's run
+        self.assertIsNone(await T10.run_scheduled(pool(done), now=sunday))
+        self.assertEqual(done.executed, [])
+        fresh = Conn(locked=True, last=sunday - timedelta(days=7))
+        stats = await T10.run_scheduled(pool(fresh), now=sunday)
+        self.assertIsNotNone(stats)
+        self.assertTrue(any("insert into examiner.item_stats" in sql for sql in fresh.executed))
+        self.assertTrue(any("status = 'review'" in sql for sql in fresh.executed))   # p > 0.95 → review
+        self.assertIn("easy", [s.question_id for s in stats if s.flagged])
+
+    def test_switch(self) -> None:
+        with mock.patch.dict("os.environ", {}, clear=True):
+            self.assertTrue(T10.scheduler_enabled())
+        with mock.patch.dict("os.environ", {T10.SCHEDULER_ENV: "0"}):
+            self.assertFalse(T10.scheduler_enabled())
 
 
 if __name__ == "__main__":

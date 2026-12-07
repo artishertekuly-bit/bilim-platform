@@ -223,6 +223,55 @@ export interface ClassRatingResponse {
   entries: { rank: number; student_id: string; f: number; f_is_final: boolean; x3_passed: number }[];
 }
 
+// D107: class analytics from the evidence ledger (backend dto.py TopicHeatmapResponse / MisconceptionResponse /
+// DistractorResponse). node_id is the textbook § key, `<book file>#§<n>`.
+export interface TopicHeatRow {
+  node_id: string;
+  textbook_id: string | null;
+  students: number;
+  events: number;
+  failures: number;
+  correct_rate: number | null;
+}
+
+export interface TopicHeatmapResponse {
+  class_id: string;
+  days: number;
+  topics: TopicHeatRow[];
+}
+
+export type MisconceptionErrorType = 'MISC' | 'GAP' | 'EXAM_WRONG' | 'GAME_WRONG';
+
+export interface MisconceptionCluster {
+  node_id: string;
+  error_type: MisconceptionErrorType | string | null;
+  students: number;
+  events: number;
+  last_at: string | null;
+  examples: string[];
+}
+
+export interface MisconceptionResponse {
+  class_id: string;
+  days: number;
+  clusters: MisconceptionCluster[];
+}
+
+export interface DistractorRow {
+  question_id: string;
+  node_id: string | null;
+  stem: string;
+  option_id: string;
+  option_text: string;
+  picks: number;
+  students: number;
+}
+
+export interface DistractorResponse {
+  class_id: string;
+  distractors: DistractorRow[];
+}
+
 export interface GradeOverrideItem {
   override_id: string;
   teacher_id: string;
@@ -557,6 +606,12 @@ export function createExaminerApi(token: string | undefined) {
         token,
         `/teacher/classes/${classId}/rating${book ? `?book=${encodeURIComponent(book)}` : ''}`,
       ),
+    teacherClassHeatmap: (classId: string) =>
+      request<TopicHeatmapResponse>(token, `/teacher/classes/${classId}/heatmap`),
+    teacherClassMisconceptions: (classId: string) =>
+      request<MisconceptionResponse>(token, `/teacher/classes/${classId}/misconceptions`),
+    teacherClassDistractors: (classId: string) =>
+      request<DistractorResponse>(token, `/teacher/classes/${classId}/distractors`),
     teacherReviewQueue: (classId?: string, limit = 50, offset = 0) =>
       request<ReviewQueueResponse>(
         token,

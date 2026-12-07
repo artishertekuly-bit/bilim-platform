@@ -5,9 +5,13 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { Badge, EmptyNote, ErrorNote, LoadingBlock, Segmented, Select } from '@/components/bl/ui';
+import ClassInsights from '@/components/teacher/ClassInsights';
+import { useAuth } from '@/lib/auth-context';
 import { useExaminerApi, type LevelResult } from '@/lib/examiner-api';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/utils';
+
+type Tab = 'profiles' | 'rating' | 'insights';
 
 function LevelCell({ level, index }: { level: LevelResult | undefined; index: number }) {
   const { t } = useT();
@@ -42,7 +46,9 @@ export default function ClassAnalytics({
 }) {
   const { t } = useT();
   const api = useExaminerApi();
-  const [tab, setTab] = useState<'profiles' | 'rating'>('profiles');
+  const { user } = useAuth();
+  const isTeacher = user?.role === 'teacher';   // D107 analytics endpoints answer 403 to any other role
+  const [tab, setTab] = useState<Tab>('profiles');
   const [book, setBook] = useState<string | null>(null);
   const profiles = useQuery({
     queryKey: ['examiner', 'teacher', 'class-profiles', classId],
@@ -69,16 +75,17 @@ export default function ClassAnalytics({
 
   return (
     <div className="flex flex-col gap-3">
-      <Segmented<'profiles' | 'rating'>
+      <Segmented<Tab>
         label={t('teacher.classResults')}
         value={tab}
         onChange={setTab}
         options={[
           { id: 'profiles', label: t('teacher.ca.profiles') },
           { id: 'rating', label: t('teacher.ca.rating') },
+          ...(isTeacher ? [{ id: 'insights' as const, label: t('teacher.ca.insights') }] : []),
         ]}
       />
-      {(profiles.data?.books.length ?? 0) > 1 ? (
+      {tab !== 'insights' && (profiles.data?.books.length ?? 0) > 1 ? (
         <>
           <label htmlFor="class-book" className="sr-only">
             {t('teacher.ca.textbook')}
@@ -93,7 +100,9 @@ export default function ClassAnalytics({
         </>
       ) : null}
 
-      {tab === 'profiles' ? (
+      {tab === 'insights' ? (
+        <ClassInsights classId={classId} books={profiles.data?.books ?? []} />
+      ) : tab === 'profiles' ? (
         <>
           {profiles.isLoading ? <LoadingBlock rows={4} /> : null}
           {profiles.isError ? <ErrorNote error={profiles.error} onRetry={() => profiles.refetch()} /> : null}

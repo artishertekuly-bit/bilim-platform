@@ -75,7 +75,9 @@ class LedgerConn:
                 by_node.setdefault(r["node_id"], []).append(r)
         out = []
         for node, rows in by_node.items():
-            score = sum(-r["weight"] if r["is_correct"] else r["weight"] for r in rows)
+            def net(source: str) -> float:
+                return sum(-r["weight"] if r["is_correct"] else r["weight"] for r in rows if r["source"] == source)
+            score = net("exam") + max(net("game"), -ev.GAME_CLEAR_CAP)   # REMEDIATION_SCORE
             if score > 0:
                 wrong = [r for r in rows if not r["is_correct"]]
                 out.append(dict(node_id=node, score=score, failures=len(wrong),
@@ -169,7 +171,10 @@ class EvidenceWriterTests(unittest.TestCase):
         sql = ev.REMEDIATION_SQL
         self.assertIn("interval '14 days'", sql)
         self.assertIn("source in ('exam', 'game')", sql)   # тьютордың өз дәлелі өзіне қайта ұсынылмайды
-        self.assertIn("having sum(case when is_correct then -weight else weight end) > 0", sql)
+        self.assertIn(f"having {ev.REMEDIATION_SCORE} > 0", sql)
+        # games alone clear at most GAME_CLEAR_CAP (< 1.0 exam weight): a game never erases an exam failure
+        self.assertIn(f"-{ev.GAME_CLEAR_CAP})", ev.REMEDIATION_SCORE)
+        self.assertLess(ev.GAME_CLEAR_CAP, 1.0)
 
 
 class GamePracticeTests(unittest.TestCase):

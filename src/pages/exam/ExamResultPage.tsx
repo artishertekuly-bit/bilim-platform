@@ -87,7 +87,10 @@ export default function ExamResultPage() {
             <CheckIcon size={16} /> {t('exam.mastered')}
           </span>
         ) : (
-          <span className="rounded-full bg-[#ECE9E3] px-3 py-1.5 text-sm font-semibold text-[#4A4A4A]">{t('exam.notMastered')}</span>
+          // D107: межеден өткен бірінші сессия «меңгерілмеді» емес — растауды күтеді (сол белгі, басқа мәтін).
+          <span className="rounded-full bg-[#ECE9E3] px-3 py-1.5 text-sm font-semibold text-[#4A4A4A]">
+            {data.p >= data.threshold ? t('exam.passedPending') : t('exam.notMastered')}
+          </span>
         )}
         {mixed ? null : <span className="text-[13px] text-[#5E5E5E]">{t('exam.thresholdIs', { p: data.threshold })}</span>}
         {!mixed && data.p_low != null && data.p_high != null ? (
