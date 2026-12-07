@@ -112,6 +112,8 @@ export interface ResultItemSummary {
   grade_status: 'pending' | 'provisional' | 'final';
   appealable: boolean;
   appealed: boolean;
+  /** D107: қате жауаптың дайын түсіндірмесі — деңгейлік емтиханда тек нәтиже бетінде. */
+  explanation?: string | null;
 }
 
 export interface ExamSession {

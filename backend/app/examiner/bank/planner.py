@@ -26,7 +26,9 @@ COMPOSITION: dict[int, dict[str, int]] = {
     1: {"mcq": 8, "matching": 4, "short_answer": 3},
     2: {"sequence": 3, "true_false_fix": 3, "error_step": 2, "formula_builder": 1, "slider": 1},
     3: {"socratic": 1, "feynman": 1, "teach_ai": 1},
-    4: {"case_study": 2, "priority": 3},
+    # D107: bagalau §2.3 бойынша 3 тапсырма (кейс 1 + басымдық 2). Бұрын 5 тапсырманың бәрін ЖИ бағалайтын,
+    # ал спецификация сессияда ЖИ бағалайтын тапсырманы 2–3-пен шектейді.
+    4: {"case_study": 1, "priority": 2},
 }
 
 BASELINE_SESSIONS = 2.4       # 2 қатар сессия × 1.2

@@ -127,6 +127,25 @@ export default function ExamResultPage() {
         <Banner tone="info">{t('exam.result.appealQueued')}</Banner>
       ) : null}
 
+      {/* D107: деңгейлік емтиханда қате жауаптың түсіндірмесі сессия кезінде емес, осы жерде ашылады. */}
+      {data.items?.some((item) => item.explanation) ? (
+        <section className="flex flex-col gap-2">
+          <SectionLabel>{t('exam.result.explanations')}</SectionLabel>
+          <Card className="flex flex-col">
+            {data.items
+              .filter((item) => item.explanation)
+              .map((item) => (
+                <div key={item.item_id} className="flex flex-col gap-1 border-b border-[#ECE9E3] px-4 py-3.5 last:border-b-0">
+                  <span className="text-[13px] font-semibold text-[#5E5E5E]">
+                    {t('exam.result.taskNo', { n: item.position })} · {FORMAT_TITLES[item.format] ?? item.format}
+                  </span>
+                  <p className="m-0 text-[15px] leading-[1.45]">{item.explanation}</p>
+                </div>
+              ))}
+          </Card>
+        </section>
+      ) : null}
+
       {data.level === 3 && data.part_d != null && data.part_a != null ? (
         <Card className="grid grid-cols-2 gap-3 px-4 py-3.5">
           <div className="flex flex-col gap-0.5">

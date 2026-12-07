@@ -91,10 +91,11 @@ from .dto import (
     X3Result,
 )
 from . import messages as _messages  # noqa: F401 — D103: емтихан хабарламаларын каталогқа тіркейді
+from .messages import EXPLANATION_AFTER_EXAM, FEYNMAN_TOO_SHORT
 from . import mixed, practice, retrieval, tasks
 from . import topics as topic_search
 from .errors import ExaminerError, not_found, validation
-from .grading import AnswerInvalid, check_answer, check_hybrid_answer, extract_text_answer
+from .grading import AnswerInvalid, check_answer, check_hybrid_answer, extract_text_answer, feynman_too_short
 from .input_filter import check_code_filter, moderate_text
 from .analytics import class_profiles, class_rating
 from .review import (
@@ -105,7 +106,7 @@ from .review import (
     override_grade,
     recompute_session_result,
 )
-from .scoring import GradedItem, level_score, x3_eligible
+from .scoring import GradedItem, abandoned_level_score, level_score, x3_eligible
 from .selection import POOL_CODE, POOL_D_EXPLAIN, Candidate, Picker, level_availability, order_items
 from .shuffle import shuffle_content
 
@@ -157,6 +158,42 @@ from unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text
   as r(question_id, content, era, subtopic, period_label, explanation)
 on conflict (question_id, lang) do nothing
 """
+EXPLANATIONS_READY = """
+select e.item_id::text as item_id, e.text
+from examiner.explanations e
+join examiner.session_items i on i.item_id = e.item_id
+where i.session_id = $1::uuid and e.status = 'ready' and e.text is not null
+"""
+
+# D107: the modal textbook of a session's items. A subject-wide session used to keep the subject's first textbook
+# (grade 5) even when every item came from grades 6–7, so the teacher's per-textbook profile showed it under grade 5.
+MODAL_BOOK = """
+update examiner.sessions s set book = m.book
+from (
+  select split_part(q.topic_id, '#', 1) as book, count(*) as n
+  from examiner.session_items i
+  join examiner.questions q on q.question_id = i.question_id
+  where i.session_id = $1::uuid and i.tier <> 'X3' and position('#' in q.topic_id) > 0
+  group by 1
+  order by n desc, book
+  limit 1
+) m
+where s.session_id = $1::uuid and s.book is distinct from m.book
+"""
+
+# D107: a session closes with a result when it completed, or when it was abandoned after at least one answer.
+SCORED_STATUSES = "('completed', 'abandoned')"
+
+ABANDONED_ITEMS = """
+select i.tier::text as tier, q.format::text as format, i.block, g.s::int as s, g.grade_status,
+       exists (select 1 from examiner.answer_log a where a.item_id = i.item_id) as answered
+from examiner.session_items i
+join examiner.questions q on q.question_id = i.question_id
+left join examiner.effective_grades g on g.item_id = i.item_id
+where i.session_id = $1::uuid
+order by i.position
+"""
+
 DEFAULT_ON_DEMAND_DAILY = 5
 ON_DEMAND_LIMIT_TEXT = ("Бүгін жаңа тапсырма құру шегі бітті. Тапсырмасы дайын тақырыптарды тапсыра аласыз, "
                         "жаңа тақырыпты ертең бастаңыз.")
@@ -300,6 +337,13 @@ class ResolvedScope:
 
 def _loads(value: Any) -> Any:
     return json.loads(value) if isinstance(value, str) else value
+
+
+def explanation_visible(session: Any) -> bool:
+    """D107: деңгейлік емтихан — жиынтық бағалау. Сессия кезінде ашылған түсіндірме келесі тапсырманың жауабын ашып
+    қоюы мүмкін, сондықтан ол тек сессия жабылғанда (нәтиже бетінде) көрінеді. «Пән бойынша тест» (D97) — жаттығу:
+    түсіндірме бірден."""
+    return _is_mixed(session) or session["status"] in ("completed", "abandoned")
 
 
 def _is_mixed(session: Any) -> bool:
@@ -493,12 +537,12 @@ class ExaminerService:
                 raise not_found("Пән табылмады.")
             applicable = await self._applicability(conn, subject_id)
             rows = await conn.fetch(
-                """
+                f"""
                 select distinct on (s.level) s.level::int as level, r.p::float8 as p, r.mastered, r.is_final,
                        s.ended_at
                 from examiner.sessions s
                 join examiner.session_results r on r.session_id = s.session_id
-                where s.student_id = $1::uuid and s.subject_id = $2::uuid and s.status = 'completed'
+                where s.student_id = $1::uuid and s.subject_id = $2::uuid and s.status in {SCORED_STATUSES}
                 order by s.level, s.ended_at desc
                 """,
                 student_id, subject_id,
@@ -623,17 +667,19 @@ class ExaminerService:
         return LevelsResponse(scope=scope.dto(), levels=cards)
 
     async def _last_results(self, conn: Any, student_id: str, scope: ResolvedScope) -> dict[int, LevelResult]:
+        # D107: a subject-wide session's textbook is the modal one of its items, so the subject scope does not
+        # filter by the scope's first textbook.
         rows = await conn.fetch(
-            """
+            f"""
             select distinct on (s.level) s.level::int as level, r.p::float8 as p, r.mastered, r.is_final,
                    s.ended_at
             from examiner.sessions s
             join examiner.session_results r on r.session_id = s.session_id
-            where s.student_id = $1::uuid and s.scope_type::text = $2 and s.scope_id = $3 and s.book = $4
-              and s.status = 'completed'
+            where s.student_id = $1::uuid and s.scope_type::text = $2 and s.scope_id = $3
+              and ($4::text is null or s.book = $4) and s.status in {SCORED_STATUSES}
             order by s.level, s.ended_at desc
             """,
-            student_id, scope.type, scope.db_id, scope.book,
+            student_id, scope.type, scope.db_id, None if scope.type == "subject" else scope.book,
         )
         return {row["level"]: LevelResult(level=row["level"], p=row["p"], mastered=row["mastered"],
                                           is_final=row["is_final"], taken_at=row["ended_at"]) for row in rows}
@@ -763,6 +809,7 @@ class ExaminerService:
         )
         for row in rows:
             await self._release_leases(conn, row["session_id"])
+            await self._score_abandoned(conn, row["session_id"])
 
     @staticmethod
     async def _release_leases(conn: Any, session_id: Any) -> None:
@@ -1631,6 +1678,8 @@ class ExaminerService:
             """,
             student_id, ordered,
         )
+        if first_position == 1:
+            await conn.execute(MODAL_BOOK, session_id)   # D107: сессияның оқулығы — тапсырмаларының көпшілігінікі
 
     # ============================================================== күйді оқу
 
@@ -2070,7 +2119,8 @@ class ExaminerService:
                         item_id=item_id,
                         check="correct" if c else "incorrect",
                         late=is_late,
-                        explanation="pending" if explained else "none",
+                        # D107: түсіндірме дайындалады, бірақ деңгейлік емтиханда тек нәтиже бетінде көрінеді.
+                        explanation="pending" if explained and _is_mixed(session) else "none",
                         moderation=None,
                         session=await self._session(conn, student_id, session_id),
                     )
@@ -2097,6 +2147,8 @@ class ExaminerService:
                     eval_text = extract_text_answer(fmt, request.answer)
                 except AnswerInvalid as exc:
                     raise validation(str(exc)) from exc
+                if fmt == "feynman" and feynman_too_short(content, eval_text):
+                    raise validation(FEYNMAN_TOO_SHORT)   # D107: ЖИ шақырылмайды, оқушы толықтырады
 
             # Гибридте код сәйкессіздігі (c = 0) немесе түзету қажет емес (true_false_fix + is_true=True)
             if is_hybrid and (hybrid_c == 0 or eval_text is None):
@@ -2127,7 +2179,7 @@ class ExaminerService:
                         item_id=item_id,
                         check="correct" if s_val >= 3 else "incorrect",
                         late=False,
-                        explanation="pending" if explained else "none",
+                        explanation="pending" if explained and _is_mixed(session) else "none",
                         moderation=None,
                         session=await self._session(conn, student_id, session_id),
                     )
@@ -2294,7 +2346,9 @@ class ExaminerService:
 
     async def explanation(self, student_id: str, session_id: str, item_id: str) -> tuple[int, ExplanationResponse]:
         async with self._pool.acquire() as conn:
-            await self._session_row(conn, student_id, session_id)
+            session = await self._session_row(conn, student_id, session_id)
+            if not explanation_visible(session):
+                raise ExaminerError(403, "EXPLANATION_AFTER_EXAM", EXPLANATION_AFTER_EXAM)
             row = await conn.fetchrow(
                 """
                 select e.status, e.text
@@ -2680,6 +2734,35 @@ class ExaminerService:
             score.is_final, score.x3_status, score.x3_rating_valid,
         )
 
+    @staticmethod
+    async def _score_abandoned(conn: Any, session_id: str) -> None:
+        """D107: тасталған деңгейлік сессия, оқушы кемінде бір X1/X2 тапсырмасына жауап берсе, нәтижемен жабылады
+        (жауапсыз тапсырма — 0). Бірде-бір жауап жоқ сессия (дайындық үзілді, бірден шықты) есептелмейді."""
+        session = await conn.fetchrow(
+            "select level::int as level, composition from examiner.sessions where session_id = $1::uuid", session_id
+        )
+        if session is None or _is_mixed(session):
+            return
+        rows = await conn.fetch(ABANDONED_ITEMS, session_id)
+        if not any(row["answered"] for row in rows if row["tier"] != "X3"):
+            return
+        items = [
+            GradedItem(row["tier"], row["format"], row["block"], row["s"],
+                       is_final=not row["answered"] or row["grade_status"] == "final")
+            for row in rows
+        ]
+        score = abandoned_level_score(session["level"], items)
+        await conn.execute(
+            """
+            insert into examiner.session_results
+              (session_id, p, part_d, part_a, mastered, is_final, x3_status, x3_rating_valid)
+            values ($1::uuid, $2::numeric, $3::numeric, $4::numeric, $5, $6, $7, $8)
+            on conflict (session_id) do nothing
+            """,
+            session_id, score.p, score.part_d, score.part_a, score.mastered,
+            score.is_final, score.x3_status, score.x3_rating_valid,
+        )
+
     async def abandon(self, student_id: str, session_id: str, request: AbandonRequest) -> ExamSession:
         request_id = str(request.client_request_id)
         endpoint = f"POST /sessions/{session_id}/abandon"
@@ -2697,6 +2780,7 @@ class ExaminerService:
                 session_id,
             )
             await self._release_leases(conn, session_id)
+            await self._score_abandoned(conn, session_id)
             result = await self._session(conn, student_id, session_id)
             await self._remember(conn, student_id, request_id, endpoint, request_hash, result.model_dump(mode="json"))
             return result
@@ -2716,6 +2800,8 @@ class ExaminerService:
             )
             items = await self._items(conn, session_id)
             profiles = await self._profiles(conn, student_id, subject_id=session["subject_id"])
+            # D107: деңгейлік емтиханда қате жауаптың түсіндірмесі осы жерде (сессия кезінде емес) көрінеді.
+            explanations = {row["item_id"]: row["text"] for row in await conn.fetch(EXPLANATIONS_READY, session_id)}
         graded = [
             GradedItem(item["tier"], item["format"], item["block"], item["s"], is_final=bool(item["is_final"]))
             for item in items
@@ -2741,6 +2827,7 @@ class ExaminerService:
                     item["format"] in AI_FORMATS or (item["format"] in HYBRID_FORMATS and item["grade_source"] != "code")
                 ),
                 appealed=item["appealed_at"] is not None,
+                explanation=explanations.get(item["item_id"]),
             )
             for item in items
         ]
@@ -2800,14 +2887,14 @@ class ExaminerService:
         it was on. `book` in the DTO is the textbook of the most recent of those sessions; `grade` is the
         subject's lowest grade (kept for older clients, no screen shows it)."""
         rows = await conn.fetch(
-            """
+            f"""
             with latest as (
               select distinct on (s.subject_id, s.level)
                      s.subject_id, s.book, s.level::int as level, r.p::float8 as p, r.mastered, r.is_final,
                      s.ended_at as taken_at
               from examiner.sessions s
               join examiner.session_results r on r.session_id = s.session_id
-              where s.student_id = $1::uuid and s.status = 'completed'
+              where s.student_id = $1::uuid and s.status in {SCORED_STATUSES}
                 and ($2::text is null or s.subject_id = $2::uuid)
               order by s.subject_id, s.level, s.ended_at desc
             )

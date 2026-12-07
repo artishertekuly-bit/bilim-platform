@@ -701,7 +701,7 @@ class TutorService:
         plan = await self._plan(
             student_id=turn.student_id, tags=tags, gate=gate, info=info, candidates=candidates, graph=graph,
             now=now, prev_focus=prev_focus, recent_styles=recent_styles, unanswered=unanswered, text=text,
-            lengths=turn.lengths,
+            lengths=turn.lengths, prev_recall=_int(state.get("recall")),
         )
 
         # 3-қадам: контекст. 1-қадамның кілт сөздері — сүзгі емес, басымдық (D87).
@@ -990,6 +990,7 @@ class TutorService:
         unanswered: int,
         text: str,
         lengths: list[int],
+        prev_recall: int | None = None,
     ) -> TurnPlan:
         """2-қадам: маршрут пен контекст түйіндері. Граф пен күй GRAPH-тан келді; ағаш мұнда жазылмайды (§3.5)."""
         alias = {c.node_id: c.alias for c in candidates}
@@ -1074,10 +1075,13 @@ class TutorService:
         neighbors = [n for n in [*(c.node_id for c in candidates), *focal_prereqs, *deps] if n != focal]
         known_neighbor = any(n in st for n in neighbors)
 
+        last_seen = focal_state.last_interaction if focal_state is not None else None
         route = E.route(E.RouteInput(
             status=status, tags=tags, m_new=m_new, fail_streak=fail_streak,
             has_prerequisite=parent is not None, parent_m_eff=parent_m, bridge_available=bridge is not None,
             known_neighbor=known_neighbor, unanswered_questions=unanswered, recent_styles=recent_styles,
+            recall_pending=prev_recall is not None and prev_recall == focal,
+            recently_seen=last_seen is not None and now - last_seen < E.RECALL_MIN_GAP,
         ))
         # D105: тест сұрағы көшірілсе, тікелей жауап беретін сценарий жетелеуге (4) ауысады — модель тануын күтпейміз.
         test_item = E.is_test_item(text) and route.scenario in DIRECT_ANSWER_SCENARIOS
@@ -1136,10 +1140,13 @@ class TutorService:
             bridge=bridge if route.graph_action == "FORWARD" else None,
             tag_bridge=tags.bridge_node, paste_suspect=paste, update_focal=update_focal, test_item=test_item,
             nodes=nodes, chunk_entities=chunk_entities[:40], notes=notes,
-            next_state=self._next_state(next_focus, next_bridge, recent_styles, route.style, next_unanswered),
+            next_state=self._next_state(next_focus, next_bridge, recent_styles, route.style, next_unanswered,
+                                        recall=focal if route.scenario == "7" else None),
         )
 
     @staticmethod
     def _next_state(focus: int | None, bridge: int | None, styles: tuple[str, ...], style: str,
-                    unanswered: int) -> dict[str, Any]:
-        return {"focus": focus, "bridge": bridge, "styles": list(E.push_style(styles, style)), "unanswered": unanswered}
+                    unanswered: int, *, recall: int | None = None) -> dict[str, Any]:
+        """`recall` (D107): осы қадамда еске түсіру тірегі берілген түйін; келесі қадамда «білмеймін» — тікелей жауап."""
+        return {"focus": focus, "bridge": bridge, "styles": list(E.push_style(styles, style)), "unanswered": unanswered,
+                "recall": recall}

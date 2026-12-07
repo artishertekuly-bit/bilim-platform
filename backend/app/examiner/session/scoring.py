@@ -7,11 +7,16 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .composition import THRESHOLDS
 
 PASS_SCORE = 3  # «Қатесіз» шарты: s ≥ 3 (D13)
+# D107: 3-деңгейде бір D-тапсырмасының 1 балы P3-ті 8.75 пунктке жылжытатын (0.7 · 1/8). D блогында ЖИ бағалайтын
+# 2 тапсырма ғана, сондықтан салмақ теңестірілді: 1 балл енді P3-ті 6.9 пунктке жылжытады.
+P3_WEIGHT_D = 0.55
+P3_WEIGHT_A = 0.45
+ABANDONED_REASON = "Сессия аяқталмады: жауап берілмеген тапсырмалар 0 балмен есептелді."
 
 
 @dataclass(frozen=True)
@@ -68,7 +73,7 @@ def level_score(level: int, items: Sequence[GradedItem], *, x3_available: bool =
             raise ValueError("3-деңгейде A және D блоктарының екеуі де болуы керек")
         part_a = round(sum(item.s or 0 for item in a_items) / (4 * len(a_items)), 4)
         part_d = round(sum(item.s or 0 for item in d_items) / (4 * len(d_items)), 4)
-        p = round((0.7 * part_d + 0.3 * part_a) * 100.0, 2)
+        p = round((P3_WEIGHT_D * part_d + P3_WEIGHT_A * part_a) * 100.0, 2)
     else:
         p = round(score / maximum * 100, 2)
     threshold = THRESHOLDS[level]
@@ -106,3 +111,14 @@ def level_score(level: int, items: Sequence[GradedItem], *, x3_available: bool =
         is_final=all(item.is_final for item in items),
         x3_rating_valid=x3_rating_valid,
     )
+
+
+def abandoned_level_score(level: int, items: Sequence[GradedItem]) -> LevelScore:
+    """D107: тасталған сессияның балы. Бұрын тасталған сессия профильге мүлде кірмейтін: нашар басталған емтиханды
+    тастап, жақсысы шыққанша қайта бастауға болатын (тек соңғы аяқталғаны есептеледі).
+
+    Жауап берілмеген (не бағасы әлі жоқ) X1/X2 тапсырмасы `s = 0`; X3 есептелмейді (боссқа жетпеді). Шақырушы
+    `is_final`-ды береді: жауап берілмеген тапсырманың 0-і — ақырғы, бағасы күтілетіндікі — алдын ала."""
+    base = [replace(item, s=item.s if item.s is not None else 0) for item in items if item.tier != "X3"]
+    score = level_score(level, base, x3_available=False)
+    return replace(score, x3_status="not_eligible", x3_reason=ABANDONED_REASON, x3_rating_valid=True)

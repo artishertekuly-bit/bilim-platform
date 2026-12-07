@@ -135,17 +135,29 @@ class FactCheckTests(unittest.TestCase):
         true = next(s for s in statements if s["answer_key"]["truth"])
         self.assertEqual((true["claim"], true["answer_key"]["fix"]), ("A", None))
 
-    def test_truth_plan_is_balanced_and_mixed(self):
-        """2026-12-01: 5 раундтың 4-еуі шын шықты. Енді жартысы шын, жартысы жалған, қатарынан 2-ден көп емес."""
+    def test_truth_plan_is_independent_bernoulli(self):
+        """D107: «жартысы шын, қатарынан ≤ 2» жоспары болжамды еді (екі бірдей раундтан кейін үшіншісі белгілі).
+        Енді әр раунд тәуелсіз: үлесі ≈ 0.5, ал екі бірдей раундтан кейін келесісі де 50/50."""
         c = ctx(seed=3)
-        for rounds in range(fact_check.MIN_ROUNDS, fact_check.MAX_ROUNDS + 1):
-            for _ in range(300):
-                plan = fact_check.truth_plan(rounds, c.rng)
-                self.assertEqual(len(plan), rounds)
-                self.assertIn(sum(plan), {rounds // 2, (rounds + 1) // 2})
-                self.assertLessEqual(fact_check._longest_run(plan), fact_check.MAX_STREAK, plan)
-        firsts = [fact_check.truth_plan(8, c.rng)[0] for _ in range(400)]
-        self.assertTrue(0.35 < sum(firsts) / len(firsts) < 0.65)            # бірінші раунд та болжанбайды
+        plans = [fact_check.truth_plan(12, c.rng) for _ in range(2000)]
+        self.assertTrue(all(len(plan) == 12 for plan in plans))
+        flat = [value for plan in plans for value in plan]
+        self.assertTrue(0.47 < sum(flat) / len(flat) < 0.53)
+        after_two = [plan[i + 2] for plan in plans for i in range(10) if plan[i] == plan[i + 1]]
+        repeats = [plan[i + 2] == plan[i] for plan in plans for i in range(10) if plan[i] == plan[i + 1]]
+        self.assertTrue(len(after_two) > 1000)
+        self.assertTrue(0.45 < sum(repeats) / len(repeats) < 0.55)   # үшінші раунд болжанбайды
+        self.assertGreater(len({sum(plan) for plan in plans}), 5)   # шын саны тұрақты емес: санап табу мүмкін емес
+        self.assertFalse(hasattr(fact_check, "MAX_STREAK"))
+
+    def test_random_verdicts_do_not_pay(self):
+        """D107: қате шешім −WRONG_PENALTY. «Бәріне сенемін» стратегиясының күтілетін ұпайы 0."""
+        true_key = {"truth": True, "fix": None}
+        false_key = {"truth": False, "fix": "b", "native": False}
+        believe = [fact_check.score(true_key, {"choice": "true"})[0], fact_check.score(false_key, {"choice": "true"})[0]]
+        self.assertEqual(sum(believe) / 2, 0)
+        disbelieve_true = fact_check.score(true_key, {"choice": "false", "option": "a"})[0]
+        self.assertEqual(disbelieve_true, -fact_check.WRONG_PENALTY)
 
     def test_full_game_follows_the_plan_and_keeps_it_secret(self):
         state = run(fact_check.start(players(1), ["t1"], ["§1"], fact_check.settings({"rounds": 8}),
@@ -160,7 +172,6 @@ class FactCheckTests(unittest.TestCase):
             state = act(fact_check, state, "u0", {"type": "next"})
         self.assertEqual(state["phase"], "finished")
         self.assertEqual(truths, plan)
-        self.assertEqual(sum(truths), 4)
 
     def test_game_without_plan_still_plays(self):
         """Түзетуге дейін басталған бөлменің күйінде жоспар жоқ: раунд бұрынғыша кездейсоқ."""
@@ -191,7 +202,7 @@ class FactCheckTests(unittest.TestCase):
         out = run(fact_check.act(state, "u2", {"type": "verdict", "choice": "true"}, ctx()))
         last = out.state["last"]
         self.assertEqual(out.state["phase"], "reveal")
-        self.assertEqual([last["players"][s]["points"] for s in (0, 1, 2)], [100, 50, 0])
+        self.assertEqual([last["players"][s]["points"] for s in (0, 1, 2)], [100, 50, -fact_check.WRONG_PENALTY])
         self.assertTrue(last["explanation"].startswith("Дұрыс жауап"))
         self.assertEqual(fact_check.public_view(out.state)["last"]["truth"], False)   # раундтан кейін ашылады
         self.assertEqual({(e.user_id, e.correct) for e in out.log}, {("u0", True), ("u1", False), ("u2", False)})
@@ -201,7 +212,7 @@ class FactCheckTests(unittest.TestCase):
         state = act(fact_check, state, "u0", {"type": "verdict", "choice": "true"})
         some = state["statement"]["options"][0]["id"]
         state = act(fact_check, state, "u1", {"type": "verdict", "choice": "false", "option": some})
-        self.assertEqual([state["last"]["players"][s]["points"] for s in (0, 1)], [100, 0])
+        self.assertEqual([state["last"]["players"][s]["points"] for s in (0, 1)], [100, -fact_check.WRONG_PENALTY])
 
     def test_reveal_advances_on_next_or_timeout(self):
         state = self.start()
@@ -255,6 +266,19 @@ class EscapeRoomTests(unittest.TestCase):
         self.assertEqual((run_["stage"], run_["solved"], run_["penalty"]), (1, 0, escape_room.PENALTY_S))
         self.assertNotEqual(run_["challenge"]["qid"], first)
         self.assertEqual(escape_room.private_view(state, "u0")["feedback"], {"ok": False, "lock": 1, "penalty": 10})
+
+    def test_consecutive_errors_escalate_and_a_correct_answer_resets(self):
+        """D107: 10 → 20 → 40 → 40 с; дұрыс жауаптан кейін қайта 10 с."""
+        state = self.start()
+        fines = []
+        for _ in range(4):
+            state = self.step(state, "u0", {"type": "answer", "option": wrong(state["runs"]["u0"]["challenge"])})
+            fines.append(state["runs"]["u0"]["feedback"]["penalty"])
+        self.assertEqual(fines, [10, 20, 40, 40])
+        self.assertEqual(state["runs"]["u0"]["penalty"], 110)
+        state = self.step(state, "u0", {"type": "answer", "option": state["runs"]["u0"]["challenge"]["correct"]})
+        state = self.step(state, "u0", {"type": "answer", "option": wrong(state["runs"]["u0"]["challenge"])})
+        self.assertEqual(state["runs"]["u0"]["feedback"]["penalty"], 10)
 
     def test_solving_unlocks_one_char_and_next_stage(self):
         state = self.start()

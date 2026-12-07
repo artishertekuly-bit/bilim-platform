@@ -23,7 +23,7 @@ from .dto import (
     TeacherGradeDetail,
 )
 from .errors import ExaminerError, not_found, validation
-from .scoring import GradedItem, level_score
+from .scoring import GradedItem, abandoned_level_score, level_score
 
 
 def _loads(value: Any) -> Any:
@@ -88,12 +88,13 @@ async def recompute_session_result(conn: Any, session_id: str) -> tuple[float, b
         "select status, level::int as level from examiner.sessions where session_id = $1::uuid",
         session_id,
     )
-    if session is None or session["status"] != "completed":
+    if session is None or session["status"] not in ("completed", "abandoned"):
         return None
+    abandoned = session["status"] == "abandoned"   # D107: тасталған сессияның нәтижесі де түзетуден кейін жаңарады
     rows = await conn.fetch(
         """
         select i.tier::text as tier, q.format::text as format, i.block, g.s::int as s,
-               (g.grade_status = 'final') as is_final
+               (g.grade_status is null or g.grade_status = 'final') as is_final
         from examiner.session_items i
         join examiner.questions q on q.question_id = i.question_id
         left join examiner.effective_grades g on g.item_id = i.item_id
@@ -106,10 +107,13 @@ async def recompute_session_result(conn: Any, session_id: str) -> tuple[float, b
         GradedItem(row["tier"], row["format"], row["block"], row["s"], is_final=bool(row["is_final"]))
         for row in rows
     ]
-    if any(item.s is None for item in graded if item.tier != "X3"):
-        return None
-    has_x3 = any(item.tier == "X3" for item in graded)
-    score = level_score(session["level"], graded, x3_available=has_x3)
+    if abandoned:
+        score = abandoned_level_score(session["level"], graded)
+    else:
+        if any(item.s is None for item in graded if item.tier != "X3"):
+            return None
+        has_x3 = any(item.tier == "X3" for item in graded)
+        score = level_score(session["level"], graded, x3_available=has_x3)
     await conn.execute(
         """
         update examiner.session_results

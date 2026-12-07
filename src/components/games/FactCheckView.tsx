@@ -25,7 +25,7 @@ interface FactPublic {
   round: number;
   phase: 'question' | 'reveal' | 'finished';
   deadline: string | null;
-  points: { true: number; spot: number; bonus: number };
+  points: { true: number; spot: number; bonus: number; penalty?: number };
   players: PlayerRow[];
   statement: Statement | null;
   last: {
@@ -85,6 +85,7 @@ function VerdictCard({ statement, points, busy, onVerdict }: {
           </div>
           <p className="m-0 text-[13px] leading-[1.45] text-bl-ink2">
             {t('games.fc.rules', { right: points.true, spot: points.spot, bonus: points.bonus })}
+            {points.penalty ? ` ${t('games.fc.penaltyRule', { n: points.penalty })}` : ''}
           </p>
         </>
       ) : (
@@ -174,7 +175,13 @@ export default function FactCheckView({ view, act, busy }: GameViewProps) {
           <p className="m-0 text-sm leading-[1.45] text-bl-ink3">{pub.last.explanation}</p>
           {mine ? (
             <p role="status" className="m-0 text-[15px] font-semibold">
-              {mine.choice === null ? t('games.fc.timeout') : mine.points ? `${t('games.fc.plus', { n: mine.points })}${mine.fixed ? t('games.fc.fixed') : ''}` : t('games.fc.none')}
+              {mine.choice === null
+                ? t('games.fc.timeout')
+                : mine.points > 0
+                  ? `${t('games.fc.plus', { n: mine.points })}${mine.fixed ? t('games.fc.fixed') : ''}`
+                  : mine.points < 0
+                    ? t('games.fc.minus', { n: -mine.points })
+                    : t('games.fc.none')}
             </p>
           ) : null}
           {isPlayer && !priv.ready ? (

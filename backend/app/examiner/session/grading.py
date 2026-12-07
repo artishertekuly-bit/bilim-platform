@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import math
+import re
 from collections import Counter
 from collections.abc import Mapping
 from typing import Any
@@ -146,6 +147,20 @@ def check_hybrid_answer(
         c = int([str(x) for x in ranking] in accepted)
         return c, justification if c == 1 else None
     raise AnswerInvalid(f"«{fmt}» гибрид форматы емес")
+
+
+def word_count(text: str) -> int:
+    return len(re.findall(r"\w+", text or ""))
+
+
+def feynman_too_short(content: Mapping[str, Any], text: str) -> bool:
+    """D107: Фейнман жауабының `min_words` шегін ЖИ емес, код тексереді — шектен қысқа жауап бағалауға жіберілмейді
+    (токен жұмсалмайды), оқушы толықтырып қайта жібереді."""
+    try:
+        minimum = int(content.get("min_words") or 0)
+    except (TypeError, ValueError):
+        minimum = 0
+    return minimum > 0 and word_count(text) < minimum
 
 
 def extract_text_answer(fmt: str, answer: Any) -> str:

@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import StrEnum
 
 # ------------------------------------------------------------------ тұрақтылар (personarag §3)
@@ -94,6 +94,15 @@ DECAYED_EFF_MAX = 0.55
 R_UP_MIN = 0.70
 PARENT_STRONG = 0.70
 FEYNMAN_CAP = 0.65        # 3Ә: EXPOSED түйін бір жауаппен 0.65-тен аспайды
+# D107: жаңа (UNSEEN) түйін бір жауаппен 0.60-тан аспайды. Бұрын 0.45 + B_bloom(ANALYZE) = 0.75 — тег моделі
+# бір сенімді пікірді ANALYZE деп белгілесе, түйін бірден MASTERED болатын.
+UNSEEN_CAP = 0.60
+# D107: R_i тек аралықпен қайталауда өседі. Бір сессиядағы қатарынан дұрыс жауаптар ұмыту жылдамдығын баяулатпайды.
+# Алдыңғы сәтті қайталаудың уақыты сақталмайды: түйінмен соңғы әрекет (`last_interaction`) — консервативті орнына.
+REVIEW_SPACING = timedelta(hours=20)
+# D107: EXPOSED түйінді қайта сұрағанда алдымен еске түсіру тірегі беріледі, бірақ түйінмен соңғы әрекеттен кемінде
+# осынша уақыт өткенде ғана: жаңа ғана түсіндірілген тақырыпты «есіңе түсір» деу — жаттығу емес, кедергі.
+RECALL_MIN_GAP = timedelta(hours=1)
 CAP_DIRECT = 3            # жауапсыз қалған сұрақтар: 3-тен бастап тек тікелей жауап (1-сценарий)
 SECONDS_PER_DAY = 86_400.0
 
@@ -257,7 +266,8 @@ def update_node(
     else:
         m_new = m_eff
 
-    if delta > 0 and m_new >= R_UP_MIN:
+    spaced = state.last_interaction is None or now - state.last_interaction >= REVIEW_SPACING
+    if delta > 0 and m_new >= R_UP_MIN and spaced:
         review = state.review_count + 1
     elif delta < 0:
         review = max(1, state.review_count - 1)
@@ -300,7 +310,7 @@ def _open_row(tags: Tags, *, now: datetime, weight: float) -> NodeState | None:
     if tags.evidence_mode == "ACTIVE_CLAIM" and gamma > 0:
         base = M_BASE_DEEP_NEW if bloom_index(tags.bloom_level) >= bloom_index("ANALYZE") else 0.0
         delta = weight * gamma * B_BLOOM.get(tags.bloom_level, B_BLOOM["REMEMBER"])
-        m_new = min(1.0, max(exposure, base + delta))
+        m_new = min(UNSEEN_CAP, max(exposure, base + delta))
         return NodeState(
             mastery=round(m_new, 4),
             bloom_level=tags.bloom_level,
@@ -348,6 +358,8 @@ class RouteInput:
     known_neighbor: bool = True         # оқушы бұрын көрген (ағашта жолы бар) көрші/үміткер түйін бар ма
     unanswered_questions: int = 0
     recent_styles: tuple[str, ...] = ()
+    recall_pending: bool = False        # D107: алдыңғы қадамда осы түйінге еске түсіру тірегі (7) берілді
+    recently_seen: bool = False         # D107: түйінмен соңғы әрекет RECALL_MIN_GAP ішінде (сол әңгіме)
 
 
 @dataclass(frozen=True)
@@ -369,6 +381,11 @@ def choose_scenario(inp: RouteInput) -> str:
             return "6B"
         return "6A" if inp.parent_m_eff < PARENT_STRONG else "6B"
 
+    if (inp.recall_pending and tags.evidence_mode != "ACTIVE_CLAIM"
+            and status not in (Status.UNSEEN, Status.MASTERED)):
+        # D107: еске түсіру тірегінен кейін екінші рет «білмеймін» не қайта сұрау — енді тікелей түсіндіру.
+        return "3A"
+
     if status is Status.UNSEEN:
         if inp.m_new is not None:  # дұрыс ACTIVE_CLAIM: маршрут M_new бойынша қайта таңдалады (§5.1)
             return choose_scenario(replace(inp, status=mastery_band(inp.m_new), m_new=None))
@@ -386,6 +403,10 @@ def choose_scenario(inp: RouteInput) -> str:
         return "5" if inp.fail_streak >= 2 and inp.has_prerequisite else "4"
 
     if status is Status.MASTERED:
+        if tags.intent == "FACT_LOOKUP" and tags.evidence_mode != "ACTIVE_CLAIM":
+            # D107: меңгерілген тақырыптың нақты дерегін (күн, есім) сұрау — қысқа жауап және бір саты жоғары сұрақ.
+            # Бұрын 8-сценарий («жауапты мүлде берме») оқушы білмейтін деректі де бермейтін.
+            return "11"
         shallow = tags.arg_depth == "ECHO" or (
             bloom_index(tags.bloom_level) <= bloom_index("UNDERSTAND") and tags.evidence_mode != "ACTIVE_CLAIM"
         )
@@ -394,7 +415,11 @@ def choose_scenario(inp: RouteInput) -> str:
         return "9" if inp.bridge_available else "10"
 
     if status is Status.EXPOSED:
-        return "3A" if tags.evidence_mode in ("PASSIVE_ASK", "BROAD") else "3B"
+        if tags.evidence_mode in ("PASSIVE_ASK", "BROAD"):
+            # D107: бұрын түсіндірілген тақырыпты қайта сұрау — алдымен еске түсіру тірегі (7, retrieval practice).
+            # Сол әңгімеде жаңа ғана танысқан түйінде еске түсіретін аралық жоқ: тікелей жауап (3A).
+            return "3A" if inp.recently_seen else "7"
+        return "3B"
 
     return "11"
 

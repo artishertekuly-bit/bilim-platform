@@ -59,14 +59,15 @@ class CompositionTests(unittest.TestCase):
         self.assertEqual(sum(1 for s in l3.slots if s.block == "A"), 8)
         self.assertEqual(sum(1 for s in l3.slots if s.block == "D"), 2)
         l4 = build_composition(4, {})
-        self.assertEqual(l4.formats, {"case_study": 2, "priority": 3})
-        self.assertEqual(l4.n, 5)
+        # D107: bagalau §2.3 — кейс 1 + басымдық 2 (ЖИ бағалайтын тапсырма сессияда 2–3).
+        self.assertEqual(l4.formats, {"case_study": 1, "priority": 2})
+        self.assertEqual(l4.n, 3)
         with self.assertRaises(ValueError):
             build_composition(5, {})
 
-    def test_level_cards_show_15_10_10_5_tasks(self) -> None:
+    def test_level_cards_show_15_10_10_3_tasks(self) -> None:
         cards = {level: build_composition(level, {}) for level in (1, 2, 3, 4)}
-        self.assertEqual({level: c.n for level, c in cards.items()}, {1: 15, 2: 10, 3: 10, 4: 5})
+        self.assertEqual({level: c.n for level, c in cards.items()}, {1: 15, 2: 10, 3: 10, 4: 3})
         self.assertEqual({level: c.minutes for level, c in cards.items()}, {1: 15, 2: 15, 3: 16, 4: 25})
 
     def test_x1_share(self) -> None:
@@ -216,12 +217,15 @@ class ScoringTests(unittest.TestCase):
             GradedItem("X1", "socratic", "D", 4, is_final=False),
             GradedItem("X2", "feynman", "D", 3, is_final=True),
         ]
-        # A = (8 + 8) / 24 = 0.6667; D = (4 + 3) / 8 = 0.875; P3 = (0.7 * 0.875 + 0.3 * 0.6667) * 100 = 81.25
+        # A = (8 + 8) / 24 = 0.6667; D = (4 + 3) / 8 = 0.875; D107: P3 = (0.55 * 0.875 + 0.45 * 0.6667) * 100 = 78.12
         score = level_score(3, items)
         self.assertAlmostEqual(score.part_a or 0.0, 0.6667, places=4)
         self.assertAlmostEqual(score.part_d or 0.0, 0.875, places=4)
-        self.assertAlmostEqual(score.p, 81.25, places=1)
+        self.assertAlmostEqual(score.p, 78.12, places=1)
         self.assertFalse(score.is_final)
+        # D107: D блогындағы бір балдың әсері 8.75-тен 6.875 пунктке түсті.
+        one_less = level_score(3, items[:-1] + [GradedItem("X2", "feynman", "D", 2, is_final=True)])
+        self.assertAlmostEqual(score.p - one_less.p, 6.875, places=1)
 
         # D37: X3 бар, бірақ мұғалім бағаны 2-ге түсірді → x3_rating_valid = False
         overridden = [GradedItem("X1", "socratic", "D", 2), GradedItem("X2", "feynman", "D", 4)] + [

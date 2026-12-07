@@ -41,6 +41,14 @@ MIN_PLAYERS, MAX_PLAYERS = 1, 6
 SOLO_PLAYERS = 1
 LOCKS = 5
 PENALTY_S = 10
+# D107: қатарынан қате өскен сайын айыппұл да өседі (10 → 20 → 40 с), дұрыс жауаптан кейін қайта 10 с. Тұрақты
+# +10 с кезінде нұсқаларды тез басып көру ойланудан тиімдірек болатын.
+PENALTY_STEPS = (10, 20, 40)
+
+
+def penalty_for(misses: int) -> int:
+    """`misses` — осыған дейінгі қатарынан қате саны."""
+    return PENALTY_STEPS[min(max(misses, 0), len(PENALTY_STEPS) - 1)]
 DEFAULT_MINUTES, MIN_MINUTES, MAX_MINUTES = 10, 5, 15
 STAGE_DIFFICULTY = (1, 1, 2, 2, 3)
 LOCK_NAMES = ("Кіреберіс", "Кітапхана", "Зертхана", "Сервер бөлмесі", "Шығыс есік")
@@ -65,7 +73,8 @@ async def start(players: Sequence[PlayerInfo], topics: Sequence[str], labels: Se
         "phase": "playing",
         "started_at": iso(ctx.now),
         "deadline": later(ctx.now, options["minutes"] * 60),
-        "runs": {p.user_id: {"stage": 1, "solved": 0, "penalty": 0, "attempts": 0, "used": [], "challenge": None,
+        "runs": {p.user_id: {"stage": 1, "solved": 0, "penalty": 0, "misses": 0, "attempts": 0, "used": [],
+                             "challenge": None,
                              "secret": "".join(ctx.rng.choice(CODE_ALPHABET) for _ in range(LOCKS)),
                              "escaped_at": None, "time_s": None, "feedback": None} for p in players},
     }
@@ -130,6 +139,7 @@ async def act(state: dict[str, Any], user_id: str, action: dict[str, Any], ctx: 
         run["attempts"] += 1
         if correct:
             run["solved"] += 1
+            run["misses"] = 0
             run["feedback"] = {"ok": True, "lock": run["solved"], "char": run["secret"][run["solved"] - 1]}
             if run["solved"] < LOCKS:
                 run["stage"] += 1
@@ -137,8 +147,10 @@ async def act(state: dict[str, Any], user_id: str, action: dict[str, Any], ctx: 
             else:
                 run["challenge"] = None
         else:
-            run["penalty"] += PENALTY_S
-            run["feedback"] = {"ok": False, "lock": run["stage"], "penalty": PENALTY_S}
+            fine = penalty_for(run.get("misses", 0))
+            run["misses"] = run.get("misses", 0) + 1
+            run["penalty"] += fine
+            run["feedback"] = {"ok": False, "lock": run["stage"], "penalty": fine}
             log += await _new_challenge(state, user_id, ctx)   # қате — жаңа сұрақ: нұсқаларды теріп ашу болмайды
         return Outcome(state, log=log)
     if kind == "code":
@@ -146,8 +158,10 @@ async def act(state: dict[str, Any], user_id: str, action: dict[str, Any], ctx: 
             raise GameRuleError("LOCKED", "Алдымен бес құлыптың бәрін ашыңыз.")
         code = "".join(str(action.get("code") or "").split()).upper()
         if code != run["secret"]:
-            run["penalty"] += PENALTY_S
-            run["feedback"] = {"ok": False, "code": True, "penalty": PENALTY_S}
+            fine = penalty_for(run.get("misses", 0))
+            run["misses"] = run.get("misses", 0) + 1
+            run["penalty"] += fine
+            run["feedback"] = {"ok": False, "code": True, "penalty": fine}
             return Outcome(state)
         run["escaped_at"] = iso(ctx.now)
         run["time_s"] = _elapsed(state, ctx.now) + run["penalty"]

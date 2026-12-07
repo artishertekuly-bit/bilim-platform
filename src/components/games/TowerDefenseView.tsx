@@ -230,7 +230,11 @@ export default function TowerDefenseView({ view, act, busy }: GameViewProps) {
 
       {isPlayer && priv.feedback && priv.status === 'prep' && !playing ? (
         <p role="status" className={cn('m-0 rounded-[14px] px-3.5 py-3 text-[15px] font-semibold', priv.feedback.ok ? 'bg-bl-okbg text-[#14532D]' : 'bg-bl-badbg text-bl-badtext')}>
-          {priv.feedback.ok ? t('games.td.correct', { n: priv.feedback.coins }) : t('games.td.wrong')}
+          {priv.feedback.ok
+            ? t('games.td.correct', { n: priv.feedback.coins })
+            : priv.feedback.coins < 0
+              ? t('games.td.wrongLoss', { n: -priv.feedback.coins })
+              : t('games.td.wrong')}
         </p>
       ) : null}
 

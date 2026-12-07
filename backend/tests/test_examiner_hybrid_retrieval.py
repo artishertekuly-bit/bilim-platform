@@ -334,7 +334,7 @@ class RecordingTxConn:
 
 
 class ExplanationReuseTests(unittest.IsolatedAsyncioTestCase):
-    async def answer_wrong(self, bank_text: str | None):
+    async def answer_wrong(self, bank_text: str | None, composition: dict | None = None):
         conn = RecordingTxConn()
 
         class Pool:
@@ -348,7 +348,8 @@ class ExplanationReuseTests(unittest.IsolatedAsyncioTestCase):
                     ecd_evidence={"code_check_target": {"correct_option_id": "a"}}, rubric_0_4=None,
                     socratic_checkpoints=None, reference_context={"text": "x"}, explanation=bank_text)
         svc._replay = mock.AsyncMock(return_value=None)  # type: ignore[method-assign]
-        svc._session_row = mock.AsyncMock(return_value={"status": "active", "composition": {}})  # type: ignore
+        svc._session_row = mock.AsyncMock(  # type: ignore[method-assign]
+            return_value={"status": "active", "composition": composition or {}})
         svc._fetch_open_current_item = mock.AsyncMock(return_value=item)  # type: ignore[method-assign]
         svc._advance = mock.AsyncMock()  # type: ignore[method-assign]
         svc._session = mock.AsyncMock(return_value=ExamSession.model_construct())  # type: ignore[method-assign]
@@ -363,7 +364,8 @@ class ExplanationReuseTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_stored_explanation_is_returned_without_llm(self) -> None:
         result, conn, llm, spawned = await self.answer_wrong("  Абылай хан 1711 жылы туған.  ")
-        self.assertEqual((result.check, result.explanation), ("incorrect", "pending"))  # client reads it once
+        # D107: деңгейлік емтиханда түсіндірме сақталады, бірақ клиент оны тек нәтиже бетінде көреді.
+        self.assertEqual((result.check, result.explanation), ("incorrect", "none"))
         llm.assert_not_called()
         self.assertEqual(spawned, [])
         [(sql, args)] = [e for e in conn.executed if "examiner.explanations" in e[0]]
@@ -372,11 +374,15 @@ class ExplanationReuseTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_without_stored_explanation_the_llm_is_queued(self) -> None:
         result, conn, llm, spawned = await self.answer_wrong(None)
-        self.assertEqual(result.explanation, "pending")
+        self.assertEqual(result.explanation, "none")   # D107: дайындалады, бірақ сессия кезінде көрсетілмейді
         llm.assert_called_once()
         self.assertEqual(len(spawned), 1)
         [(sql, _)] = [e for e in conn.executed if "examiner.explanations" in e[0]]
         self.assertIn("'pending'", sql)
+
+    async def test_mixed_practice_shows_the_explanation_at_once(self) -> None:
+        result, _, _, _ = await self.answer_wrong(None, composition={"mode": "mixed"})
+        self.assertEqual(result.explanation, "pending")   # D97: жаттығу — түсіндірме бірден
 
 
 if __name__ == "__main__":

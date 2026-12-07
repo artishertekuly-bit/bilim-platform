@@ -282,6 +282,7 @@ class ResultItemSummary(BaseModel):
     grade_status: Literal["pending", "provisional", "final"]
     appealable: bool
     appealed: bool
+    explanation: str | None = None   # D107: қате жауаптың дайын түсіндірмесі (сессия жабылғаннан кейін)
 
 
 class SessionResult(BaseModel):

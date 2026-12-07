@@ -123,7 +123,18 @@ class TowerDefenseTests(unittest.TestCase):
         state = act(td, state, "u0", {"type": "answer", "option": wrong(state["runs"]["u0"]["challenge"])})
         run_ = state["runs"]["u0"]
         self.assertEqual((run_["streak"], run_["answered"], run_["challenge"]), (0, td.QUIZ_PER_WAVE, None))
+        # D107: қате жауап тиын алады.
+        self.assertEqual(run_["coins"], td.START_COINS + 2 * td.COIN_CORRECT + td.COIN_STREAK - td.COIN_WRONG)
+        self.assertEqual(run_["feedback"]["coins"], -td.COIN_WRONG)
         rule(self, "NO_QUESTION", td, state, "u0", {"type": "answer", "option": "a"})   # толқынға 3 сұрақ қана
+
+    def test_random_guessing_has_no_positive_expected_value(self):
+        """D107: 4 нұсқалы тестте кездейсоқ жауаптың күтілетін тиыны ≤ 0; тиын 0-ден төмен түспейді."""
+        self.assertLessEqual(0.25 * td.COIN_CORRECT - 0.75 * td.COIN_WRONG, 0)
+        state = self.start()
+        state["runs"]["u0"]["coins"] = 5
+        state = act(td, state, "u0", {"type": "answer", "option": wrong(state["runs"]["u0"]["challenge"])})
+        self.assertEqual((state["runs"]["u0"]["coins"], state["runs"]["u0"]["feedback"]["coins"]), (0, -5))
 
     def test_tower_anti_cheat(self):
         state = self.start()

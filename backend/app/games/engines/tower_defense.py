@@ -43,6 +43,9 @@ DEFAULT_WAVES, WAVE_CHOICES = 5, (5, 6)
 BASE_HP = 100
 START_COINS = 100
 COIN_CORRECT, COIN_STREAK = 50, 20
+# D107: қате жауап тиын алады. 4 нұсқалы тестте кездейсоқ жауаптың күтілетін пайдасы
+# 0.25·50 − 0.75·20 = −2.5 ≤ 0 (бұрын қате тегін еді, кездейсоқ басу +12.5 тиын беретін).
+COIN_WRONG = 20
 QUIZ_PER_WAVE = 3
 PREP_S = 90
 SCORE_CORRECT = 10
@@ -279,6 +282,8 @@ async def act(state: dict[str, Any], user_id: str, action: dict[str, Any], ctx: 
             run["score"] += SCORE_CORRECT
         else:
             run["streak"] = 0
+            gained = -min(run["coins"], COIN_WRONG)
+            run["coins"] += gained
         run["feedback"] = {"ok": correct, "coins": gained, **reveal(challenge)}
         run["challenge"] = None
         if run["answered"] < QUIZ_PER_WAVE:

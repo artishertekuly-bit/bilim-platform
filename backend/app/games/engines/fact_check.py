@@ -9,9 +9,10 @@
   mcq            — кез келген колоданың тесті, $0: раундтардың жартысында сұрақ дұрыс жауабымен (шын тұжырым),
                    қалғанында сенімді алдағышпен (жалған) беріледі. Шындық пен түзету тек серверде.
 
-Шын мен жалғанның реті ойын басында бір рет жоспарланады (`truth_plan`): жартысы шын, жартысы жалған (тақ санда
-артығы кездейсоқ), араласқан, қатарынан бірдей түрі `MAX_STREAK`-тен аспайды. Бұрын әр раунд жеке «тиын лақтыру»
-болатын: 5 раундтың 4–5-еуі шын болып шығуы жиі еді (2026-12-01, оқушы «бәрі дұрыс» деп байқады).
+Шын мен жалған әр раундта тәуелсіз (`truth_plan`, Бернулли p = 0.5, D107). 2026-12-01-де «жартысы шын, жартысы
+жалған, қатарынан ≤ 2» жоспары енгізілген еді, бірақ ол болжамды болды: екі бірдей раундтан кейін үшіншісі міндетті
+түрде басқа, ал соңғы раундтарды санап табуға болатын. Қате шешім — `WRONG_PENALTY` айыппұл (D107): кездейсоқ
+таңдаудың күтілетін ұпайы ≤ 0, «бәріне сенемін» стратегиясы — дәл 0.
 """
 
 from __future__ import annotations
@@ -49,9 +50,10 @@ REVEAL_S = 6
 TRUE_POINTS = 100
 SPOT_POINTS = 50
 FIX_BONUS = 50
+# D107: қате шешім (жалғанға сену, шынға сенбеу). 50/50 кездейсоқ таңдаудың күтілетін ұпайы:
+# 0.25·100 + 0.25·(50 + 50/4) − 0.5·100 ≈ −9 ≤ 0; «бәріне сенемін» — 0.5·100 − 0.5·100 = 0.
+WRONG_PENALTY = 100
 TRUE_SHARE = 0.5
-MAX_STREAK = 2      # қатарынан бірдей шындық (шын-шын не жалған-жалған) ең көбі екі рет
-PLAN_TRIES = 200    # араластыру әрекеттері: 12 раундта бір әрекеттің сәтті болу ықтималдығы ~22%
 MAX_FIXES = 4
 
 
@@ -67,27 +69,9 @@ def difficulty_for(round_no: int, rounds: int) -> int:
     return 1 if share <= 1 / 3 else (2 if share <= 2 / 3 else 3)
 
 
-def _longest_run(plan: Sequence[bool]) -> int:
-    longest = current = 0
-    previous: bool | None = None
-    for value in plan:
-        current = current + 1 if value == previous else 1
-        previous = value
-        longest = max(longest, current)
-    return longest
-
-
 def truth_plan(rounds: int, rng: Any) -> list[bool]:
-    """Раундтардың шындық жоспары: `TRUE_SHARE` үлесі шын (бөлшегі кездейсоқ дөңгелектенеді), қалғаны жалған,
-    араластырылған. Қатарынан бірдей түрі `MAX_STREAK`-тен аспайтын реті ізделеді (мүмкін болмаса — соңғы реті)."""
-    exact = rounds * TRUE_SHARE
-    trues = int(exact) + (1 if rng.random() < exact - int(exact) else 0)
-    plan = [True] * trues + [False] * (rounds - trues)
-    for _ in range(PLAN_TRIES):
-        rng.shuffle(plan)
-        if _longest_run(plan) <= MAX_STREAK:
-            break
-    return plan
+    """D107: әр раундтың шындығы тәуелсіз (Бернулли, `TRUE_SHARE`). Алдыңғы раундтардан келесісін болжау мүмкін емес."""
+    return [rng.random() < TRUE_SHARE for _ in range(rounds)]
 
 
 def planned_truth(state: dict[str, Any]) -> bool | None:
@@ -146,27 +130,15 @@ def make_statement(question: Question, ctx: Ctx, to: Sequence[str], truth: bool 
     }
 
 
-def follow_plan(state: dict[str, Any], truth: bool) -> None:
-    """Тапсырманың өз шындығы жоспардан басқа болса (банктің «дұрыс/бұрыс» тапсырмасы), жоспардың алдағы
-    раундтарының бірімен орын ауыстырады: жалпы теңгерім сақталады."""
-    plan = (state.get("secret") or {}).get("truths")
-    index = state["round"] - 1
-    if not plan or not 0 <= index < len(plan) or plan[index] == truth:
-        return
-    later_index = next((j for j in range(index + 1, len(plan)) if plan[j] == truth), None)
-    if later_index is not None:
-        plan[index], plan[later_index] = plan[later_index], plan[index]
-
-
 def score(key: dict[str, Any], answer: dict[str, Any] | None) -> tuple[int, bool | None, bool]:
-    """(ұпай, шешім дұрыс па, түзетілді ме). Жауап жоқ — (0, None, False)."""
+    """(ұпай, шешім дұрыс па, түзетілді ме). Жауап жоқ — (0, None, False); қате шешім — −WRONG_PENALTY (D107)."""
     if answer is None:
         return 0, None, False
     if key["truth"]:
         ok = answer["choice"] == "true"
-        return (TRUE_POINTS if ok else 0), ok, False
+        return (TRUE_POINTS if ok else -WRONG_PENALTY), ok, False
     if answer["choice"] != "false":
-        return 0, False, False
+        return -WRONG_PENALTY, False, False
     if key.get("native"):     # D104: түзету нұсқасы жоқ — қатені аңғару толық ұпай
         return SPOT_POINTS + FIX_BONUS, True, True
     fixed = answer.get("option") == key["fix"]
@@ -217,7 +189,6 @@ async def _next_round(state: dict[str, Any], ctx: Ctx, log: list[AnswerLog]) -> 
     question = await take_question(ctx, state, topic_ids=state["topics"],
                                    difficulty=difficulty_for(state["round"], state["rounds"]), viewers=alive)
     state["statement"] = make_statement(question, ctx, alive, truth=planned_truth(state))
-    follow_plan(state, state["statement"]["answer_key"]["truth"])
     state["ready"] = []
     state["phase"] = "question"
     state["deadline"] = state["statement"]["deadline"]
@@ -338,7 +309,7 @@ def public_view(state: dict[str, Any]) -> dict[str, Any]:
         "round": state["round"],
         "phase": state["phase"],
         "deadline": state["deadline"],
-        "points": {"true": TRUE_POINTS, "spot": SPOT_POINTS, "bonus": FIX_BONUS},
+        "points": {"true": TRUE_POINTS, "spot": SPOT_POINTS, "bonus": FIX_BONUS, "penalty": WRONG_PENALTY},
         "players": [{"id": p["id"], "seat": p["seat"], "name": p["name"], "left": p["left"],
                      "score": state["stats"][p["id"]]["score"],
                      "answered": bool(statement and p["id"] in statement["answers"])}

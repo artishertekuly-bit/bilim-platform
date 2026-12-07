@@ -154,8 +154,8 @@ class EngineTests(unittest.TestCase):
         state = run(fact_check.start(players(1), ["t1"], ["§1"], fact_check.settings({"rounds": 6}), c)).state
         statement = fact_check.public_view(state)["statement"]
         self.assertEqual((statement["claim"], statement["options"]), ("Абылай 1811 жылы туған.", []))
-        self.assertFalse(state["secret"]["truths"][0])                     # жоспар тапсырманың шындығына ауысты
-        self.assertEqual(sum(state["secret"]["truths"]), 3)                # теңгерім сақталды
+        # D107: банктің тапсырмасы өз шындығымен (жалған) ойналады; жоспар тәуелсіз, теңгерімге қарай ауыспайды.
+        self.assertFalse(state["statement"]["answer_key"]["truth"])
         out = run(fact_check.act(state, "u0", {"type": "verdict", "choice": "false"}, c))
         last = out.state["last"]
         self.assertEqual((last["players"][0]["points"], last["truth"], last["fix_text"]), (100, False, "1711 жылы"))

@@ -59,9 +59,25 @@ class UpdateTests(unittest.TestCase):
         new = E.update_node(state(0.5), tags, now=NOW)
         assert new is not None
         self.assertAlmostEqual(new.mastery, 0.8)
-        self.assertEqual(new.review_count, 2)  # ΔM > 0 және M ≥ 0.70
+        # D107: сол сессиядағы қатарынан дұрыс жауап R_i-ді өсірмейді (алдыңғы әрекет 0 сағат бұрын).
+        self.assertEqual(new.review_count, 1)
         self.assertEqual(new.bloom_level, "ANALYZE")
         self.assertEqual(new.fail_streak, 0)
+
+    def test_review_count_grows_only_after_20_hours(self) -> None:
+        tags = Tags(evidence_mode="ACTIVE_CLAIM", arg_depth="FULL", bloom_level="ANALYZE")
+        for hours, expected in ((1, 1), (19.9, 1), (20, 2), (48, 2)):
+            before = state(0.9, bloom_level="EVALUATE", last_interaction=NOW - timedelta(hours=hours))
+            new = E.update_node(before, tags, now=NOW)
+            assert new is not None
+            self.assertEqual(new.review_count, expected, hours)
+        # Бір сессиядағы бес дұрыс жауап ұмыту жылдамдығын баяулатпайды.
+        current, clock = state(0.5), NOW
+        for _ in range(5):
+            clock += timedelta(minutes=2)
+            current = E.update_node(current, tags, now=clock)
+            assert current is not None
+        self.assertEqual(current.review_count, 1)
 
     def test_echo_gamma(self) -> None:
         tags = Tags(evidence_mode="ACTIVE_CLAIM", arg_depth="ECHO", bloom_level="UNDERSTAND")
@@ -129,7 +145,13 @@ class ExposureTests(unittest.TestCase):
         tags = Tags(intent="ANSWER", evidence_mode="ACTIVE_CLAIM", arg_depth="FULL", bloom_level="ANALYZE")
         new = E.update_node(None, tags, now=NOW)
         assert new is not None
-        self.assertAlmostEqual(new.mastery, 0.45 + 0.30)
+        # D107: 0.45 + 0.30 = 0.75 (MASTERED) болатын; жаңа түйін бір жауаппен UNSEEN_CAP-тан аспайды.
+        self.assertAlmostEqual(new.mastery, E.UNSEEN_CAP)
+        self.assertLess(new.mastery, E.MASTERED_MIN)
+        self.assertEqual(new.review_count, 1)
+        top = E.update_node(None, replace(tags, bloom_level="CREATE"), now=NOW)
+        assert top is not None
+        self.assertEqual(E.mastery_band(top.mastery), Status.DEVELOPING)
         shallow = E.update_node(None, replace(tags, bloom_level="UNDERSTAND"), now=NOW)
         assert shallow is not None
         self.assertAlmostEqual(shallow.mastery, 0.20)
@@ -190,15 +212,31 @@ class RouteTests(unittest.TestCase):
 
     def test_mastered(self) -> None:
         self.assertEqual(self.r(Status.MASTERED, tags=Tags(arg_depth="ECHO", evidence_mode="ACTIVE_CLAIM")), "8")
-        self.assertEqual(self.r(Status.MASTERED, tags=Tags(bloom_level="REMEMBER")), "8")
+        self.assertEqual(self.r(Status.MASTERED, tags=Tags(intent="TOPIC_EXPLORE", bloom_level="REMEMBER")), "8")
+        # D107: меңгерілген тақырыптың нақты дерегін сұрау — 11 (қысқа жауап), 8 емес (жауап бермеу).
+        self.assertEqual(self.r(Status.MASTERED, tags=Tags(intent="FACT_LOOKUP", evidence_mode="PASSIVE_ASK")), "11")
         deep = Tags(bloom_level="ANALYZE", evidence_mode="ACTIVE_CLAIM", arg_depth="FULL")
         self.assertEqual(self.r(Status.MASTERED, tags=deep, bridge_available=True), "9")
         self.assertEqual(self.r(Status.MASTERED, tags=deep, bridge_available=False), "10")
 
     def test_exposed_and_developing(self) -> None:
-        self.assertEqual(self.r(Status.EXPOSED, tags=Tags(evidence_mode="PASSIVE_ASK")), "3A")
+        # D107: бұрын түсіндірілген тақырыпты қайта сұрау — алдымен еске түсіру тірегі (7).
+        self.assertEqual(self.r(Status.EXPOSED, tags=Tags(evidence_mode="PASSIVE_ASK")), "7")
+        self.assertEqual(self.r(Status.EXPOSED, tags=Tags(evidence_mode="BROAD")), "7")
+        # Сол әңгімеде жаңа ғана танысқан түйін — тікелей жауап.
+        self.assertEqual(self.r(Status.EXPOSED, tags=Tags(evidence_mode="PASSIVE_ASK"), recently_seen=True), "3A")
         self.assertEqual(self.r(Status.EXPOSED, tags=Tags(evidence_mode="ACTIVE_CLAIM")), "3B")
         self.assertEqual(self.r(Status.DEVELOPING), "11")
+
+    def test_second_stuck_signal_after_recall_gets_direct_answer(self) -> None:
+        stuck = Tags(intent="ANSWER", error_type="GAP", evidence_mode="PASSIVE_ASK")
+        self.assertEqual(self.r(Status.STRUGGLING_GAP, tags=stuck, recall_pending=True), "3A")
+        self.assertEqual(self.r(Status.EXPOSED, tags=Tags(evidence_mode="PASSIVE_ASK"), recall_pending=True), "3A")
+        # Оқушы өзі жауап беріп көрсе — әдеттегі маршрут (бағалау, жетелеу).
+        attempt = Tags(intent="ANSWER", error_type="GAP", evidence_mode="ACTIVE_CLAIM")
+        self.assertEqual(self.r(Status.STRUGGLING_GAP, tags=attempt, recall_pending=True), "4")
+        # Тірек берілмеген болса, «білмеймін» — жетелеу (4), тікелей жауап емес.
+        self.assertEqual(self.r(Status.STRUGGLING_GAP, tags=stuck), "4")
 
     def test_route_style_and_graph_action(self) -> None:
         out = E.route(RouteInput(status=Status.STRUGGLING_GAP, tags=Tags(), fail_streak=2, has_prerequisite=True))
