@@ -126,4 +126,46 @@ Open items:
 - Backend: `cd backend; python -m unittest discover -s tests` → 794 tests OK (new `test_wave3_ledger.py`: 18).
 - Frontend: `tsc -p tsconfig.app.json --noEmit` OK; eslint on TutorPage / tutor-api / tutor.ts OK; `npx vitest run src/pages` → 12 OK.
 
-## Wave 4 — Spec sync & final verification — pending
+## Wave 4 — Spec sync & final verification — done
+
+### 4.1 Specs synced with code (`architect/v2/`)
+| Document | Updated |
+|---|---|
+| `bagalau-zhuiesi.md` | §2.2 L2 anchor (`a = 2` needs rule / cause / mechanism); §2.3 session sizes L1 15 / L2 10 / L3 A×8 (30 s) + D×2 / L4 3, minutes 15 / 15 / 16 / 25; §4.2 `P3 = 0.55·D + 0.45·A` and why; §4.3 abandoned sessions scored (unanswered = 0), modal textbook, Wilson 95% lower bound or second session, shared `mastery_scale`; Т8 and Т10 implementation status (dry-run default, caps, not scheduled) |
+| `lightrag_personarag.md` | §3.2 UNSEEN cap 0.60; §3.4 20 h `review_count` gate; §5.1 EXPOSED retrieval first, MASTERED fact lookup → 11, ledger fail-streak; new §7.4 `canonical_fact` tagging, grade `<audience>`, tone; new §8 evidence ledger, tutor remediation, teacher analytics (open risks → §9) |
+| `geimifikatsiya.md` | §1 games read from the exam bank, D3 isolation, ledger only; §3 current rule (50/35/15 levels, 40/45/15 tiers, `student_item_exposure`, `practice_answers`), D45 kept as history; §6 analytics wording; §10.5 anti-guessing (Bernoulli + −100, −20 coins, 10 → 20 → 40 s) and «сен» |
+| `README.md` | Boundary exception (ledger); games bullet; D36, D45, D62 marked superseded with current values; new D107 row (all four waves, migrations, doc pointers) |
+| `ai_examiner.md`, `api-kelisimderi.md` | Abandoned-session rule (D36 → D107); explanation 403 `EXPLANATION_AFTER_EXAM`; `review_topics`; `/heatmap`, `/misconceptions`, `/distractors` |
+| `backend/app/examiner/bank/templates/system.md` | Already «сен» since Wave 1.4 — no change |
+
+`backend/tests/test_spec_sync.py` (12 tests) reads the code constants (composition, minutes, P3 weights, thresholds, Wilson z, T8 cap/rate/window, T10 n/r/p, UNSEEN cap, review spacing, tutor cutoffs, evidence weights, remediation days, game tier/level weights, game penalties) and fails when a spec no longer states the same value.
+
+### 4.2 Final verification — the 15 audit findings (audit §6)
+| # | Finding | File(s) changed | Test(s) | Status |
+|---|---|---|---|---|
+| 1 | One answer makes a new node MASTERED | `tutor/engine.py` (`UNSEEN_CAP`) | `test_tutor_engine…test_deep_claim_on_new_node` | ✅ |
+| 2 | `review_count` grows without spacing | `tutor/engine.py` (`REVIEW_SPACING`) | `test_review_count_grows_only_after_20_hours` | ✅ |
+| 3 | MASTERED fact lookup refused (scenario 8); EXPOSED answered without recall | `tutor/engine.py`, `tutor/service.py` | `RouteTests.test_mastered`, `test_second_stuck_signal_after_recall_gets_direct_answer` | ✅ |
+| 4 | Tagger decides MISC / Bloom without the textbook | `tutor/tags.py`, `tutor/service.py` | `CanonicalFactTests`, `test_tagger_sees_the_fact_and_the_grounding_rules` | ✅ |
+| 5 | Grader rewards keyword lists / length; `min_words` unchecked | `examiner/session/ai_grader.py`, `grading.py`, `service.py` | `GraderRulesTests`, `FeynmanLengthTests` | ✅ |
+| 6 | Explanations open mid-exam | `examiner/session/service.py`, `ExamResultPage` | `ExplanationVisibilityTests` | ✅ |
+| 7 | Random answers pay off in games | `games/engines/fact_check.py`, `tower_defense.py`, `escape_room.py` | `test_truth_plan_is_independent_bernoulli`, `test_random_verdicts_do_not_pay`, `test_random_guessing_has_no_positive_expected_value`, `test_consecutive_errors_escalate_and_a_correct_answer_resets` | ✅ (Bunker / Spy verbal scoring not in scope) |
+| 8 | «сен» / «сіз» conflict; stale specs (sizes, D62, games) | `app/tone.py`, prompts, templates, kk copy; `architect/v2/*` | `TonePolicyTests`, `test_spec_sync` | ✅ |
+| 9 | Abandon-and-retry inflates P; session booked to the first textbook | `examiner/session/service.py`, `scoring.py`, `review.py`; migration `20261202200000` | `AbandonedScoringTests`, `ModalTextbookTests` | ✅ (migration not applied) |
+| 10 | No item statistics (Т10) | `examiner/bank/item_stats.py`; migration `20261207091000` | `ItemStatsTests` | ✅ (manual run, not scheduled; migration not applied) |
+| 11 | No grade adaptation (tutor, exam pool) | `student_grade.py`, `tutor/prompts.py`, `examiner/session/service.py`, settings `GradeField`; migration `20261207090000` | `GradeAdaptationTests`, `test_whole_subject_exam_keeps_textbooks_up_to_the_grade` | ✅ (migration not applied; students must set a grade) |
+| 12 | «Mastered» from one short session | `examiner/session/scoring.py`, `review.py`, result page | `WilsonTests`, `ScoringTests.test_p_and_mastery` | ✅ |
+| 13 | Four mastery scales, open learning loop | `mastery_scale.py`, `evidence.py`, examiner/tutor/practice writers; migration `20261207100000` | `ClosedLoopTests`, `test_recent_exam_failure_adds_remediation_note`, `test_conversation_offers_review_topics` | ⚠️ Partial: weighted ledger + remediation, no per-node BKT/Elo model |
+| 14 | Teacher sees only P1–P4 / F | `examiner/session/analytics.py`, `api.py`, `dto.py` | `TeacherAnalyticsTests` | ⚠️ Partial: endpoints only, no teacher UI |
+| 15 | Level 2 «Қолдану» tests recall, not transfer | `templates/true_false_fix.md` (2026-12-07.2), bagalau §2.2 | `test_level2_true_false_top_anchor_needs_the_rule` | ⚠️ Partial: top anchor requires the rule; the other L2 formats (sequence, error step) are not redesigned |
+
+Also closed during the waves: L4 = 3 tasks (`CompositionTests`), P3 0.55 / 0.45 (`test_level3_weighted_formula_and_d37`), X3 15% in games (`GameX3QuotaTests`), Т8 cache regrade with a hard cap (`RegradeTests`).
+
+### Not done / needs approval
+- Four migrations are files only: `20261202200000`, `20261207090000`, `20261207091000`, `20261207100000` — applying them to Supabase needs explicit approval. Until then the new paths stay silent (guarded).
+- Т8 / Т10 jobs are not scheduled; Т8 paid runs need `--run` and approval.
+- Partial items 13–15 above.
+
+### Verification (Wave 4)
+- Backend: `cd backend; python -m unittest discover -s tests` → 806 tests OK (new `test_spec_sync.py`: 12). No LLM calls, $0.
+- Frontend: not touched in Wave 4.
