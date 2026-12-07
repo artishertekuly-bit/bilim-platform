@@ -94,6 +94,16 @@ def _is_development_env() -> bool:
     return APP_ENV in DEV_ENVS
 
 
+# Android app (Capacitor, Local Bundle Mode): the WebView serves the bundled frontend from these origins.
+# Always allowed, also when ALLOWED_ORIGINS is set in production, so the app can call the tutor, examiner,
+# games and learning-analysis APIs. Requests still need a valid Supabase bearer token.
+NATIVE_APP_ORIGINS = ("https://localhost", "capacitor://localhost")
+
+
+def _with_native_app_origins(origins: list[str]) -> list[str]:
+    return origins + [origin for origin in NATIVE_APP_ORIGINS if origin not in origins]
+
+
 def _build_allowed_origins() -> list[str]:
     configured = [
         origin.strip().rstrip("/")
@@ -102,10 +112,10 @@ def _build_allowed_origins() -> list[str]:
     ]
 
     if configured:
-        return configured
+        return _with_native_app_origins(configured)
 
     if _is_development_env():
-        return [
+        return _with_native_app_origins([
             "http://localhost:8080",
             "http://127.0.0.1:8080",
             "http://localhost:5173",
@@ -116,14 +126,14 @@ def _build_allowed_origins() -> list[str]:
             "http://127.0.0.1:3000",
             "http://localhost:8000",
             "http://127.0.0.1:8000",
-        ]
+        ])
 
     logger.warning(
         "ALLOWED_ORIGINS is empty while APP_ENV=%s. "
         "Browser CORS requests will be rejected until production origins are configured.",
         APP_ENV,
     )
-    return []
+    return _with_native_app_origins([])
 
 
 def _build_allow_origin_regex() -> str | None:

@@ -280,5 +280,45 @@ class PublicSurfaceTests(unittest.TestCase):
             importlib.reload(main_module)  # back to the developer environment for the other tests
 
 
+class NativeAppCorsTests(unittest.TestCase):
+    """The Android app (Capacitor) serves the frontend from https://localhost / capacitor://localhost: those
+    origins pass CORS in production next to ALLOWED_ORIGINS; other origins still do not."""
+
+    def test_native_origins_allowed_in_production(self) -> None:
+        import importlib
+        import os
+
+        from fastapi.testclient import TestClient
+
+        import app.main as main_module
+
+        env = {"APP_ENV": "production", "ALLOWED_ORIGINS": "https://bilim.example"}
+        try:
+            with mock.patch.dict(os.environ, env):
+                main = importlib.reload(main_module)
+                client = TestClient(main.app)
+                for origin in ("https://localhost", "capacitor://localhost", "https://bilim.example"):
+                    for path in ("/api/tutor/v1/chat", "/api/examiner/v1/sessions", "/api/games/v1/rooms",
+                                 "/api/learning-analysis"):
+                        preflight = client.options(
+                            path,
+                            headers={
+                                "Origin": origin,
+                                "Access-Control-Request-Method": "POST",
+                                "Access-Control-Request-Headers": "authorization,content-type",
+                            },
+                        )
+                        self.assertEqual(preflight.status_code, 200, (origin, path))
+                        self.assertEqual(preflight.headers.get("access-control-allow-origin"), origin)
+                denied = client.options(
+                    "/api/tutor/v1/chat",
+                    headers={"Origin": "https://evil.example", "Access-Control-Request-Method": "POST"},
+                )
+                self.assertNotEqual(denied.headers.get("access-control-allow-origin"), "https://evil.example")
+                self.assertEqual(main._build_allowed_origins().count("https://localhost"), 1)
+        finally:
+            importlib.reload(main_module)
+
+
 if __name__ == "__main__":
     unittest.main()

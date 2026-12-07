@@ -1,21 +1,10 @@
 import { createClient } from '@supabase/supabase-js';
+import { createAuthStorage } from '@/lib/native';
 import type { Database } from './types';
 
 function readEnv(name: 'VITE_SUPABASE_URL' | 'VITE_SUPABASE_PUBLISHABLE_KEY'): string | undefined {
   const value = import.meta.env[name];
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
-}
-
-function getBrowserStorage(): Storage | undefined {
-  if (typeof window === 'undefined') {
-    return undefined;
-  }
-
-  try {
-    return window.localStorage;
-  } catch {
-    return undefined;
-  }
 }
 
 const DEFAULT_SUPABASE_URL = 'https://xhkrvkwyvwvncywglrnv.supabase.co';
@@ -36,7 +25,8 @@ export const supabase = createClient<Database>(
   SUPABASE_PUBLISHABLE_KEY,
   {
     auth: {
-      storage: getBrowserStorage(),
+      // Web: window.localStorage. Android app: @capacitor/preferences (src/lib/native.ts).
+      storage: createAuthStorage(),
       storageKey: 'bilim-auth-token',
       persistSession: true,
       autoRefreshToken: true,

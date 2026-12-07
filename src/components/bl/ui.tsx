@@ -42,7 +42,7 @@ export function BareScreen({
         {footer ? (
           <div
             className={cn(
-              'sticky bottom-0 flex flex-col gap-1.5 border-t px-5 pb-6 pt-3',
+              'sticky bottom-0 flex flex-col gap-1.5 border-t px-5 pb-[max(24px,env(safe-area-inset-bottom))] pt-3',
               dark ? 'border-white/10 bg-bl-ink' : 'border-bl-line bg-bl-bg',
             )}
           >
@@ -555,7 +555,7 @@ export function Sheet({
         <DialogPrimitive.Content
           className={cn(
             'fixed inset-x-0 bottom-0 z-50 mx-auto flex max-h-[92dvh] w-full max-w-[480px] flex-col gap-3 overflow-y-auto',
-            'rounded-t-[20px] bg-white px-4 pb-7 pt-5 font-sans text-bl-ink outline-none',
+            'rounded-t-[20px] bg-white px-4 pb-[max(28px,env(safe-area-inset-bottom))] pt-5 font-sans text-bl-ink outline-none',
             'lg:bottom-auto lg:top-1/2 lg:-translate-y-1/2 lg:rounded-[20px] lg:pb-6',
           )}
         >

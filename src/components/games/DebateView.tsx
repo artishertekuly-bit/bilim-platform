@@ -183,7 +183,7 @@ export default function DebateView({ view, act, busy }: GameViewProps) {
       ) : null}
 
       {canWrite ? (
-        <div className="sticky bottom-0 -mx-4 flex flex-col gap-2 border-t border-bl-line bg-bl-bg px-4 pb-4 pt-2.5">
+        <div className="sticky bottom-0 -mx-4 flex flex-col gap-2 border-t border-bl-line bg-bl-bg px-4 pb-[max(16px,env(safe-area-inset-bottom))] pt-2.5">
           <div className="flex justify-between text-[13px] text-bl-ink3">
             <label htmlFor="debate-arg" className="font-semibold text-bl-ink">
               {t('games.round', { n: round.round })} · {round.name}

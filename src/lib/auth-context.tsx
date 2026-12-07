@@ -12,6 +12,7 @@ import type { Session, User as SupabaseUser } from '@supabase/supabase-js';
 
 import { tr } from '@/i18n';
 import { supabase } from '@/integrations/supabase/client';
+import { authRedirectUrl, isNativePlatform, openInAppBrowser } from '@/lib/native';
 import { removeNullCharacters } from '@/lib/utils';
 
 export type UserRole = 'student' | 'teacher' | 'parent' | 'head' | 'admin';
@@ -510,7 +511,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const normalizedFullName = requireFullName(fullName);
       const normalizedRole: PublicRole = role === 'parent' ? 'parent' : 'student';
 
-      const redirectUrl = `${window.location.origin}/verify-email`;
+      const redirectUrl = authRedirectUrl('/verify-email');
 
       const { data, error } = await supabase.auth.signUp({
         email: normalizedEmail,
@@ -562,26 +563,36 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const loginWithGoogle = useCallback(async (role?: UserRole) => {
-    const callbackUrl = `${window.location.origin}/auth/callback`;
+    // In the Android app Google returns to bilim://auth/callback, which reopens the app (src/lib/native.ts);
+    // the sign-in page itself is shown in an in-app browser tab, never handed to Chrome.
+    const native = isNativePlatform();
+    const callbackUrl = authRedirectUrl('/auth/callback', native);
 
     if (role) {
       const normalizedRole = normalizePublicRegistrationRole(role);
       setPendingOAuthRole(normalizedRole);
     }
 
-    const { error } = await supabase.auth.signInWithOAuth({
+    const { data, error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: {
         redirectTo: callbackUrl,
+        skipBrowserRedirect: native,
       },
     });
 
-    if (error) {
+    const failure = error?.message || (native && !data?.url ? tr('err.cb.finish') : '');
+
+    if (failure) {
       if (role) {
         clearPendingOAuthRole();
       }
 
-      throw new Error(error.message);
+      throw new Error(failure);
+    }
+
+    if (native && data?.url) {
+      await openInAppBrowser(data.url);
     }
   }, []);
 
@@ -628,7 +639,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const normalizedEmail = requireEmail(email);
 
     const { error } = await supabase.auth.resetPasswordForEmail(normalizedEmail, {
-      redirectTo: `${window.location.origin}/update-password`,
+      redirectTo: authRedirectUrl('/update-password'),
     });
 
     if (error) throw new Error(error.message);

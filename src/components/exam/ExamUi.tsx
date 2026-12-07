@@ -13,7 +13,7 @@ export function ExamScreen({ children, footer, header }: { children: ReactNode; 
         {header}
         <main className="flex flex-1 flex-col gap-4 px-4 pb-5 pt-3">{children}</main>
         {footer ? (
-          <div className="sticky bottom-0 flex flex-col gap-2 border-t border-[#E2E0DB] bg-[#F6F5F2] px-4 pb-6 pt-3">
+          <div className="sticky bottom-0 flex flex-col gap-2 border-t border-[#E2E0DB] bg-[#F6F5F2] px-4 pb-[max(24px,env(safe-area-inset-bottom))] pt-3">
             {footer}
           </div>
         ) : null}

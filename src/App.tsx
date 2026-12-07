@@ -14,6 +14,7 @@ import { Toaster } from '@/components/ui/toaster';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { AuthProvider, useAuth, type UserRole } from '@/lib/auth-context';
 import ProtectedRoute from '@/components/ProtectedRoute';
+import NativeBridge from '@/components/NativeBridge';
 import { OfflineBanner } from '@/components/bl/SystemScreens';
 import { LogoMark } from '@/components/bl/icons';
 import { tr } from '@/i18n';
@@ -235,6 +236,12 @@ function getCurrentPathWithSearch(pathname: string, search: string): string {
   return normalizeNextPath(`${pathname}${search || ''}`);
 }
 
+/** Keyed by location: in the Android app a second bilim://auth/callback link must run the callback again. */
+function AuthCallbackRoute() {
+  const { key } = useLocation();
+  return <AuthCallbackPage key={key} />;
+}
+
 function RootEntryPage() {
   const { user, session, isLoading } = useAuth();
 
@@ -334,7 +341,7 @@ const publicRoutes: AppRouteConfig[] = [
   { path: '/forgot-password', element: <ForgotPasswordPage /> },
   { path: '/update-password', element: <NewPasswordPage mode="recovery" /> },
   { path: '/about', element: <Navigate to="/" replace /> },
-  { path: '/auth/callback', element: <AuthCallbackPage /> },
+  { path: '/auth/callback', element: <AuthCallbackRoute /> },
   // Dev-only harness for Playwright: the same simulation without the app shell, sign-in or saving.
   ...(import.meta.env.DEV ? [{ path: '/dev/lab/:slug', element: <LabSimulationPage harness /> }] : []),
 ];
@@ -490,6 +497,7 @@ export default function App() {
       <TooltipProvider>
         <BrowserRouter>
           <AuthProvider>
+            <NativeBridge />
             <Toaster />
             <Sonner />
             <OfflineBanner />

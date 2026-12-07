@@ -1,0 +1,80 @@
+# Builds the Bilim Android debug APK (Capacitor 9, Local Bundle Mode) on demand.
+# Manual trigger only (Actions tab → "Build Android APK" → Run workflow): never on push or pull_request,
+# so it spends no Actions minutes unless someone asks for an APK. Makes no paid API calls.
+#
+# Required repository secrets (Settings → Secrets and variables → Actions):
+#   VITE_SUPABASE_URL, VITE_SUPABASE_PUBLISHABLE_KEY (sb_publishable_…), VITE_AI_API_BASE_URL
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+      VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}
+      VITE_AI_API_BASE_URL: ${{ secrets.VITE_AI_API_BASE_URL }}
+
+    steps:
+      - name: Check required secrets
+        shell: bash
+        run: |
+          missing=0
+          for name in VITE_SUPABASE_URL VITE_SUPABASE_PUBLISHABLE_KEY VITE_AI_API_BASE_URL; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Repository secret $name is empty or not set."
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+      - uses: actions/checkout@v4
+
+      # Capacitor 9 CLI requires Node >= 24.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      # Capacitor 9's Android library compiles with Java 21.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+          cache: 'gradle'
+
+      - name: Android SDK licenses and platform 37
+        shell: bash
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          (yes || true) | "$sdkmanager" --licenses > /dev/null
+          if [ ! -d "$ANDROID_HOME/platforms/android-37" ]; then
+            "$sdkmanager" "platforms;android-37"
+          fi
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build web bundle
+        run: npm run build
+
+      - name: Sync Capacitor Android project
+        run: npx cap sync android
+
+      - name: Assemble debug APK
+        run: |
+          chmod +x android/gradlew
+          ./android/gradlew -p android assembleDebug
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bilim-app-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
+          if-no-files-found: error

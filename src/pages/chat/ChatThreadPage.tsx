@@ -138,7 +138,7 @@ export default function ChatThreadPage() {
       </div>
 
       <form onSubmit={submit} className="border-t border-bl-line bg-bl-bg">
-        <div className="mx-auto flex w-full max-w-[760px] flex-col gap-2 px-4 pb-6 pt-2.5">
+        <div className="mx-auto flex w-full max-w-[760px] flex-col gap-2 px-4 pb-[max(24px,env(safe-area-inset-bottom))] pt-2.5">
           {send.isError ? <ErrorNote error={send.error} /> : null}
           <div className="flex items-end gap-2">
             <label htmlFor="chat-msg" className="sr-only">
