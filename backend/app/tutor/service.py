@@ -49,7 +49,15 @@ from . import queries as Q
 from . import retrieval as R
 from . import visuals as V
 from .aliases import AliasCache, is_short_reply, mentions
-from .dto import BlockState, Conversation, MessagesPage, SendMessageRequest, TutorMessage, TutorSubject
+from .dto import (
+    BlockState,
+    Conversation,
+    MessagesPage,
+    ReviewTopic,
+    SendMessageRequest,
+    TutorMessage,
+    TutorSubject,
+)
 from .errors import TutorError, not_found
 from ..i18n_messages import localize
 from ..lang import normalize_lang
@@ -71,6 +79,7 @@ from .prompts import (
     safety_texts,
     suggestions_for,
 )
+from ..evidence import record_evidence, remediation_topics, tutor_evidence
 from ..student_grade import student_grade
 from .tags import (
     TAGS_PROMPT_REF,
@@ -90,7 +99,10 @@ RATE_LIMIT_PER_MINUTE = 6
 COOLDOWN = timedelta(minutes=30)
 SECOND_ALERT_WINDOW = timedelta(hours=24)
 EPISODIC_K = 4           # жауап промптына соңғы 4 хабарлама (тьютордікі қысқартылып, D88)
-GRADE_TTL_S = 600        # D107: оқушы сыныбының жадтағы мерзімі
+GRADE_TTL_S = 600        # D107: оқушы сыныбы мен әлсіз тақырыптарының жадтағы мерзімі
+REMEDIATION_LIMIT = 3
+REMEDIATION_NOTE = ("Оқушы бұл тақырыптан жақында емтиханда не ойында қателескен: негізгі дерекке ерекше назар аудар, "
+                    "соңында түсінгенін тексеретін 1 сұрақ қой. Емтиханды не ойынды атама.")
 HISTORY_ROWS = 6         # тьютордың соңғы сұрағын табу үшін сәл көбірек
 PENDING_WAIT_S = 90.0
 CHARS_PER_TOKEN = 2.5
@@ -303,7 +315,22 @@ class TutorService:
             messages=[_message(r) for r in reversed(rows)],
             blocked_until=until,
             blocked_reason=reason,
+            review_topics=await self._review_topics(student_id),
         )
+
+    async def _review_topics(self, student_id: str) -> list[ReviewTopic]:
+        """D107: тьютор әлсіз тақырыпты өзі ұсынады — оқушы «Не үйрендік?» деп сұрағанша күтпейді. § атауы RAG
+        базасынан; атауы табылмаған тақырып көрсетілмейді."""
+        topics = await self._remediation(student_id)
+        if not topics:
+            return []
+        try:
+            rows = await self._rag.fetch(Q.PARAGRAPH_TITLES, [t.node_id for t in topics])
+        except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError) as exc:
+            logger.warning("review topic titles unavailable: %s", type(exc).__name__)
+            return []
+        titles = {r["topic_id"]: r["paragraph_title"] for r in rows if r["paragraph_title"]}
+        return [ReviewTopic(topic_id=t.node_id, title=titles[t.node_id]) for t in topics if t.node_id in titles]
 
     async def messages(self, student_id: str, conversation_id: str, before: str | None, limit: int) -> MessagesPage:
         async with self._pool.acquire() as conn:
@@ -612,16 +639,27 @@ class TutorService:
                 await self._add_tokens(turn.student_id, usage.tokens, day)
             await queue.put(None)
 
-    async def _student_grade(self, student_id: str) -> int | None:
-        """D107: оқушының сыныбы, GRADE_TTL ішінде жадтан — әр қадамға бөлек сұрау жоқ."""
-        cache: dict[str, tuple[float, int | None]] = self.__dict__.setdefault("_grade_cache", {})
+    async def _cached(self, name: str, student_id: str, load: Any) -> Any:
+        """D107: оқушыға қатысты баяу өзгеретін дерек GRADE_TTL_S ішінде жадтан — әр қадамға бөлек сұрау жоқ."""
+        cache: dict[str, tuple[float, Any]] = self.__dict__.setdefault(f"_{name}_cache", {})
         now = time.monotonic()
         hit = cache.get(student_id)
         if hit is not None and now - hit[0] < GRADE_TTL_S:
             return hit[1]
-        grade = await student_grade(self._pool, student_id, label="tutor:grade")
-        cache[student_id] = (now, grade)
-        return grade
+        value = await load()
+        cache[student_id] = (now, value)
+        return value
+
+    async def _student_grade(self, student_id: str) -> int | None:
+        return await self._cached("grade", student_id,
+                                  lambda: student_grade(self._pool, student_id, label="tutor:grade"))
+
+    async def _remediation(self, student_id: str) -> list[Any]:
+        """D107: соңғы 14 күнде емтихан мен ойында қате кеткен § (дәлелдер журналынан)."""
+        async def load() -> list[Any]:
+            async with self._pool.acquire() as conn:
+                return await remediation_topics(conn, student_id, limit=REMEDIATION_LIMIT, label="tutor:remediation")
+        return await self._cached("remediation", student_id, load)
 
     async def _mark_failed(self, tutor_message_id: str) -> None:
         try:
@@ -726,6 +764,7 @@ class TutorService:
             student_id=turn.student_id, tags=tags, gate=gate, info=info, candidates=candidates, graph=graph,
             now=now, prev_focus=prev_focus, recent_styles=recent_styles, unanswered=unanswered, text=text,
             lengths=turn.lengths, prev_recall=_int(state.get("recall")),
+            remediation=frozenset(t.node_id for t in await self._remediation(turn.student_id)),
         )
 
         # 3-қадам: контекст. 1-қадамның кілт сөздері — сүзгі емес, басымдық (D87).
@@ -864,6 +903,16 @@ class TutorService:
         usage.recorded = True
         if not ok:
             await self._slow_finalize(turn, tags, plan, next_state, reply_text, meta, now)
+        # D107: оқушының тексерілген пікірі не қатесі — дәлелдер журналына (салмағы 0.70, § кілтімен).
+        if plan.update_focal and not plan.paste_suspect and plan.focal in info:
+            evidence = tutor_evidence(
+                student_id=turn.student_id, node_id=info[plan.focal].topic_id, evidence_mode=tags.evidence_mode,
+                arg_depth=tags.arg_depth, error_type=tags.error_type, item_id=turn.tutor_message_id,
+                session_id=turn.conversation_id,
+            )
+            if evidence is not None:
+                async with self._pool.acquire() as conn:
+                    await record_evidence(conn, [evidence], label="tutor:evidence")
         await queue.put(("done", {"message_id": turn.tutor_message_id, "suggestions": suggestions,
                                   "visuals": V.visuals_from_meta(visual_meta)}))
 
@@ -1019,6 +1068,7 @@ class TutorService:
         text: str,
         lengths: list[int],
         prev_recall: int | None = None,
+        remediation: frozenset[str] = frozenset(),
     ) -> TurnPlan:
         """2-қадам: маршрут пен контекст түйіндері. Граф пен күй GRAPH-тан келді; ағаш мұнда жазылмайды (§3.5)."""
         alias = {c.node_id: c.alias for c in candidates}
@@ -1104,8 +1154,11 @@ class TutorService:
         known_neighbor = any(n in st for n in neighbors)
 
         last_seen = focal_state.last_interaction if focal_state is not None else None
+        # D107: тақырыптан жақында емтиханда/ойында қате кетсе — бұл маршруттың қате сериясына бір қадам қосылады
+        # (ағашқа жазылмайды) және жауапқа ескерту беріледі.
+        remediate = info[focal].topic_id in remediation if info[focal].topic_id else False
         route = E.route(E.RouteInput(
-            status=status, tags=tags, m_new=m_new, fail_streak=fail_streak,
+            status=status, tags=tags, m_new=m_new, fail_streak=fail_streak + int(remediate),
             has_prerequisite=parent is not None, parent_m_eff=parent_m, bridge_available=bridge is not None,
             known_neighbor=known_neighbor, unanswered_questions=unanswered, recent_styles=recent_styles,
             recall_pending=prev_recall is not None and prev_recall == focal,
@@ -1139,6 +1192,8 @@ class TutorService:
         notes: list[str] = []
         if test_item:
             notes.append(TEST_ITEM_NOTE)
+        if remediate:
+            notes.append(REMEDIATION_NOTE)
         if paste:
             notes.append("Оқушы күтпеген жерден ұзын, дайын абзац жіберді. Мақтама: тақырыпты өз сөзімен БІР сөйлеммен "
                          "түсіндіріп беруін сұра.")

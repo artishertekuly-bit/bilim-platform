@@ -205,6 +205,10 @@ export default function TutorPage() {
   };
 
   const loadError = conversation.error as TutorApiError | null;
+  // Оқушы осы бетте хабарлама жібергеннен кейін ұсыныс жасырылады (бет қайта ашылғанда жаңартылады).
+  const reviewTopics = lines.some((line) => line.key.startsWith('local-student-'))
+    ? []
+    : (conversation.data?.review_topics ?? []);
   const inputDisabled = !conversationId || sending || !!blocked;
 
   const header = (
@@ -303,6 +307,25 @@ export default function TutorPage() {
       {conversationId ? (
         <form onSubmit={onSubmit} className="border-t border-bl-line bg-bl-bg lg:bg-white">
           <div className="mx-auto flex w-full max-w-[480px] flex-col gap-2 px-4 py-2.5 lg:max-w-none lg:px-5 lg:py-3.5">
+            {/* D107: емтиханда не ойында жақында қате кеткен тақырыптар — тьютор оларды өзі ұсынады. */}
+            {reviewTopics.length && !sending ? (
+              <div className="flex flex-col gap-1.5" aria-label={t('tutor.reviewTitle')}>
+                <span className="text-[13px] font-semibold text-bl-ink2">{t('tutor.reviewTitle')}</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {reviewTopics.map((topic) => (
+                    <button
+                      key={topic.topic_id}
+                      type="button"
+                      disabled={inputDisabled}
+                      onClick={() => void send(t('tutor.reviewAsk', { title: topic.title }))}
+                      className="min-h-9 rounded-full border border-bl-line bg-white px-3 text-sm font-semibold text-bl-ink"
+                    >
+                      {topic.title}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
             {notice ? <Banner tone="info">{notice}</Banner> : null}
             {failed ? (
               <Banner tone="bad">

@@ -40,7 +40,10 @@ export interface Conversation {
   messages: TutorMessage[];
   blocked_until: string | null;
   blocked_reason: BlockedReason | null;
+  /** D107: емтиханда не ойында жақында қате кеткен тақырыптар — тьютор оларды өзі қайталауға ұсынады. */
+  review_topics?: ReviewTopic[];
 }
+export interface ReviewTopic { topic_id: string; title: string }
 export interface MessagesPage { messages: TutorMessage[]; has_more: boolean }
 export interface BlockState { student_id: string; blocked_until: string | null; blocked_reason: BlockedReason | null }
 export interface StreamDone { message_id: string; suggestions: string[]; visuals?: TutorVisual[] }

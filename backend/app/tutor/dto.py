@@ -41,6 +41,13 @@ class TutorMessage(BaseModel):
     visuals: list[TutorVisual] = Field(default_factory=list)
 
 
+class ReviewTopic(BaseModel):
+    """D107: соңғы 14 күнде емтиханда не ойында қате кеткен § — тьютор оны өзі қайталауға ұсынады."""
+
+    topic_id: str
+    title: str
+
+
 class Conversation(BaseModel):
     conversation_id: str
     # One conversation per student across all subjects (D93): retrieval already searches the whole corpus.
@@ -49,6 +56,7 @@ class Conversation(BaseModel):
     messages: list[TutorMessage]  # соңғы 30
     blocked_until: datetime | None = None
     blocked_reason: BlockedReason | None = None
+    review_topics: list[ReviewTopic] = Field(default_factory=list)
 
 
 class MessagesPage(BaseModel):

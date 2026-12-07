@@ -85,5 +85,45 @@ Notes: a 10-item session can no longer give «mastered» on its own (100% → lo
 ### Verification (Wave 2)
 - Backend: `cd backend; python -m unittest discover -s tests` → 771 tests OK.
 - Frontend: `npm run typecheck` OK; eslint on touched files OK; `npx vitest run src/pages/exam src/pages/account` → 7 OK (no account page tests exist).
-## Wave 3 — Evidence ledger & closed loop — pending
+
+## Wave 3 — Evidence ledger & closed loop — done
+
+### 3.1 One mastery scale — `backend/app/mastery_scale.py` (new)
+| Change | Test |
+|---|---|
+| Level thresholds (80/85/75/75), score bands (<50 / <65 / <80 / stable), pass 70%, tutor M cutoffs (0.30 / 0.75) and evidence weights now live in one module; `composition.THRESHOLDS`, `learning_analysis_context._score_band/_is_passed_attempt`, `tutor.engine.EXPOSED_MAX/MASTERED_MIN` read it. Values unchanged | `test_wave3_ledger.MasteryScaleTests` |
+
+### 3.2 Evidence ledger — `backend/app/evidence.py` (new)
+| Change | Test |
+|---|---|
+| Migration `20261207100000_student_evidence_events.sql`: `public.student_evidence_events` (student_id, node_id = textbook § `topic_id`, textbook_id, source tutor/exam/game, is_correct, weight, error_type, item_id, session_id), 3 indexes + unique (source, session_id, item_id), RLS, revoke from anon/authenticated, select/insert for tutor_svc / examiner_svc. Core Supabase DB. **Not applied** | `MigrationTests` |
+| Weights: exam 1.00, tutor 0.70, game 0.25. Every write runs in a savepoint and is skipped silently while the table / grant is missing — grading and tutor turns never fail on it | `EvidenceWriterTests` |
+| Exam: `_complete` and `_score_abandoned` call `record_exam_session` — one event per graded X1/X2 item (effective grade, s ≥ 3 = correct, `EXAM_WRONG`), X3 excluded, idempotent | `test_exam_session_sql`, `test_examiner_mixed` |
+| Games: `practice.record_practice` writes answered bank items (`GAME_WRONG`) to the ledger only — never `answer_log` / `session_results` (D3) | `GamePracticeTests`, `test_examiner_practice` |
+| Tutor: a turn is evidence only when it tags GAP/MISC (incorrect) or an ACTIVE_CLAIM with ECHO/FULL depth (correct); passive questions and paste-suspect turns write nothing | `tutor_evidence` rules, `test_student_error_is_written_to_the_ledger`, `test_passive_question_is_not_evidence` |
+
+### 3.3 Closed loop in the tutor — `backend/app/tutor/service.py`, `TutorPage.tsx`
+| Change | Test |
+|---|---|
+| `remediation_topics`: § where exam + game failures outweigh successes in the last 14 days (tutor's own evidence is not read back); cached 10 min per student with the grade (one query on the first turn) | `ClosedLoopTests`, `TURN_QUERIES` |
+| Focal node in that list → route gets one extra fail-streak step (tree untouched) and the reply prompt gets `REMEDIATION_NOTE` (check understanding with one question, do not mention the exam/game) | `test_recent_exam_failure_adds_remediation_note`, `test_no_remediation_note_without_ledger_failures` |
+| `GET /tutor/conversations/current` returns `review_topics` (§ titles from `corpus.paragraphs` on the RAG DB; unknown titles hidden). The tutor page shows them as chips above the input until the student sends a message; a click asks to review that § (`tutor.reviewTitle`, `tutor.reviewAsk`, kk/ru/en) | `test_conversation_offers_review_topics`, typecheck |
+
+### 3.4 Teacher analytics — `backend/app/examiner/session/analytics.py`, `api.py`
+| Change | Test |
+|---|---|
+| `GET /teacher/classes/{id}/heatmap`: per § students, events, failures, weighted correct rate, weakest first (ledger, 60 days) | `TeacherAnalyticsTests.test_heatmap_weakest_first` |
+| `GET …/misconceptions`: § × error type clusters with student counts and up to 3 exam question stems | `test_misconceptions_and_distractors` |
+| `GET …/distractors`: most picked wrong MCQ options from the exam `answer_log` | same |
+| SQL only, no LLM; teacher-owned class check (404 otherwise); empty lists while the ledger is missing | `test_heatmap_without_ledger_is_empty`, `test_analytics_sql_is_bounded` |
+
+Open items:
+- Teacher analytics have endpoints only — no frontend UI yet.
+- Game events have no item_id, so a replayed room can add duplicate game events (weight 0.25, ledger only).
+- Students who already have exam history get no ledger events until their next exam (no backfill, by protocol).
+
+### Verification (Wave 3)
+- Backend: `cd backend; python -m unittest discover -s tests` → 794 tests OK (new `test_wave3_ledger.py`: 18).
+- Frontend: `tsc -p tsconfig.app.json --noEmit` OK; eslint on TutorPage / tutor-api / tutor.ts OK; `npx vitest run src/pages` → 12 OK.
+
 ## Wave 4 — Spec sync & final verification — pending

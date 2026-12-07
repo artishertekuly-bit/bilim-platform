@@ -370,6 +370,52 @@ class ClassRatingResponse(BaseModel):
     entries: list[RatingEntry]
 
 
+# D107 (аудит 3.4): дәлелдер журналынан мұғалімге — тақырып, қате түсінік, жиі таңдалған қате нұсқа.
+class TopicHeatRow(BaseModel):
+    node_id: str                  # оқулық § кілті
+    textbook_id: str | None
+    students: int
+    events: int
+    failures: int
+    correct_rate: float | None    # салмақпен (емтихан 1.00, тьютор 0.70, ойын 0.25)
+
+
+class TopicHeatmapResponse(BaseModel):
+    class_id: str
+    days: int
+    topics: list[TopicHeatRow]
+
+
+class MisconceptionCluster(BaseModel):
+    node_id: str
+    error_type: str | None        # MISC / GAP (тьютор), EXAM_WRONG, GAME_WRONG
+    students: int
+    events: int
+    last_at: datetime | None
+    examples: list[str] = []      # емтихан сұрақтарының мәтіні (ең көбі 3)
+
+
+class MisconceptionResponse(BaseModel):
+    class_id: str
+    days: int
+    clusters: list[MisconceptionCluster]
+
+
+class DistractorRow(BaseModel):
+    question_id: str
+    node_id: str | None
+    stem: str
+    option_id: str
+    option_text: str
+    picks: int
+    students: int
+
+
+class DistractorResponse(BaseModel):
+    class_id: str
+    distractors: list[DistractorRow]
+
+
 class GradeOverrideDTO(BaseModel):
     override_id: str
     teacher_id: str

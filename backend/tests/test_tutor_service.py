@@ -255,6 +255,11 @@ class FakeDB:
             names = dict(id=SUBJECT, name_kk="Қазақстан тарихы", name_ru="История Казахстана",
                          name_en="History of Kazakhstan")
             return [names] if SUBJECT in args[0] else []
+        if name == "remediation":   # D107: емтихан/ойында жақында қате кеткен §
+            return list(getattr(self, "remediation", []))
+        if name == "paragraph_titles":
+            titles = getattr(self, "paragraph_titles", {})
+            return [dict(topic_id=t, paragraph_title=titles[t]) for t in args[0] if t in titles]
         raise AssertionError(f"unexpected fetch: {sql[:120]}")
 
     async def fetchrow(self, sql: str, *args: Any) -> dict[str, Any] | None:
@@ -325,6 +330,8 @@ class FakeDB:
             self.blocks[args[0]] = dict(blocked_until=None, blocked_reason=args[1])
         elif "insert into tutor.safety_events" in sql:
             self.safety.append(dict(student_id=args[0], action=args[1], created_at=NOW))
+        elif name == "evidence":   # D107: дәлелдер журналы
+            self.__dict__.setdefault("evidence", []).append(args)
         else:
             raise AssertionError(f"unexpected execute: {sql[:120]}")
         return "OK"
@@ -346,8 +353,9 @@ async def collect(stream) -> list[tuple[str, dict[str, Any]]]:
     return events
 
 
-# D107: `grade` — оқушының сыныбы, сервистің жадында 10 минут сақталады (әр қадамда емес).
-TURN_QUERIES = ["intake", "vector_hits", "candidates", "graph", "node_chunks", "grade", "finalize"]
+# D107: `remediation` (журналдағы әлсіз §) пен `grade` (оқушының сыныбы) сервистің жадында 10 минут сақталады:
+# оқушының бірінші қадамында ғана сұралады, әр қадамда емес.
+TURN_QUERIES = ["intake", "vector_hits", "candidates", "graph", "remediation", "node_chunks", "grade", "finalize"]
 RAG_QUERIES = {"vector_hits", "node_chunks"}   # RAG_DATABASE_URL базасында жүретін сұраулар
 
 
@@ -615,7 +623,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("Ұмытыла бастаған:", prompt)
         self.assertIn(NO_TEXTBOOK_TEXT, prompt)
         self.assertNotIn("embed:corpus", gw.calls)
-        self.assertEqual(self.db.queries, ["intake", "digest", "grade", "finalize"])
+        self.assertEqual(self.db.queries, ["intake", "remediation", "digest", "grade", "finalize"])
         self.assertEqual(gw.variants, ["light"])
 
     async def test_parallel_turn_conflict_falls_back_to_locked_path(self) -> None:
@@ -714,6 +722,40 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         conv = await self.service(FakeGateway(tags())).current_conversation(STUDENT)
         self.assertEqual(list(self.db.conversations), [conv.conversation_id])
         self.assertEqual(self.db.conversations[conv.conversation_id]["subject_id"], SUBJECT)
+
+    # ------------------------------------------------------------------ D107: дәлелдер журналы (аудит 3-толқын)
+
+    async def test_recent_exam_failure_adds_remediation_note(self) -> None:
+        from app.tutor.service import REMEDIATION_NOTE
+        self.db.remediation = [dict(node_id="kazakh6.md#§12", score=1.0, failures=1, sources=["exam"])]
+        gw = FakeGateway(tags())
+        await self.send(self.service(gw))
+        self.assertIn(REMEDIATION_NOTE, "\n".join(m.content for m in gw.reply_messages))
+
+    async def test_no_remediation_note_without_ledger_failures(self) -> None:
+        from app.tutor.service import REMEDIATION_NOTE
+        gw = FakeGateway(tags())
+        await self.send(self.service(gw))
+        self.assertNotIn(REMEDIATION_NOTE, "\n".join(m.content for m in gw.reply_messages))
+
+    async def test_student_error_is_written_to_the_ledger(self) -> None:
+        await self.send(self.service(FakeGateway(tags(error_type="GAP"))))
+        [args] = self.db.evidence
+        self.assertEqual((args[1], args[3], args[4], args[5], args[6]),
+                         (["kazakh6.md#§12"], ["tutor"], [False], [0.7], ["GAP"]))
+
+    async def test_passive_question_is_not_evidence(self) -> None:
+        await self.send(self.service(FakeGateway(tags())))
+        self.assertEqual(getattr(self.db, "evidence", []), [])
+
+    async def test_conversation_offers_review_topics(self) -> None:
+        self.db.remediation = [dict(node_id="kazakh6.md#§12", score=1.0, failures=2, sources=["exam", "game"]),
+                               dict(node_id="kazakh6.md#§99", score=0.5, failures=1, sources=["game"])]
+        self.db.paragraph_titles = {"kazakh6.md#§12": "Қазақ хандығының құрылуы"}
+        conv = await self.service(FakeGateway(tags())).current_conversation(STUDENT)
+        # Атауы табылмаған § көрсетілмейді.
+        self.assertEqual([(t.topic_id, t.title) for t in conv.review_topics],
+                         [("kazakh6.md#§12", "Қазақ хандығының құрылуы")])
 
     async def test_reply_prompt_covers_every_subject_and_admits_missing_data(self) -> None:
         from app.tutor.prompts import NOT_IN_DATABASE

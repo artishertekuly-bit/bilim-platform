@@ -32,6 +32,9 @@ from .dto import (
     AppealResponse,
     ClassProfilesResponse,
     ClassRatingResponse,
+    DistractorResponse,
+    MisconceptionResponse,
+    TopicHeatmapResponse,
     ConfirmGradeRequest,
     DialogTurnRequest,
     ExamSession,
@@ -328,6 +331,36 @@ async def class_rating_route(
     service: ExaminerService = Depends(get_service),
 ) -> ClassRatingResponse:
     return await service.teacher_class_rating(teacher_id, _uuid(class_id), book)
+
+
+@router.get("/teacher/classes/{class_id}/heatmap", response_model=TopicHeatmapResponse)
+async def class_heatmap_route(
+    class_id: str,
+    teacher_id: str = Depends(require_teacher_id),
+    service: ExaminerService = Depends(get_service),
+) -> TopicHeatmapResponse:
+    """D107: тақырыптардың жылу картасы (дәлелдер журналы)."""
+    return await service.teacher_topic_heatmap(teacher_id, _uuid(class_id))
+
+
+@router.get("/teacher/classes/{class_id}/misconceptions", response_model=MisconceptionResponse)
+async def class_misconceptions_route(
+    class_id: str,
+    teacher_id: str = Depends(require_teacher_id),
+    service: ExaminerService = Depends(get_service),
+) -> MisconceptionResponse:
+    """D107: қате түсінік кластерлері."""
+    return await service.teacher_misconceptions(teacher_id, _uuid(class_id))
+
+
+@router.get("/teacher/classes/{class_id}/distractors", response_model=DistractorResponse)
+async def class_distractors_route(
+    class_id: str,
+    teacher_id: str = Depends(require_teacher_id),
+    service: ExaminerService = Depends(get_service),
+) -> DistractorResponse:
+    """D107: ең жиі таңдалған қате нұсқалар."""
+    return await service.teacher_distractors(teacher_id, _uuid(class_id))
 
 
 @router.get("/teacher/review-queue", response_model=ReviewQueueResponse)

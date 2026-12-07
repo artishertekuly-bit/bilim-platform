@@ -328,6 +328,10 @@ class RecordingConn:
         self.executed.append(sql)
         return "OK"
 
+    @asynccontextmanager
+    async def transaction(self):   # D107: дәлелдер журналы savepoint ішінде жазылады
+        yield
+
 
 class CompletionTests(unittest.IsolatedAsyncioTestCase):
     async def test_mixed_completion_writes_no_level_result(self) -> None:

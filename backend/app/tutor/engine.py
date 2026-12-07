@@ -12,6 +12,8 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from enum import StrEnum
 
+from ..mastery_scale import TUTOR_EXPOSED_MAX, TUTOR_MASTERED_MIN
+
 # ------------------------------------------------------------------ тұрақтылар (personarag §3)
 
 BLOOM_ORDER: tuple[str, ...] = ("REMEMBER", "UNDERSTAND", "APPLY", "ANALYZE", "EVALUATE", "CREATE")
@@ -87,8 +89,8 @@ def opens_by_exposure(tags: Tags) -> bool:
     student_evidence = tags.evidence_mode == "ACTIVE_CLAIM" and GAMMA_ARG.get(tags.arg_depth, 0.0) > 0
     return not student_evidence and tags.error_type not in DELTA_ERR
 
-EXPOSED_MAX = 0.30
-MASTERED_MIN = 0.75
+EXPOSED_MAX = TUTOR_EXPOSED_MAX      # D107: бір шкала — app/mastery_scale
+MASTERED_MIN = TUTOR_MASTERED_MIN
 DECAYED_SAVED_MIN = 0.70
 DECAYED_EFF_MAX = 0.55
 R_UP_MIN = 0.70

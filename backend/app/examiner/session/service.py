@@ -19,6 +19,7 @@ from typing import Any
 import asyncpg
 
 from ...i18n_messages import localize
+from ...evidence import record_exam_session
 from ...lang import normalize_lang
 from ...student_grade import student_grade
 from ...llm_gateway import LLMGateway, LLMRequestError, LLMStreamInterrupted, LLMUnavailableError, Task, get_gateway
@@ -51,6 +52,9 @@ from .dto import (
     AbandonRequest,
     AnswerRequest,
     AnswerResult,
+    DistractorResponse,
+    MisconceptionResponse,
+    TopicHeatmapResponse,
     ClassProfilesResponse,
     ClassRatingResponse,
     AppealRequest,
@@ -98,7 +102,13 @@ from . import topics as topic_search
 from .errors import ExaminerError, not_found, validation
 from .grading import AnswerInvalid, check_answer, check_hybrid_answer, extract_text_answer, feynman_too_short
 from .input_filter import check_code_filter, moderate_text
-from .analytics import class_profiles, class_rating
+from .analytics import (
+    class_misconceptions,
+    class_profiles,
+    class_rating,
+    class_top_distractors,
+    class_topic_heatmap,
+)
 from .review import (
     confirm_grade,
     fetch_grade_detail,
@@ -2739,6 +2749,8 @@ class ExaminerService:
             session_id,
         )
         await self._release_leases(conn, session_id)
+        # D107: әр бағаланған тапсырма — дәлелдер журналына (тьютор әлсіз тақырыпты осыдан ұсынады).
+        await record_exam_session(conn, session_id)
         if score is None:
             return
         await conn.execute(
@@ -2782,6 +2794,7 @@ class ExaminerService:
             session_id, score.p, score.part_d, score.part_a, score.mastered,
             score.is_final, score.x3_status, score.x3_rating_valid,
         )
+        await record_exam_session(conn, session_id)   # D107: жауап берілген тапсырмалар ғана (бағасы бар)
 
     async def abandon(self, student_id: str, session_id: str, request: AbandonRequest) -> ExamSession:
         request_id = str(request.client_request_id)
@@ -2997,6 +3010,19 @@ class ExaminerService:
     async def teacher_class_rating(self, teacher_id: str, class_id: str, book: str | None) -> ClassRatingResponse:
         async with self._pool.acquire() as conn:
             return await class_rating(conn, teacher_id, class_id, book, rag=self._rag)
+
+    # D107 (аудит 3.4): дәлелдер журналы мен емтихан жауаптарынан мұғалім аналитикасы.
+    async def teacher_topic_heatmap(self, teacher_id: str, class_id: str) -> TopicHeatmapResponse:
+        async with self._pool.acquire() as conn:
+            return await class_topic_heatmap(conn, teacher_id, class_id, rag=self._rag)
+
+    async def teacher_misconceptions(self, teacher_id: str, class_id: str) -> MisconceptionResponse:
+        async with self._pool.acquire() as conn:
+            return await class_misconceptions(conn, teacher_id, class_id, rag=self._rag)
+
+    async def teacher_distractors(self, teacher_id: str, class_id: str) -> DistractorResponse:
+        async with self._pool.acquire() as conn:
+            return await class_top_distractors(conn, teacher_id, class_id, rag=self._rag)
 
     async def teacher_grade_detail(self, teacher_id: str, grade_id: str) -> TeacherGradeDetail:
         async with self._pool.acquire() as conn:

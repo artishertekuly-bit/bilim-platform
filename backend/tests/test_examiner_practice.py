@@ -18,9 +18,17 @@ MIGRATION = ROOT / "supabase" / "migrations" / "20261201160000_examiner_practice
 class FakeConn:
     def __init__(self) -> None:
         self.calls: list[tuple[str, tuple]] = []
+        self.evidence: list[tuple] = []
+        self.topics = {"q1": "kz7.md#§3", "q2": "kz7.md#§4"}
 
     async def execute(self, sql, *args):
+        if "student_evidence_events" in sql:   # D107: дәлелдер журналы бөлек тексеріледі
+            self.evidence.append(args)
+            return
         self.calls.append((sql, args))
+
+    async def fetch(self, sql, *args):
+        return [{"question_id": q, "topic_id": self.topics[q]} for q in args[0] if q in self.topics]
 
     @asynccontextmanager
     async def transaction(self):
@@ -52,6 +60,12 @@ class RecordPracticeTests(unittest.TestCase):
         self.assertEqual(insert[6], [1, 0])
         self.assertIn("student_item_exposure", exposure_sql)
         self.assertEqual(exposure, (["u1"], ["q1"]))
+        # D107: жауаптар дәлелдер журналына — source = game, салмағы 0.25, ресми бағаға жазылмайды.
+        [args] = pool.conn.evidence
+        self.assertEqual(args[1], ["kz7.md#§3", "kz7.md#§4"])
+        self.assertEqual(args[3], ["game", "game"])
+        self.assertEqual(args[4], [True, False])
+        self.assertEqual(args[5], [0.25, 0.25])
 
     def test_nothing_to_write(self) -> None:
         pool = FakePool()

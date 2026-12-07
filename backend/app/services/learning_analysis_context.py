@@ -11,6 +11,7 @@ from dotenv import load_dotenv
 from fastapi import HTTPException
 from supabase import Client, create_client
 
+from app.mastery_scale import band_for, passed
 from app.schemas.learning_analysis import LearningAiMode, LearningAiRequest
 
 ROOT_DIR = Path(__file__).resolve().parents[3]
@@ -526,8 +527,7 @@ def _is_passed_attempt(row: dict[str, Any]) -> bool:
     if row.get("is_passed") is True:
         return True
 
-    score = _score_from_row(row)
-    return bool(score is not None and score >= 70)
+    return passed(_score_from_row(row))   # D107: MASTERY_BANDS.PASS_PERCENT
 
 
 def _lesson_id_from_row(row: dict[str, Any]) -> str | None:
@@ -963,19 +963,7 @@ def _priority_rank(priority: str | None) -> int:
 
 
 def _score_band(score: float | None) -> str:
-    if score is None:
-        return "unknown"
-
-    if score < 50:
-        return "needs_immediate_review"
-
-    if score < 65:
-        return "needs_review"
-
-    if score < 80:
-        return "developing"
-
-    return "stable"
+    return band_for(score)   # D107: бір шкала — app/mastery_scale.MASTERY_BANDS
 
 
 def _progress_band(progress_pct: int | float | None) -> str:

@@ -9,21 +9,72 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from typing import Any
 
+from ...evidence import LEDGER_ERRORS
 from .dto import (
     ClassBook,
     ClassProfilesResponse,
     ClassRatingResponse,
     ClassStudentProfiles,
+    DistractorResponse,
+    DistractorRow,
     LevelResult,
+    MisconceptionCluster,
+    MisconceptionResponse,
     RatingEntry,
     SubjectInfo,
     SubjectProfile,
+    TopicHeatmapResponse,
+    TopicHeatRow,
 )
 from .errors import not_found
 from .review import _classes_ready
+
+# D107 (аудит 3.4): мұғалім тек P1–P4 мен F-ті көретін. Енді дәлелдер журналынан (public.student_evidence_events) және
+# емтихан жауаптарынан — қай тақырып әлсіз, қандай қате түсінік, қай қате нұсқа жиі таңдалады. Тек SQL, LLM жоқ.
+ANALYTICS_DAYS = 60
+ANALYTICS_LIMIT = 30
+
+HEATMAP_SQL = f"""
+select node_id, textbook_id, count(distinct student_id)::int as students, count(*)::int as events,
+       (count(*) filter (where not is_correct))::int as failures,
+       (sum(case when is_correct then weight else 0 end) / nullif(sum(weight), 0))::float8 as correct_rate
+from public.student_evidence_events
+where student_id = any($1::uuid[]) and created_at > now() - interval '{ANALYTICS_DAYS} days'
+group by node_id, textbook_id
+order by correct_rate asc nulls last, failures desc
+limit $2
+"""
+
+MISCONCEPTIONS_SQL = f"""
+with wrong as (
+  select * from public.student_evidence_events
+  where student_id = any($1::uuid[]) and not is_correct and created_at > now() - interval '{ANALYTICS_DAYS} days'
+)
+select w.node_id, w.error_type, count(distinct w.student_id)::int as students, count(*)::int as events,
+       max(w.created_at) as last_at,
+       (array_agg(distinct q.question_content ->> 'stem') filter (where q.question_id is not null))[1:3] as examples
+from wrong w
+left join examiner.session_items i on w.source = 'exam' and i.item_id::text = w.item_id
+left join examiner.questions q on q.question_id = i.question_id
+group by w.node_id, w.error_type
+order by students desc, events desc
+limit $2
+"""
+
+DISTRACTORS_SQL = """
+select al.question_id::text as question_id, q.topic_id, q.question_content, al.answer ->> 'option_id' as option_id,
+       count(*)::int as picks, count(distinct al.student_id)::int as students
+from examiner.answer_log al
+join examiner.questions q on q.question_id = al.question_id
+where al.student_id = any($1::uuid[]) and q.format = 'mcq' and al.c = 0 and al.answer ? 'option_id'
+group by al.question_id, q.topic_id, q.question_content, al.answer ->> 'option_id'
+order by picks desc, students desc
+limit $2
+"""
 
 
 @dataclass(frozen=True)
@@ -178,3 +229,60 @@ async def class_rating(conn: Any, teacher_id: str, class_id: str, book: str | No
         full_count=len(candidates),
         entries=rank_entries(candidates),
     )
+
+
+async def _ledger_rows(conn: Any, sql: str, students: list[str], limit: int) -> list[Any]:
+    """Журнал әлі көшірілмесе не рұқсат жоқ болса — бос тізім (бет құламайды)."""
+    if not students:
+        return []
+    try:
+        return list(await conn.fetch(sql, students, limit))
+    except LEDGER_ERRORS:
+        return []
+
+
+async def class_topic_heatmap(conn: Any, teacher_id: str, class_id: str, rag: Any = None,
+                              limit: int = ANALYTICS_LIMIT) -> TopicHeatmapResponse:
+    """Тақырыптардың жылу картасы: әр § бойынша оқушы саны, оқиға, қате және салмақты дұрыс үлесі (әлсізі жоғарыда)."""
+    scope = await load_class(conn, teacher_id, class_id, rag)
+    rows = await _ledger_rows(conn, HEATMAP_SQL, scope.students, limit)
+    return TopicHeatmapResponse(class_id=class_id, days=ANALYTICS_DAYS, topics=[
+        TopicHeatRow(node_id=r["node_id"], textbook_id=r["textbook_id"], students=r["students"], events=r["events"],
+                     failures=r["failures"],
+                     correct_rate=None if r["correct_rate"] is None else round(float(r["correct_rate"]), 4))
+        for r in rows
+    ])
+
+
+async def class_misconceptions(conn: Any, teacher_id: str, class_id: str, rag: Any = None,
+                               limit: int = ANALYTICS_LIMIT) -> MisconceptionResponse:
+    """Қате түсінік кластерлері: § × қате түрі, оқушы саны, соңғы мысалдар (емтихан сұрақтарының мәтіні)."""
+    scope = await load_class(conn, teacher_id, class_id, rag)
+    rows = await _ledger_rows(conn, MISCONCEPTIONS_SQL, scope.students, limit)
+    return MisconceptionResponse(class_id=class_id, days=ANALYTICS_DAYS, clusters=[
+        MisconceptionCluster(node_id=r["node_id"], error_type=r["error_type"], students=r["students"],
+                             events=r["events"], last_at=r["last_at"],
+                             examples=[e for e in (r["examples"] or []) if e])
+        for r in rows
+    ])
+
+
+def _option_text(content: Any, option_id: str | None) -> str:
+    data = json.loads(content) if isinstance(content, str) else (content or {})
+    return next((str(o.get("text") or "") for o in data.get("options") or [] if o.get("id") == option_id), "")
+
+
+async def class_top_distractors(conn: Any, teacher_id: str, class_id: str, rag: Any = None,
+                                limit: int = ANALYTICS_LIMIT) -> DistractorResponse:
+    """Сыныптың емтихан тесттерінде ең жиі таңдалған қате нұсқалар — оқушы неге қателесетінін көрсетеді."""
+    scope = await load_class(conn, teacher_id, class_id, rag)
+    rows = list(await conn.fetch(DISTRACTORS_SQL, scope.students, limit)) if scope.students else []
+    out = []
+    for r in rows:
+        content = json.loads(r["question_content"]) if isinstance(r["question_content"], str) else r["question_content"]
+        out.append(DistractorRow(
+            question_id=r["question_id"], node_id=r["topic_id"], stem=str((content or {}).get("stem") or ""),
+            option_id=r["option_id"], option_text=_option_text(content, r["option_id"]), picks=r["picks"],
+            students=r["students"],
+        ))
+    return DistractorResponse(class_id=class_id, distractors=out)

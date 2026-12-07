@@ -14,6 +14,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from ...evidence import GAME_TOPICS_SQL, Evidence, record_evidence
 from ...lang import normalize_lang
 
 CONTEXT_KIND_CHARS = 40
@@ -71,4 +72,13 @@ async def record_practice(pool: Any, entries: Sequence[PracticeEntry]) -> tuple[
             )
         if shown:
             await conn.execute(UPSERT_EXPOSURE, [e.student_id for e in shown], [e.question_id for e in shown])
+        if answered:
+            # D107: ойын жауабы дәлелдер журналына салмағы 0.25-пен (тек журнал: ресми P/F оны оқымайды, D3).
+            topics = {r["question_id"]: r["topic_id"]
+                      for r in await conn.fetch(GAME_TOPICS_SQL, [e.question_id for e in answered])}
+            await record_evidence(conn, [
+                Evidence(e.student_id, topics[e.question_id], "game", bool(e.c),
+                         error_type=None if e.c else "GAME_WRONG", session_id=e.context_id)
+                for e in answered if e.question_id in topics
+            ])
     return len(answered), len(shown)

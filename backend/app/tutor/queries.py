@@ -308,6 +308,11 @@ group by t.subject_id, s.name_kk, s.sort_order
 order by s.sort_order nulls last, s.name_kk
 """
 
+# D107: әлсіз § атаулары (RAG базасы) — тьютор оларды қайталауға өзі ұсынады.
+PARAGRAPH_TITLES = """/* tutor:paragraph_titles */
+select topic_id, paragraph_title from corpus.paragraphs where topic_id = any($1::text[])
+"""
+
 ALIAS_PAGE = """/* tutor:alias_page */
 select a.node_id, a.alias from tutor.tutor_node_aliases a
 join tutor.tutor_nodes n on n.node_id = a.node_id and n.is_learnable
