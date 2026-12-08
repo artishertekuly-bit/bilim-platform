@@ -382,7 +382,7 @@ CANDIDATES: мәтінде аты аталған түйіндер (aliases, TTL 
 TAGS (tutor_tags, small)  ∥  GRAPH (алғышарт, тәуелді, көрші, ағаш күйі, соңғы қателер)
   → help-guard (D87) → кіріс қақпасы (gate) → түйінді жаңарту (engine) → маршрут (сценарий + мәнер)
 NODE_CHUNKS: ранг — фокус 6, көрші 3, аталған 1, вектор 2, фокус сипаттамасының ақпарат үлесі × 6
-            бюджет: narrow 2×600 · default 2×900 · broad 3×1200 таңба
+            бюджет: narrow 2×850 (D109) · default 2×900 · broad 3×1200 таңба
 REPLY (tutor_reply, SSE ағын) → FINALIZE (1 сұрау, `last_interaction` compare-and-swap; қақтығыста FOR UPDATE)
 ```
 

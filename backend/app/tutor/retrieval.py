@@ -31,7 +31,7 @@ MAX_CHUNKS = 2           # жауапқа 1–2 дәл чанк (D88)
 CHUNK_EXCERPT_CHARS = 900
 # D105: контекст көлемі сұраудың ауқымына қарай: нақты сұрақ — шағын, кең сұрақ — толық. (чанк саны, үзінді ұзындығы)
 CONTEXT_BUDGETS: dict[str, tuple[int, int]] = {
-    "narrow": (2, 600),
+    "narrow": (2, 850),   # D109: 600 → 850, нақты сұрақтың күні мен есімі көрші сөйлемде қалмас үшін
     "default": (MAX_CHUNKS, CHUNK_EXCERPT_CHARS),
     "broad": (3, 1200),
 }
@@ -349,21 +349,30 @@ def excerpt(content: str, terms: Sequence[tuple[str, int]], limit: int = CHUNK_E
     sentences = _SENTENCE_RE.split(body)
     # Сөйлемнің ұпайы — ішіндегі кілт сөз/дерек салмағының қосындысы: деректі көп сөйлем бірінші алынады (D105).
     scores = [sum(w for term, w in terms if term in s.lower()) for s in sentences]
-    hits = {i for i, score in enumerate(scores) if score > 0}
+    hits = [i for i, score in enumerate(scores) if score > 0]
     if not hits:
         return (head + " " + body[:budget]).strip()
-    keep: list[int] = []
-    for i in sorted(hits):
-        for j in (i - 1, i, i + 1):
-            if 0 <= j < len(sentences) and j not in keep:
-                keep.append(j)
-    picked: list[int] = []
+    picked: set[int] = set()
     used = 0
-    for j in sorted(keep, key=lambda k: (k not in hits, -scores[k], k)):  # алдымен ұпайы жоғары сөйлемдер
-        if used + len(sentences[j]) + 1 > budget:
-            continue
-        picked.append(j)
-        used += len(sentences[j]) + 1
+
+    def take(group: Sequence[int]) -> bool:
+        nonlocal used
+        new = [j for j in group if 0 <= j < len(sentences) and j not in picked]
+        need = sum(len(sentences[j]) + 1 for j in new)
+        if used + need > budget:
+            return False
+        picked.update(new)
+        used += need
+        return True
+
+    ranked = sorted(hits, key=lambda k: (-scores[k], k))   # алдымен ұпайы жоғары сөйлемдер
+    # D109: кілт сөзі бар сөйлем келесі сөйлемімен бірге алынады: «Аңырақай шайқасы. Бұл шайқас 1730 жылы…» —
+    # есімдікпен басталатын жалғасы (күн, орын, есім) кілт сөзсіз болғанымен үзілмеуі керек. Сыймаса — жалғыз өзі.
+    for i in ranked:
+        if not take((i, i + 1)):
+            take((i,))
+    for i in ranked:                                        # бюджет қалса — алдыңғы сөйлем де
+        take((i - 1,))
     ordered = " ".join(sentences[j] for j in sorted(picked))
     return (head + " " + (ordered or body[:budget])).strip()
 
