@@ -143,7 +143,8 @@ class ReplyPromptTests(unittest.TestCase):
                                  student_text="б", digest="Жаңа танысқан: Керей")
         self.assertEqual(a[0].content, b[0].content)
         self.assertEqual(a[0].content, SYSTEM)
-        self.assertIn("<route>scenario=3A; style=CLEAR_EXPLAINER</route>", a[1].content)
+        # D108: модель 8 мәнер кілтін емес, 5 дауыстың бірін көреді.
+        self.assertIn("<route>scenario=3A; voice=CLEAR_GUIDE</route>", a[1].content)
         # ≥ 1024 токен: префикс кэші іске қосылады. Ағылшын мәтіні ~4 таңба/токен (2026-12-08), сондықтан шек 5000 таңба.
         self.assertGreater(len(SYSTEM), 5000)
 
@@ -163,7 +164,9 @@ class ReplyPromptTests(unittest.TestCase):
 
     def test_light_scenarios_use_cheap_variant(self) -> None:
         self.assertEqual([reply_variant(s) for s in ("INJECTION", "EMPATHY", "META", "GENERAL")], ["light"] * 4)
-        self.assertEqual([reply_variant(s) for s in ("1", "2", "4", "6B", "9")], [None] * 5)
+        # D108 (гибрид): тура түсіндіру мен бекіту де арзан модельде; жетелеу, жауапты ұстау, түзету — сапалы модельде.
+        self.assertEqual([reply_variant(s) for s in ("1", "2", "3A", "11")], ["light"] * 4)
+        self.assertEqual([reply_variant(s) for s in ("3B", "4", "6B", "7", "8", "9", "10")], [None] * 7)
 
     def test_meta_guide_does_not_invent_missing_groups(self) -> None:
         # D105: қайталау тақырыбын бэкенд таңдайды (дайджесттегі «Қайталауға»), ереже қысқа.

@@ -455,7 +455,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         prompt = "\n".join(m.content for m in gw.reply_messages)
         self.assertIn("Керей мен Жәнібек", prompt)
         self.assertIn("<student_message>", prompt)
-        self.assertEqual(gw.variants, [None])  # оқу сценарийі — сапалы модель
+        self.assertEqual(gw.variants, ["light"])  # D108 (гибрид): 3A — тура түсіндіру, арзан модельде
 
     async def test_learning_turn_uses_six_queries(self) -> None:
         # D88: бір оқу қадамы — 6 statement (бұрын ~30), бөлек BEGIN/COMMIT жоқ. Атаулар алдын ала жүктелген.

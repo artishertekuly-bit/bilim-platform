@@ -56,7 +56,7 @@ class PromptRuleTests(unittest.TestCase):
         self.assertNotIn("<reply_language>", SYSTEM)   # тіл ережесі бейтарап; ru/en нұсқауы бөлек
 
     def test_length_rule_defers_to_notes(self) -> None:
-        self.assertIn("If <notes> gives the reply length, keep to it", SYSTEM)
+        self.assertIn("If <notes> or <audience> gives the reply length, keep to it", SYSTEM)
 
 
 class NodeStateTests(unittest.TestCase):
@@ -186,13 +186,13 @@ class ContextScopeTests(unittest.IsolatedAsyncioTestCase):
         calls, gw = await self.run_turn(tags(), "Қазақ хандығы туралы айтып берші")
         self.assertEqual((calls[-1]["limit"], calls[-1]["max_chars"]), R.CONTEXT_BUDGETS["broad"])
         self.assertIn(SCOPE_NOTES["broad"], gw.reply_messages[1].content)
-        self.assertEqual(gw.variants, [None])            # сапалы модель, әдепкі шығыс шегі
+        self.assertEqual(gw.variants, ["light"])         # D108 (гибрид): тура түсіндіру арзан модельде
 
     async def test_narrow_request_gets_small_context_and_short_answer(self) -> None:
         calls, gw = await self.run_turn(tags(intent="FACT_LOOKUP"), "Қазақ хандығы қашан құрылды?")
         self.assertEqual((calls[-1]["limit"], calls[-1]["max_chars"]), R.CONTEXT_BUDGETS["narrow"])
         self.assertIn(SCOPE_NOTES["narrow"], gw.reply_messages[1].content)
-        self.assertEqual(gw.variants, ["narrow"])        # шығыс токен шегі тар нұсқа (config: tutor_reply.narrow)
+        self.assertEqual(gw.variants, ["light"])         # D108 (гибрид): нақты тура жауап арзан модельде
 
 
 class TestItemTests(NodeStateServiceTests):

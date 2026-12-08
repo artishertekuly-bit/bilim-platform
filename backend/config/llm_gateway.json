@@ -90,7 +90,7 @@
     "second_grading": { "model": "second_grading", "mode": "sync", "temperature": 0, "reasoning_effort": "medium", "max_output_tokens": 4000, "timeout_s": 90 },
     "explanation": { "model": "small", "mode": "sync", "temperature": 0.3, "reasoning_effort": "low", "max_output_tokens": 2000, "timeout_s": 20 },
     "tutor_reply": {
-      "model": "strong", "mode": "stream", "temperature": 0.7, "reasoning_effort": "none", "max_output_tokens": 1200, "timeout_s": 60, "fallback": ["reserve"], "prompt_cache": true,
+      "model": "strong", "mode": "stream", "temperature": 0.7, "reasoning_effort": "none", "max_output_tokens": 600, "timeout_s": 60, "fallback": ["reserve"], "prompt_cache": true,
       "variants": {
         "light": { "model": "small", "reasoning_effort": "none", "max_output_tokens": 700 },
         "narrow": { "max_output_tokens": 400 }

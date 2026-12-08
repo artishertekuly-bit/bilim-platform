@@ -64,11 +64,14 @@ from ..lang import normalize_lang
 from ..translate import translate_query_to_kk
 from .prompts import (
     BLOCKED_TEXT,
+    CLAIM_NOTE,
     DIRECT_ANSWER_SCENARIOS,
+    HOLD_NOTE,
     NO_TEXTBOOK_SCENARIOS,
+    PASTE_NOTE,
+    RECENT_ERRORS_NOTE,
     REPLY_PROMPT_REF,
     SCOPE_NOTES,
-    TEST_ITEM_NOTE,
     SSE_INTERNAL,
     SSE_PENDING,
     SSE_UNAVAILABLE,
@@ -78,7 +81,9 @@ from .prompts import (
     reply_variant,
     safety_texts,
     suggestions_for,
+    test_item_note,
 )
+from .reply_filter import ReplyFilter
 from ..evidence import record_evidence, remediation_topics, tutor_evidence
 from ..student_grade import student_grade
 from .tags import (
@@ -141,6 +146,16 @@ def _int(value: Any) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
+def answer_leak_suspect(reply: str, options: Sequence[str]) -> bool:
+    """D108: жауапта тест нұсқасының мәтіні бар ма (сөз басынан; қазақша жалғау — «Әбілқайырдың» — да саналады)."""
+    text = reply.casefold()
+    for option in options:
+        value = option.strip().casefold()
+        if value and re.search(r"(?<!\w)" + re.escape(value) + (r"(?!\d)" if value[-1:].isdigit() else ""), text):
+            return True
+    return False
+
+
 def daily_token_limit() -> int:
     try:
         return max(1, int(os.getenv("TUTOR_DAILY_TOKEN_LIMIT", str(DEFAULT_DAILY_TOKENS))))
@@ -175,7 +190,8 @@ class TurnPlan:
     notes: list[str] = field(default_factory=list)
     next_state: dict[str, Any] = field(default_factory=dict)
     coverage: float | None = None   # D105: жауап жаңа фокус түйіннің ақпаратын қаншалық қамтыды (ашу шарты)
-    test_item: bool = False         # D105: оқушы тест сұрағын жіберді (маршрут жетелеуге ауысты)
+    test_item: bool = False         # D105/D108: оқушы тест сұрағын жіберді (кез келген сценарийде танылады)
+    options: list[str] = field(default_factory=list)   # D108: тест нұсқалары (тыйым тізімі, answer_leak_suspect)
 
 
 @dataclass
@@ -681,6 +697,7 @@ class TutorService:
         active_bridge = _int(state.get("bridge"))
         recent_styles = tuple(state.get("styles") or ())
         unanswered = int(state.get("unanswered") or 0)
+        withheld = _int(state.get("withheld")) or 0
         prev_candidates = [i for i in (state.get("candidates") or []) if _int(i) is not None]
         tutor_last = next((h["text"] for h in reversed(turn.history) if h["role"] == "tutor"), "")
         episodic = [(h["role"], h["text"]) for h in turn.history[-EPISODIC_K:]]
@@ -763,7 +780,7 @@ class TutorService:
         plan = await self._plan(
             student_id=turn.student_id, tags=tags, gate=gate, info=info, candidates=candidates, graph=graph,
             now=now, prev_focus=prev_focus, recent_styles=recent_styles, unanswered=unanswered, text=text,
-            lengths=turn.lengths, prev_recall=_int(state.get("recall")),
+            lengths=turn.lengths, prev_recall=_int(state.get("recall")), withheld=withheld,
             remediation=frozenset(t.node_id for t in await self._remediation(turn.student_id)),
         )
 
@@ -826,7 +843,8 @@ class TutorService:
 
         # 4-қадам: жауап ағыны. Жеңіл сценарийлер — арзан модель (D88).
         variant = reply_variant(plan.scenario, context_scope)
-        tag_filter = V.VisualTagFilter()   # [[VISUAL:…]] клиентке де, сақталатын мәтінге де бармайды
+        # D108: [[VISUAL:…]], ішкі белгілер мен `**`/`__` клиентке де, сақталатын мәтінге де бармайды.
+        tag_filter = ReplyFilter()
         messages: list[Any] = []
         if not_in_database:
             visual_candidates = []
@@ -898,6 +916,12 @@ class TutorService:
             meta["not_in_database"] = True
         if plan.test_item:
             meta["test_item"] = True
+        # D108: жауап сапасының арзан метрикалары (LLM-сіз).
+        meta["question_marks"] = reply_text.count("?") + reply_text.count("？")
+        meta["label_stripped"] = tag_filter.label_stripped
+        if plan.options:
+            meta["options"] = plan.options
+            meta["answer_leak_suspect"] = answer_leak_suspect(reply_text, plan.options)
         async with self._pool.acquire() as conn:
             ok = await self._finalize(conn, turn, rows, next_state, reply_text, meta, now.date(), usage.tokens)
         usage.recorded = True
@@ -1069,6 +1093,7 @@ class TutorService:
         lengths: list[int],
         prev_recall: int | None = None,
         remediation: frozenset[str] = frozenset(),
+        withheld: int = 0,
     ) -> TurnPlan:
         """2-қадам: маршрут пен контекст түйіндері. Граф пен күй GRAPH-тан келді; ағаш мұнда жазылмайды (§3.5)."""
         alias = {c.node_id: c.alias for c in candidates}
@@ -1163,10 +1188,13 @@ class TutorService:
             known_neighbor=known_neighbor, unanswered_questions=unanswered, recent_styles=recent_styles,
             recall_pending=prev_recall is not None and prev_recall == focal,
             recently_seen=last_seen is not None and now - last_seen < E.RECALL_MIN_GAP,
+            withheld_streak=withheld,
         ))
         # D105: тест сұрағы көшірілсе, тікелей жауап беретін сценарий жетелеуге (4) ауысады — модель тануын күтпейміз.
-        test_item = E.is_test_item(text) and route.scenario in DIRECT_ANSWER_SCENARIOS
-        if test_item:
+        # D108: тест сұрағы кез келген сценарийде танылады (ескертпе мен нұсқалар тізімі бәрінде беріледі).
+        test_item = E.is_test_item(text)
+        options = E.option_values(text) if test_item else []
+        if test_item and route.scenario in DIRECT_ANSWER_SCENARIOS:
             route = replace(route, scenario="4", graph_action="STAY",
                             style=E.apply_rhythm(E.SCENARIO_STYLE["4"], recent_styles))
 
@@ -1191,18 +1219,20 @@ class TutorService:
 
         notes: list[str] = []
         if test_item:
-            notes.append(TEST_ITEM_NOTE)
+            notes.append(test_item_note(options))
+        if test_item or route.scenario in E.WITHHOLD_SCENARIOS:
+            # D108: дайын жауапты ұстау мен қысқалық — динамикалық <notes> ішінде (кэш префиксі өзгермейді).
+            notes.append(HOLD_NOTE)
         if remediate:
             notes.append(REMEDIATION_NOTE)
         if paste:
-            notes.append("Оқушы күтпеген жерден ұзын, дайын абзац жіберді. Мақтама: тақырыпты өз сөзімен БІР сөйлеммен "
-                         "түсіндіріп беруін сұра.")
+            notes.append(PASTE_NOTE)
         if route.scenario == "3B" and tags.evidence_mode == "ACTIVE_CLAIM":
-            notes.append("Оқушы өз ойын айтты: оны жеңіл бағалап, толықтыратын бір нақтылау сұрақ қой.")
+            notes.append(CLAIM_NOTE)
         errors = [f"{name} ({kind})" for name, kind in graph.errors if name != info[focal].name]
         if errors:
             # Толық дайджест тек META-да; мұнда — тек соңғы қате түсініктер (D88).
-            notes.append("Оқушының соңғы қиындықтары: " + ", ".join(errors[:3]) + ". Қажет болса ғана еске ал.")
+            notes.append(RECENT_ERRORS_NOTE.format(errors=", ".join(errors[:3])))
 
         chunk_entities = list(info[focal].entity_ids)
         if route.graph_action == "BACKWARD" and parent is not None:
@@ -1222,14 +1252,16 @@ class TutorService:
             parent=parent if route.graph_action == "BACKWARD" else None,
             bridge=bridge if route.graph_action == "FORWARD" else None,
             tag_bridge=tags.bridge_node, paste_suspect=paste, update_focal=update_focal, test_item=test_item,
-            nodes=nodes, chunk_entities=chunk_entities[:40], notes=notes,
+            options=options, nodes=nodes, chunk_entities=chunk_entities[:40], notes=notes,
             next_state=self._next_state(next_focus, next_bridge, recent_styles, route.style, next_unanswered,
-                                        recall=focal if route.scenario == "7" else None),
+                                        recall=focal if route.scenario == "7" else None,
+                                        withheld=E.next_withheld(withheld, route.scenario, tags)),
         )
 
     @staticmethod
     def _next_state(focus: int | None, bridge: int | None, styles: tuple[str, ...], style: str,
-                    unanswered: int, *, recall: int | None = None) -> dict[str, Any]:
-        """`recall` (D107): осы қадамда еске түсіру тірегі берілген түйін; келесі қадамда «білмеймін» — тікелей жауап."""
+                    unanswered: int, *, recall: int | None = None, withheld: int = 0) -> dict[str, Any]:
+        """`recall` (D107): осы қадамда еске түсіру тірегі берілген түйін; келесі қадамда «білмеймін» — тікелей жауап.
+        `withheld` (D108): қатарынан жауап ұсталған қадамдар; кіріс қақпасы мен фокуссыз хабарлама оны нөлдейді."""
         return {"focus": focus, "bridge": bridge, "styles": list(E.push_style(styles, style)), "unanswered": unanswered,
-                "recall": recall}
+                "recall": recall, "withheld": withheld}

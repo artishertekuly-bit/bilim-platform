@@ -72,6 +72,8 @@ export default function TutorPage() {
   const [blocked, setBlocked] = useState<{ reason: BlockedReason; until: string | null } | null>(null);
   const [failed, setFailed] = useState<FailedSend | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // D108 (Tutor.dc.html): соңғы жауаптың астындағы ұсыныс чиптері (SSE `done.suggestions`); жібергенде жасырылады.
+  const [chips, setChips] = useState<string[]>([]);
   const abortRef = useRef<AbortController | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
 
@@ -89,6 +91,7 @@ export default function TutorPage() {
     setBlocked(data.blocked_reason ? { reason: data.blocked_reason, until: data.blocked_until } : null);
     setFailed(null);
     setNotice(null);
+    setChips([]);
   }, [conversation.data]);
 
   useEffect(() => () => abortRef.current?.abort(), []);
@@ -131,6 +134,7 @@ export default function TutorPage() {
       setSending(true);
       setFailed(null);
       setNotice(null);
+      setChips([]);
       const tutorKey = `local-tutor-${requestId}`;
       setLines((current) => [
         ...current.filter((line) => line.key !== `local-student-${requestId}` && line.key !== tutorKey),
@@ -153,6 +157,7 @@ export default function TutorPage() {
                   line.key === tutorKey ? { ...line, key: payload.message_id, pending: false, visuals: payload.visuals } : line,
                 ),
               );
+              setChips(payload.suggestions ?? []);
             },
             onBlocked: (payload) => {
               setLines((current) =>
@@ -299,6 +304,22 @@ export default function TutorPage() {
               </div>
             ),
           )}
+
+          {chips.length && !sending && !blocked ? (
+            <div role="group" aria-label={t('tutor.suggestions')} className="flex flex-wrap gap-2">
+              {chips.map((chip) => (
+                <button
+                  key={chip}
+                  type="button"
+                  disabled={inputDisabled}
+                  onClick={() => void send(chip)}
+                  className="h-11 rounded-full border border-bl-field bg-white px-4 text-sm font-semibold text-bl-ink disabled:opacity-60"
+                >
+                  {chip}
+                </button>
+              ))}
+            </div>
+          ) : null}
 
           <div ref={endRef} />
         </div>

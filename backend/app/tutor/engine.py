@@ -66,22 +66,89 @@ def coverage(reply: str, description: str) -> float:
     return len(units & info_units(reply)) / len(units)
 
 
-# Нұсқа әріптері: латын A–E, кирилл А–Е, қазақ тесттеріндегі кирилл «С» және «Ә».
-_OPTION_RE = re.compile(r"(?:^|[\s(])([A-Ea-eА-ЕСӘа-есә])\s*[).]\s+\S", re.MULTILINE)
+# Нұсқа белгілері: латын A–E, кирилл А–Е (қазақ тесттеріндегі «С», «Ә» де), не 1–5 сандары; артынан «)» не «.».
+# D108: «.» белгісі тек жол басында не цифрдың алдында саналады — «А. Байтұрсынұлы, Ә. Бөкейханов, С. Сейфуллин»
+# сияқты инициалдар тест емес. «A)1723» (бос орынсыз) де танылады.
+_MARK_RE = re.compile(r"(?<![^\s(])([A-Ea-eА-ЕСӘа-есә]|[1-5])\s*([).])", re.MULTILINE)
+_UPPER = "A-ZА-ЯЁӘҒҚҢӨҰҮҺІ"
+# D108: «1729 или 1730?», «Керей немесе Жәнібек?» — екі нұсқалы таңдау (екі жағы да сан не бас әріпті атау).
+_CHOICE_RE = re.compile(
+    rf"(?<![\w-])(\d{{3,4}}|[{_UPPER}][\w’'-]*)(?:\s+(?:году|жылы|ж\.))?\s+(или|немесе|or)\s+(?:в\s+)?"
+    rf"(\d{{3,4}}|[{_UPPER}][\w’'-]*)(?![\w-])"
+)
+_YEAR_RE = re.compile(r"(?<!\d)\d{3,4}(?!\d)")
 _TEST_PHRASE_RE = re.compile(
     r"дұрыс\s+жауап(?:ты)?\s+(?:таңда|белгіле|көрсет)|дұрыс\s+нұсқа|тест\s+сұра"
     r"|выбери(?:те)?\s+(?:правильный|верный)\s+(?:ответ|вариант)|правильный\s+вариант"
     r"|choose\s+the\s+(?:correct|right)\s+(?:answer|option)|which\s+of\s+the\s+following",
     re.IGNORECASE,
 )
+MAX_OPTIONS = 6
+MAX_OPTION_CHARS = 80
+
+
+def _option_marks(text: str) -> list[re.Match[str]]:
+    """Нұсқа белгілері (≥ 3 түрлі болса ғана): әріптер не 1,2,3… сандары. Сандар тек сұрақтан («?» не «:») кейін."""
+    letters: list[re.Match[str]] = []
+    digits: list[re.Match[str]] = []
+    for m in _MARK_RE.finditer(text):
+        if m.group(2) == ".":
+            line_start = text.rfind("\n", 0, m.start()) + 1
+            at_line_start = not text[line_start:m.start()].strip()
+            after = text[m.end():].lstrip(" \t")
+            if not at_line_start and not after[:1].isdigit():
+                continue
+        (digits if m.group(1).isdigit() else letters).append(m)
+    if len({m.group(1).upper() for m in letters}) >= 3:
+        return letters
+    first = digits[0].start() if digits else 0
+    if {"1", "2", "3"} <= {m.group(1) for m in digits} and re.search(r"[?:]", text[:first]):
+        return digits
+    return []
+
+
+def _choice(text: str) -> tuple[str, str] | None:
+    if "?" not in text:
+        return None
+    for m in _CHOICE_RE.finditer(text):
+        left, word, right = m.group(1), m.group(2), m.group(3)
+        if word == "or" and not (left.isdigit() and right.isdigit()):
+            continue
+        # Таңдау сұрақтың соңында тұрады: «…Керей немесе Жәнібек ме?», «…1729 или 1730 году?».
+        rest = text[m.end():]
+        mark = rest.find("?")
+        if mark < 0 or len(rest[:mark].split()) > 2:
+            continue
+        return left, right
+    return None
+
+
+def option_values(text: str) -> list[str]:
+    """D108: тест сұрағының нұсқа мәтіндері («1723», «Әбілқайыр хан»): жауап промптына тыйым тізімі және жауаптан
+    кейінгі `answer_leak_suspect` тексерісі үшін. Белгісіз форматта — сұрақтағы жылдар; тест емес болса — бос."""
+    text = text or ""
+    values: list[str] = []
+    marks = _option_marks(text)
+    for i, m in enumerate(marks):
+        end = marks[i + 1].start() if i + 1 < len(marks) else len(text)
+        value = text[m.end():end].split("\n", 1)[0].strip().rstrip(",;.").strip()
+        if value:
+            values.append(value[:MAX_OPTION_CHARS])
+    if not values:
+        pair = _choice(text)
+        if pair:
+            values = list(pair)
+    if not values and _TEST_PHRASE_RE.search(text):
+        values = _YEAR_RE.findall(text)
+    return list(dict.fromkeys(values))[:MAX_OPTIONS]
 
 
 def is_test_item(text: str) -> bool:
-    """D105: оқушы тест сұрағын көшіріп жіберді ме ($0): «дұрыс жауапты таңда» сияқты тіркес не ≥ 3 түрлі нұсқа
-    әрпі («A) … B) … C) …»). Модель мұны өзі тануы керек емес — маршрутты бэкенд жетелеуге (4) ауыстырады."""
-    if _TEST_PHRASE_RE.search(text or ""):
-        return True
-    return len({m.group(1).upper() for m in _OPTION_RE.finditer(text or "")}) >= 3
+    """D105: оқушы тест сұрағын көшіріп жіберді ме ($0): «дұрыс жауапты таңда» сияқты тіркес, ≥ 3 түрлі нұсқа
+    белгісі («A) … B) … C) …», «1) 2) 3)») не екі нұсқалы таңдау («1729 или 1730?», D108). Модель мұны өзі тануы
+    керек емес — бэкенд ескертпе қосады, ал тікелей жауап беретін маршрутты жетелеуге (4) ауыстырады."""
+    text = text or ""
+    return bool(_TEST_PHRASE_RE.search(text) or _option_marks(text) or _choice(text))
 
 
 def opens_by_exposure(tags: Tags) -> bool:
@@ -106,6 +173,11 @@ REVIEW_SPACING = timedelta(hours=20)
 # осынша уақыт өткенде ғана: жаңа ғана түсіндірілген тақырыпты «есіңе түсір» деу — жаттығу емес, кедергі.
 RECALL_MIN_GAP = timedelta(hours=1)
 CAP_DIRECT = 3            # жауапсыз қалған сұрақтар: 3-тен бастап тек тікелей жауап (1-сценарий)
+# D108: дайын жауапты ұстайтын сценарийлер. Оқушы қатарынан екі рет толық дәлел бере алмаса (таяз жауап, «білмеймін»),
+# Сократтық режим (8) қысқа жауап пен бір саты жоғары сұраққа (11) ауысады. `unanswered` тек тақырып ауысқанда өседі,
+# сондықтан бұл тұзақты өзі ұстамайды.
+WITHHOLD_SCENARIOS = frozenset({"3B", "7", "8"})
+WITHHOLD_CAP = 2
 SECONDS_PER_DAY = 86_400.0
 
 BRIGHT_STYLES = frozenset({"STORYTELLING_DILEMMA", "PLAYFUL_CHALLENGER"})
@@ -362,6 +434,7 @@ class RouteInput:
     recent_styles: tuple[str, ...] = ()
     recall_pending: bool = False        # D107: алдыңғы қадамда осы түйінге еске түсіру тірегі (7) берілді
     recently_seen: bool = False         # D107: түйінмен соңғы әрекет RECALL_MIN_GAP ішінде (сол әңгіме)
+    withheld_streak: int = 0            # D108: қатарынан жауап ұсталған (3B/7/8) және оқушы толық дәлел бермеген қадамдар
 
 
 @dataclass(frozen=True)
@@ -413,6 +486,9 @@ def choose_scenario(inp: RouteInput) -> str:
             bloom_index(tags.bloom_level) <= bloom_index("UNDERSTAND") and tags.evidence_mode != "ACTIVE_CLAIM"
         )
         if shallow:
+            # D108 (аудит А-3): Сократтық режимнің шығар жолы — жауапсыз сұрақтар не қатарынан ұсталған жауап.
+            if inp.unanswered_questions >= CAP_DIRECT or inp.withheld_streak >= WITHHOLD_CAP:
+                return "11"
             return "8"
         return "9" if inp.bridge_available else "10"
 
@@ -467,6 +543,15 @@ def paste_suspect(text: str, previous_lengths: list[int]) -> bool:
     ordered = sorted(previous_lengths)
     median = ordered[len(ordered) // 2]
     return median <= 80
+
+
+def next_withheld(previous: int, scenario: str, tags: Tags) -> int:
+    """D108: жауап ұсталған қадам (3B/7/8) қатары. Оқушы толық, қатесіз дәлел берсе не басқа сценарий болса — 0."""
+    if scenario not in WITHHOLD_SCENARIOS:
+        return 0
+    if tags.evidence_mode == "ACTIVE_CLAIM" and tags.arg_depth == "FULL" and tags.error_type == "NONE":
+        return 0
+    return max(0, previous) + 1
 
 
 def next_unanswered(previous: int, tags: Tags) -> int:

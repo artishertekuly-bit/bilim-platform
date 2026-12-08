@@ -61,11 +61,13 @@ class PromptInvariantTests(unittest.TestCase):
         self.assertNotEqual(concepts.CONCEPT_PROMPT.version, concepts.CONCEPT_CACHE_EPOCH)
 
     def test_versions_bumped(self) -> None:
-        refs = (tutor.REPLY_PROMPT_REF, ai_grader.GRADING_PROMPT_REF, ai_grader.SECOND_GRADING_PROMPT_REF,
+        refs = (ai_grader.GRADING_PROMPT_REF, ai_grader.SECOND_GRADING_PROMPT_REF,
                 ai_grader.EXPLANATION_PROMPT_REF, dialog.DIALOG_PROMPT_REF, input_filter.MODERATION_PROMPT_REF,
                 judge.JUDGE_PROMPT_REF, concepts.CONCEPT_PROMPT, checks.SOLVER_PROMPT)
         for ref in refs:
             self.assertEqual(ref.version, "2026-12-08.1", ref.id)
+        # D108: тьютор жауабының промпты (дауыстар, HOLD, anti-echo) бөлек көтерілді.
+        self.assertEqual(tutor.REPLY_PROMPT_REF.version, "2026-12-09.1")
         self.assertEqual(learning_analysis_prompt.PROMPT_VERSION, "2026-12-08.1")
 
     def test_tutor_prefix_stays_cacheable_and_language_neutral(self) -> None:
