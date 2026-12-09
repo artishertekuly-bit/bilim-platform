@@ -171,7 +171,9 @@ class ScenarioContractTests(unittest.TestCase):
         for scenario in sorted(_QUESTION_SCENARIOS - {"3B"}):   # 3B: «өз сөзіңмен айтып бер» өтініші
             self.assertRegex(SCENARIO_GUIDE[scenario], r"\b(1|one|ONE)\b[^.]*question", scenario)
             self.assertEqual(suggestions_for(scenario), SUGGESTIONS["QUESTION"], scenario)
-        self.assertIn("exactly ONE question", SYSTEM)
+        # Red-team: «кемінде бір» емес — «ең көбі бір, соңында»; 1-сценарий мен EMPATHY_HELP-те сұрақ жоқ.
+        self.assertIn("AT MOST ONE question", SYSTEM)
+        self.assertIn("Scenario 1 and EMPATHY_HELP ask no question at all", SYSTEM)
         # D108: бір ғана «?» және ол соңында; соңғы сұраққа жауап тьютордың өз жауабында болмауы керек (anti-echo).
         self.assertIn("exactly one question mark, as its very last character", SYSTEM)
         self.assertIn("must NOT be answerable from facts already stated in your own current reply", SYSTEM)
@@ -292,7 +294,7 @@ class ModeEscapeTests(unittest.TestCase):
 
     def test_recall_mode_has_its_own_one_step_escape(self) -> None:
         # 7-сценарий шекті тексермейді, бірақ келесі қадамда `recall_pending` арқылы 3A-ға өтеді (төмендегі тест).
-        inp = E.RouteInput(status=E.Status.EXPOSED, tags=E.Tags(intent="FACT_LOOKUP"),
+        inp = E.RouteInput(status=E.Status.EXPOSED, tags=E.Tags(intent="TOPIC_EXPLORE"),
                            unanswered_questions=E.CAP_DIRECT + 2)
         self.assertEqual(E.choose_scenario(inp), "7")
         self.assertEqual(E.choose_scenario(replace(inp, recall_pending=True)), "3A")

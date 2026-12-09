@@ -10,24 +10,52 @@ import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
+from functools import lru_cache
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
 from ..llm_gateway import Message, PromptRef, wrap_untrusted
+from .aliases import fold_text
 from .engine import BLOOM_ORDER, Tags
 
-TAGS_PROMPT_REF = PromptRef("tutor.tags", "2026-12-07.1")
+TAGS_PROMPT_REF = PromptRef("tutor.tags", "2026-12-09.1")
 MAX_TUTOR_CONTEXT_CHARS = 400  # тьютордың соңғы хабарламасының соңы: сұрағы сонда
 
 # Оқуға ниетті сұраныс пен шаршауды ажырату (D87): тег моделі «Білмеймін, түсіндірші» дегенді FRUSTRATION деп
 # белгілесе, тьютор түсіндірудің орнына жұбату әңгімесін бастайды. Модель қателескенде Python түзетеді.
-_HELP_MARKERS = ("түсіндір", "айтып бер", "айтшы", "көмектес", "мысал", "қалай болды", "көрсетші", "үйретші")
+# Red-team: маркерлер диакритикасыз да («тусиндирши») және орысша да («объясни», «не знаю») танылады.
+_HELP_MARKERS = (
+    "түсіндір", "айтып бер", "айтшы", "көмектес", "мысал", "қалай болды", "көрсетші", "үйретші",
+    "объясни", "расскажи", "помоги", "покажи", "приведи пример",
+)
 _FATIGUE_MARKERS = (
     "шаршад", "жалықт", "басым ауыр", "қажыд", "мазам", "болды енді", "қойдым", "жек көр",
     "ештеңе түсінбе", "түк түсінбе", "дым түсінбе", "ешнәрсе түсінбе", "керек емес",
+    "сұрай бересің", "сұрай бересiң", "сұрақ қоя бересің", "сұрақ қоя берме", "сұрай берме",
+    "устал", "надоел", "достал", "ничего не понима", "хватит",
 )
-_GAP_MARKERS = ("білмеймін", "білмедім", "есімде жоқ", "ұмыттым", "білмей")
+_GAP_MARKERS = ("білмеймін", "білмедім", "есімде жоқ", "ұмыттым", "білмей", "не знаю", "не помню")
+# Red-team: «Нақты фактілерді атамадың ғой», «Су құймай факт берші» — оқушының өз пікірі (ACTIVE_CLAIM) емес,
+# дерек сұрауы. Тег моделі қателессе, Python FACT_LOOKUP қылады (әйтпесе 3B → «өз сөзіңмен айт» циклі).
+_DEMAND_MARKERS = (
+    "атамадың", "айтпадың", "түсіндірмедің", "факт бер", "факт айт", "фактілерді ата", "фактілерді айт", "фактіні айт",
+    "нақты айт", "нақты дерек", "су құйма", "жай айтып", "жай ғана айт",
+    "просто скажи", "просто объясни", "назови факт", "дай факт", "конкретн",
+)
+
+# Болымсыз түрі көмек сұрауы емес: «түсіндірмей-ақ қой», «айтпа», «не объясняй». Бірақ «түсіндірмедің ғой»
+# (шағым — дерек талабы) болымсыз саналмайды: артынан «д» келеді.
+_NEGATED_HELP_RE = re.compile(
+    r"түсіндірме(?!д)|айтпа(?!д)|айтып берме(?!д)|көмектеспе(?!д)"
+    r"|тусиндирме(?!д)|аитпа(?!д)|аитып берме(?!д)|комектеспе(?!д)"
+    r"|не\s+(?:объясняй|рассказывай|надо)"
+)
+
+
+@lru_cache(maxsize=16)
+def _folded(markers: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(fold_text(m) for m in markers)
 
 
 class TagSchema(BaseModel):
@@ -64,6 +92,9 @@ intent:
     («Шаршадым, ештеңе түсінбеймін», «басым ауырды», «болды енді, жалықтым»).
     A request for help or an explanation is NOT frustration, even with «білмеймін»: «Білмеймін, түсіндірші»,
     «айтып берші», «қалай болды?» after a tutor question → ANSWER with error_type GAP; without a question → TOPIC_EXPLORE.
+    A demand for concrete facts, or a complaint that the tutor gave none («Нақты фактілерді атамадың ғой»,
+    «Су құймай факт берші», «просто скажи»), is a request for facts → FACT_LOOKUP with evidence_mode PASSIVE_ASK,
+    arg_depth NONE. It is NEVER ACTIVE_CLAIM: the student states no idea of their own.
   SMALL_TALK — greeting, thanks, or chat unrelated to studying.
 alignment: 1 if the message responds to the tutor's last question or there was no question; 0 if the student ignores the tutor's question and switches to a different topic.
 focal_node: id (n1…n8) of the candidate node the message is mainly about; null if none of the candidates fits.
@@ -97,6 +128,7 @@ Examples (student message → key labels; other fields as defined above):
 10. «Не үйрендік?» → META_REFLECTION.
 11. «Рахмет, түсіндім» → SMALL_TALK, alignment 1.
 12. «Иә» after a yes/no question → ANSWER, evidence_mode ACTIVE_CLAIM, arg_depth ECHO.
+13. «Нақты фактілерді атамадың ғой, жай айтшы» → FACT_LOOKUP, PASSIVE_ASK, arg_depth NONE, error_type NONE.
 focal_node in every example: the candidate the message is about (null if none fits); for a short answer such as
 «Иә» or «Білмеймін» it is the candidate the tutor's last question was about."""
 
@@ -181,17 +213,42 @@ def to_tags(parsed: TagSchema, alias_to_node: Mapping[str, int]) -> Tags:
 
 
 def _has(text: str, markers: Sequence[str]) -> bool:
+    """Маркер мәтінде бар ма: дәл түрінде не диакритикасыз/латынша бүктелген түрінде («тусиндирип берши»)."""
     low = " ".join((text or "").lower().split())
-    return any(marker in low for marker in markers)
+    if any(marker in low for marker in markers):
+        return True
+    folded = fold_text(low)
+    return any(marker in folded for marker in _folded(tuple(markers)))
 
 
 def apply_help_guard(tags: Tags, text: str, *, tutor_asked: bool) -> Tags:
-    """Оқуға ниетті сұраныс шаршау емес (D87). Модель FRUSTRATION қойса да, мәтінде көмек сұрауы болып,
-    шаршау белгісі болмаса — тьютордың сұрағына жауап (ANSWER) не жаңа тақырып (TOPIC_EXPLORE)."""
-    if tags.intent != "FRUSTRATION" or not _has(text, _HELP_MARKERS) or _has(text, _FATIGUE_MARKERS):
+    """Оқуға ниетті сұраныс шаршау емес (D87). Модель FRUSTRATION қойса да, мәтінде көмек сұрауы болса —
+    тьютордың сұрағына жауап (ANSWER) не жаңа тақырып (TOPIC_EXPLORE).
+
+    Red-team C3: көмек сұрауы шаршау/реніш белгісімен бірге келсе — бұрынғыдай мазмұнсыз EMPATHY емес, `warm_help`
+    (сервис EMPATHY_HELP береді: жылы бір сөйлем және 2–3 нақты дерек, сұрақсыз). Дерек талап ету («атамадың ғой»)
+    — ACTIVE_CLAIM емес, FACT_LOOKUP. Анық көмек сұрауы `help_request` белгісін қояды (EXPOSED-те 7 емес, 3A)."""
+    if tags.toxicity_target == "INTERPERSONAL_OR_PROFANITY" or tags.toxicity_category == "PROMPT_INJECTION":
+        return tags
+    if tags.intent in ("META_REFLECTION", "SMALL_TALK"):
+        return tags
+    low = " ".join((text or "").lower().split())
+    negated = bool(_NEGATED_HELP_RE.search(low) or _NEGATED_HELP_RE.search(fold_text(low)))
+    help_asked = _has(text, _HELP_MARKERS) and not negated
+    demand = _has(text, _DEMAND_MARKERS)
+    fatigue = _has(text, _FATIGUE_MARKERS)
+    if not (help_asked or demand):
         return tags
     error = "GAP" if tags.error_type == "NONE" and _has(text, _GAP_MARKERS) else tags.error_type
-    return replace(tags, intent="ANSWER" if tutor_asked else "TOPIC_EXPLORE", error_type=error)
+    if tags.intent == "FRUSTRATION":
+        intent = "ANSWER" if tutor_asked else "TOPIC_EXPLORE"
+        if demand and not help_asked:
+            intent = "FACT_LOOKUP"
+        return replace(tags, intent=intent, error_type=error, help_request=True, warm_help=fatigue)
+    if demand and tags.evidence_mode == "ACTIVE_CLAIM":
+        return replace(tags, intent="FACT_LOOKUP", evidence_mode="PASSIVE_ASK", arg_depth="NONE",
+                       bloom_level="REMEMBER", error_type="NONE", help_request=True, warm_help=fatigue)
+    return replace(tags, help_request=True, warm_help=fatigue)
 
 
 def tags_meta(parsed: TagSchema) -> dict:

@@ -68,7 +68,8 @@ class GroundingRuleTests(unittest.TestCase):
         self.assertIn("this holds for short replies too", SYSTEM)
 
     def test_narrow_note_keeps_the_single_question(self) -> None:
-        self.assertIn("exactly one question mark", SCOPE_NOTES["narrow"])
+        # Red-team: «ең көбі бір» — 1-сценарийдің қысқа жауабы сұрақсыз қалады.
+        self.assertIn("at most one question mark", SCOPE_NOTES["narrow"])
 
 
 if __name__ == "__main__":

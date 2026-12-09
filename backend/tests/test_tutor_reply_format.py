@@ -186,13 +186,13 @@ class ContextScopeTests(unittest.IsolatedAsyncioTestCase):
         calls, gw = await self.run_turn(tags(), "Қазақ хандығы туралы айтып берші")
         self.assertEqual((calls[-1]["limit"], calls[-1]["max_chars"]), R.CONTEXT_BUDGETS["broad"])
         self.assertIn(SCOPE_NOTES["broad"], gw.reply_messages[1].content)
-        self.assertEqual(gw.variants, ["light"])         # D108 (гибрид): тура түсіндіру арзан модельде
+        self.assertEqual(gw.variants, [None])            # red-team: тура түсіндіру сапалы модельде
 
     async def test_narrow_request_gets_small_context_and_short_answer(self) -> None:
         calls, gw = await self.run_turn(tags(intent="FACT_LOOKUP"), "Қазақ хандығы қашан құрылды?")
         self.assertEqual((calls[-1]["limit"], calls[-1]["max_chars"]), R.CONTEXT_BUDGETS["narrow"])
         self.assertIn(SCOPE_NOTES["narrow"], gw.reply_messages[1].content)
-        self.assertEqual(gw.variants, ["light"])         # D108 (гибрид): нақты тура жауап арзан модельде
+        self.assertEqual(gw.variants, ["narrow"])        # red-team: нақты тура жауап — сапалы модель, тар шығыс
 
 
 class TestItemTests(NodeStateServiceTests):

@@ -67,6 +67,7 @@ from .prompts import (
     CLAIM_NOTE,
     DIRECT_ANSWER_SCENARIOS,
     HOLD_NOTE,
+    NO_QUESTION_NOTE,
     NO_TEXTBOOK_SCENARIOS,
     PASTE_NOTE,
     RECENT_ERRORS_NOTE,
@@ -146,6 +147,62 @@ def _int(value: Any) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
+# Red-team H4: textbook_order алғышарттары тексерілмеген (11 012 байланыс, 0 curated). 5/6А-сценарийдің «алғышарт
+# тақырыбы» детерминистік сүзгіден өтеді: жер/ұйым түйіні, мега-хаб (≥ 50 түйіннің алғышарты), тым төмен сынып
+# және хронологиясы кейін келетін тұлға/оқиға алынбайды. Ешқайсысы қалмаса — 5 → 4 (бөтен тақырыпқа бұрылмайды).
+PREREQ_EXCLUDED_TYPES = frozenset({"location", "organization"})
+PREREQ_HUB_FANOUT = 50
+PREREQ_GRADE_GAP = 2
+TIMELINE_TYPES = frozenset({"person", "historical_event", "period"})
+ANACHRONISM_YEARS = 50
+_YEAR_ANCHOR_RE = re.compile(r"(?<!\d)(1[0-9]{3}|20[0-2][0-9])(?!\d)")
+_CENTURY_RE = re.compile(r"(?<![A-Za-zА-Яа-я])([IVXІ]{1,6})\s*(?:ғасыр|ғ\.|век|в\.)", re.IGNORECASE)
+_ROMAN = {"I": 1, "V": 5, "X": 10}
+
+
+def _roman(value: str) -> int:
+    digits = [_ROMAN.get(ch, 0) for ch in value.upper().replace("І", "I")]
+    total = 0
+    for i, digit in enumerate(digits):
+        total += -digit if i + 1 < len(digits) and digit < digits[i + 1] else digit
+    return total
+
+
+def time_anchor(description: str) -> int | None:
+    """Сипаттамадағы ең ерте уақыт белгісі: жыл («1730») не ғасыр («XVIII ғасыр» → 1700). Жоқ болса — None."""
+    text = description or ""
+    years = [int(y) for y in _YEAR_ANCHOR_RE.findall(text)]
+    years += [(c - 1) * 100 for c in (_roman(m) for m in _CENTURY_RE.findall(text)) if 1 <= c <= 21]
+    return min(years) if years else None
+
+
+def prereq_eligible(focal: R.NodeInfo, prereq: R.NodeInfo, fanout: int = 0) -> bool:
+    """Red-team H4: алғышарт ретінде оқушыға түсіндіруге жарай ма (LLM-сіз, тек түйін деректерімен)."""
+    if prereq.entity_type in PREREQ_EXCLUDED_TYPES or fanout >= PREREQ_HUB_FANOUT:
+        return False
+    if focal.grade is not None and prereq.grade is not None and prereq.grade < focal.grade - PREREQ_GRADE_GAP:
+        return False
+    if focal.entity_type in TIMELINE_TYPES and prereq.entity_type in TIMELINE_TYPES:
+        if (focal.order_key is not None and prereq.order_key is not None and prereq.order_key > focal.order_key):
+            return False
+        focal_year, prereq_year = time_anchor(focal.description), time_anchor(prereq.description)
+        if focal_year is not None and prereq_year is not None and prereq_year - focal_year > ANACHRONISM_YEARS:
+            return False   # «Ш. Уәлиханов (XIX ғ.)» → «Абылай хан (XVIII ғ.)» алғышарты емес
+    return True
+
+
+def _test_hold(value: Any) -> dict[str, Any] | None:
+    if not isinstance(value, dict) or _int(value.get("node")) is None:
+        return None
+    turns = value.get("turns")
+    options = value.get("options")
+    return {
+        "node": value["node"],
+        "turns": turns if isinstance(turns, int) and not isinstance(turns, bool) else 0,
+        "options": [str(o) for o in options][: E.MAX_OPTIONS] if isinstance(options, list) else [],
+    }
+
+
 def answer_leak_suspect(reply: str, options: Sequence[str]) -> bool:
     """D108: жауапта тест нұсқасының мәтіні бар ма (сөз басынан; қазақша жалғау — «Әбілқайырдың» — да саналады)."""
     text = reply.casefold()
@@ -191,6 +248,7 @@ class TurnPlan:
     next_state: dict[str, Any] = field(default_factory=dict)
     coverage: float | None = None   # D105: жауап жаңа фокус түйіннің ақпаратын қаншалық қамтыды (ашу шарты)
     test_item: bool = False         # D105/D108: оқушы тест сұрағын жіберді (кез келген сценарийде танылады)
+    test_hold: bool = False         # Red-team C2: осы қадамда тест ұстауы белсенді (жаңа сұрақ не алдыңғысының ізі)
     options: list[str] = field(default_factory=list)   # D108: тест нұсқалары (тыйым тізімі, answer_leak_suspect)
 
 
@@ -698,6 +756,8 @@ class TutorService:
         recent_styles = tuple(state.get("styles") or ())
         unanswered = int(state.get("unanswered") or 0)
         withheld = _int(state.get("withheld")) or 0
+        no_progress = _int(state.get("no_progress")) or 0
+        test_hold = _test_hold(state.get("test_hold"))
         prev_candidates = [i for i in (state.get("candidates") or []) if _int(i) is not None]
         tutor_last = next((h["text"] for h in reversed(turn.history) if h["role"] == "tutor"), "")
         episodic = [(h["role"], h["text"]) for h in turn.history[-EPISODIC_K:]]
@@ -764,7 +824,9 @@ class TutorService:
             raise
         usage.tokens += max(0, result.input_tokens - result.cached_tokens) + result.output_tokens
         parsed = result.parsed if isinstance(result.parsed, TagSchema) else TagSchema.model_validate_json(result.text)
-        tags = apply_help_guard(to_tags(parsed, alias_to_node), search, tutor_asked="?" in tutor_last[-300:])
+        # ru/en-да маркерлер түпнұсқада да, қазақша аудармада да ізделеді («не знаю, объясни»).
+        guard_text = search if search == text else f"{text}\n{search}"
+        tags = apply_help_guard(to_tags(parsed, alias_to_node), guard_text, tutor_asked="?" in tutor_last[-300:])
         graph = await graph_task
 
         # 2-қадам: кіріс қақпасы.
@@ -781,6 +843,7 @@ class TutorService:
             student_id=turn.student_id, tags=tags, gate=gate, info=info, candidates=candidates, graph=graph,
             now=now, prev_focus=prev_focus, recent_styles=recent_styles, unanswered=unanswered, text=text,
             lengths=turn.lengths, prev_recall=_int(state.get("recall")), withheld=withheld,
+            no_progress=no_progress, test_hold=test_hold,
             remediation=frozenset(t.node_id for t in await self._remediation(turn.student_id)),
         )
 
@@ -916,6 +979,10 @@ class TutorService:
             meta["not_in_database"] = True
         if plan.test_item:
             meta["test_item"] = True
+        if plan.test_hold:
+            meta["test_hold"] = True
+        if next_state.get("no_progress"):
+            meta["no_progress"] = next_state["no_progress"]
         # D108: жауап сапасының арзан метрикалары (LLM-сіз).
         meta["question_marks"] = reply_text.count("?") + reply_text.count("？")
         meta["label_stripped"] = tag_filter.label_stripped
@@ -1094,12 +1161,21 @@ class TutorService:
         prev_recall: int | None = None,
         remediation: frozenset[str] = frozenset(),
         withheld: int = 0,
+        no_progress: int = 0,
+        test_hold: dict[str, Any] | None = None,
     ) -> TurnPlan:
         """2-қадам: маршрут пен контекст түйіндері. Граф пен күй GRAPH-тан келді; ағаш мұнда жазылмайды (§3.5)."""
         alias = {c.node_id: c.alias for c in candidates}
         next_unanswered = E.next_unanswered(unanswered, tags)
         st = graph.states
         prereq = graph.prereqs
+        test_hold = _test_hold(test_hold)
+        # Red-team H3: кіріс қақпасы мен фокуссыз хабарлама санауыштар мен тест ұстауын нөлдемейді — әйтпесе
+        # «Шаршадым» сияқты бір хабарлама жауапты ұстау циклінің шығу жолын қайта-қайта жабады.
+        kept = {"withheld": withheld, "no_progress": no_progress, "test_hold": test_hold}
+
+        def eligible(node_id: int, p: int) -> bool:
+            return p in info and node_id in info and prereq_eligible(info[node_id], info[p], graph.fanout.get(p, 0))
 
         def node_line(node_id: int, role: str, with_prereqs: bool = True) -> NodeLine:
             node = info[node_id]
@@ -1107,8 +1183,8 @@ class TutorService:
             return NodeLine(
                 alias=name, name=node.name, code=E.state_code(name, st.get(node_id), now), role=role,
                 description=node.description, grade=node.grade, paragraph_no=node.paragraph_no,
-                # D105: алғышарттар атауымен (id жауап промптына бармайды), ең көбі 3.
-                prerequisites=tuple(info[p].name for p in prereq.get(node_id, []) if p in info)[:3]
+                # D105: алғышарттар атауымен (id жауап промптына бармайды), ең көбі 3; H4 сүзгісінен өткендері ғана.
+                prerequisites=tuple(info[p].name for p in prereq.get(node_id, []) if eligible(node_id, p))[:3]
                 if with_prereqs else (),
             )
 
@@ -1117,7 +1193,7 @@ class TutorService:
             route = E.special_route("INJECTION", recent_styles)
             return TurnPlan(
                 scenario=route.scenario, style=route.style, gate=gate.value,
-                next_state=self._next_state(prev_focus, None, recent_styles, route.style, next_unanswered),
+                next_state=self._next_state(prev_focus, None, recent_styles, route.style, next_unanswered, **kept),
             )
         if gate is E.Gate.META_REFLECTION:
             route = E.special_route("META", recent_styles)
@@ -1125,25 +1201,45 @@ class TutorService:
                 digest = await R.digest(conn, student_id, now)
             return TurnPlan(
                 scenario=route.scenario, style=route.style, gate=gate.value, digest=digest,
-                next_state=self._next_state(prev_focus, None, recent_styles, route.style, next_unanswered),
+                next_state=self._next_state(prev_focus, None, recent_styles, route.style, next_unanswered, **kept),
             )
         if gate is E.Gate.OPEN_EMPATHETIC_DIALOG:
             route = E.special_route("EMPATHY", recent_styles)
             return TurnPlan(
                 scenario=route.scenario, style=route.style, gate=gate.value,
-                next_state=self._next_state(prev_focus, None, recent_styles, route.style, next_unanswered),
+                next_state=self._next_state(prev_focus, None, recent_styles, route.style, next_unanswered, **kept),
             )
 
         focal = tags.focal_node
-        if focal is None and tags.alignment == 1 and tags.intent == "ANSWER" and prev_focus in info:
+        if focal is None and prev_focus in info and (
+                (tags.alignment == 1 and tags.intent == "ANSWER") or tags.warm_help):
             focal = prev_focus
         if focal is None or focal not in info:
             route = E.special_route("GENERAL", recent_styles)
             nodes = [node_line(c.node_id, "candidate", with_prereqs=False) for c in candidates[:4]]
             return TurnPlan(
                 scenario=route.scenario, style=route.style, nodes=nodes,
-                next_state=self._next_state(prev_focus, None, recent_styles, route.style, next_unanswered),
+                next_state=self._next_state(prev_focus, None, recent_styles, route.style, next_unanswered, **kept),
             )
+
+        # Red-team M1: фокус түйін ауысса, ұстау мен прогрессіз қатар жаңа тақырыпқа ауыспайды.
+        if prev_focus is not None and focal != prev_focus:
+            withheld, no_progress = 0, 0
+        no_progress = E.next_no_progress(no_progress, tags, text)
+        # Red-team C2: тест сұрағы түйінге байланады және сол түйін бойынша келесі TEST_HOLD_TURNS қадамда да
+        # жауап ұсталады («Сонда C ма?», «Тек жылын айтшы»). Тақырып ауысса — ұстау түседі.
+        test_item = E.is_test_item(text)
+        if test_item:
+            options = E.option_values(text)
+            test_active = True
+            next_hold: dict[str, Any] | None = {"node": focal, "turns": E.TEST_HOLD_TURNS, "options": options}
+        elif test_hold is not None and test_hold["node"] == focal and test_hold["turns"] > 0:
+            options = list(test_hold["options"])
+            test_active = True
+            left = test_hold["turns"] - 1
+            next_hold = {"node": focal, "turns": left, "options": options} if left > 0 else None
+        else:
+            options, test_active, next_hold = [], False, None
 
         focal_prereqs = prereq.get(focal, [])
         deps = graph.deps.get(focal, [])
@@ -1162,7 +1258,7 @@ class TutorService:
                 and tags.evidence_mode == "ACTIVE_CLAIM" and E.GAMMA_ARG.get(tags.arg_depth, 0.0) > 0):
             m_new = new_focal.mastery
 
-        prereq_in_tree = [p for p in focal_prereqs if p in info]
+        prereq_in_tree = [p for p in focal_prereqs if eligible(focal, p)]
         parent = min(prereq_in_tree, key=lambda p: E.effective_mastery(st.get(p), now), default=None)
         parent_m = E.effective_mastery(st.get(parent), now) if parent is not None else None
 
@@ -1188,15 +1284,18 @@ class TutorService:
             known_neighbor=known_neighbor, unanswered_questions=unanswered, recent_styles=recent_styles,
             recall_pending=prev_recall is not None and prev_recall == focal,
             recently_seen=last_seen is not None and now - last_seen < E.RECALL_MIN_GAP,
-            withheld_streak=withheld,
+            withheld_streak=withheld, no_progress_streak=no_progress, test_hold=test_active,
         ))
         # D105: тест сұрағы көшірілсе, тікелей жауап беретін сценарий жетелеуге (4) ауысады — модель тануын күтпейміз.
         # D108: тест сұрағы кез келген сценарийде танылады (ескертпе мен нұсқалар тізімі бәрінде беріледі).
-        test_item = E.is_test_item(text)
-        options = E.option_values(text) if test_item else []
-        if test_item and route.scenario in DIRECT_ANSWER_SCENARIOS:
+        # Red-team C2: тест ұстауының келесі қадамдарында да.
+        if test_active and route.scenario in DIRECT_ANSWER_SCENARIOS:
             route = replace(route, scenario="4", graph_action="STAY",
                             style=E.apply_rhythm(E.SCENARIO_STYLE["4"], recent_styles))
+        elif tags.warm_help and not test_active:
+            # Red-team C3: шаршап тұрып түсіндіруді сұраса — жылы бір сөйлем және оқулықтан 2–3 нақты дерек, сұрақсыз.
+            route = replace(route, scenario="EMPATHY_HELP", graph_action="STAY",
+                            style=E.apply_rhythm(E.SCENARIO_STYLE["EMPATHY_HELP"], recent_styles))
 
         roles: dict[int, str] = {focal: "focal"}
         if route.graph_action == "BACKWARD" and parent is not None:
@@ -1211,20 +1310,27 @@ class TutorService:
             link = min(known, key=lambda n: (n not in graph_near, -E.effective_mastery(st.get(n), now)), default=None)
             if link is not None:
                 roles[link] = "link"
-        for node in [c.node_id for c in candidates] + focal_prereqs[:2]:
+        for node in [c.node_id for c in candidates] + prereq_in_tree[:2]:
             # Көрмеген үміткер (U) жауап промптына берілмейді: модель оған секіріп, оқушы білмейтін ұғымнан сұрайды.
             if node in info and node in st and node not in roles and len(roles) < R.MAX_CANDIDATES:
                 roles[node] = "candidate"
         nodes = [node_line(n, role) for n, role in roles.items()]
 
         notes: list[str] = []
-        if test_item:
+        if test_active:
             notes.append(test_item_note(options))
-        if test_item or route.scenario in E.WITHHOLD_SCENARIOS:
-            # D108: дайын жауапты ұстау мен қысқалық — динамикалық <notes> ішінде (кэш префиксі өзгермейді).
+        # D108: дайын жауапты ұстау мен қысқалық — динамикалық <notes> ішінде (кэш префиксі өзгермейді).
+        # Red-team: HOLD тек 7/8-де және тест ұстауында (3B-де емес); M2: емтихан қатесін түзеткенде HOLD жоқ —
+        # «негізгі деректерді баса айт» пен «жауапты айтпа» бір қадамда қайшы.
+        hold = (test_active or route.scenario in E.HOLD_SCENARIOS) and not remediate
+        if hold:
             notes.append(HOLD_NOTE)
         if remediate:
             notes.append(REMEDIATION_NOTE)
+        if (not hold and route.scenario not in ("1", "EMPATHY_HELP")
+                and (no_progress >= E.NO_PROGRESS_CAP or next_unanswered >= E.NO_PROGRESS_CAP)):
+            # Red-team H2: оқушы қатарынан сұраққа жауап бермей не ілгерілемей тұр — бұл жауапта сұрақ жоқ.
+            notes.append(NO_QUESTION_NOTE)
         if paste:
             notes.append(PASTE_NOTE)
         if route.scenario == "3B" and tags.evidence_mode == "ACTIVE_CLAIM":
@@ -1252,16 +1358,19 @@ class TutorService:
             parent=parent if route.graph_action == "BACKWARD" else None,
             bridge=bridge if route.graph_action == "FORWARD" else None,
             tag_bridge=tags.bridge_node, paste_suspect=paste, update_focal=update_focal, test_item=test_item,
-            options=options, nodes=nodes, chunk_entities=chunk_entities[:40], notes=notes,
+            test_hold=test_active, options=options, nodes=nodes, chunk_entities=chunk_entities[:40], notes=notes,
             next_state=self._next_state(next_focus, next_bridge, recent_styles, route.style, next_unanswered,
                                         recall=focal if route.scenario == "7" else None,
-                                        withheld=E.next_withheld(withheld, route.scenario, tags)),
+                                        withheld=E.next_withheld(withheld, route.scenario, tags),
+                                        no_progress=no_progress, test_hold=next_hold),
         )
 
     @staticmethod
     def _next_state(focus: int | None, bridge: int | None, styles: tuple[str, ...], style: str,
-                    unanswered: int, *, recall: int | None = None, withheld: int = 0) -> dict[str, Any]:
+                    unanswered: int, *, recall: int | None = None, withheld: int = 0, no_progress: int = 0,
+                    test_hold: dict[str, Any] | None = None) -> dict[str, Any]:
         """`recall` (D107): осы қадамда еске түсіру тірегі берілген түйін; келесі қадамда «білмеймін» — тікелей жауап.
-        `withheld` (D108): қатарынан жауап ұсталған қадамдар; кіріс қақпасы мен фокуссыз хабарлама оны нөлдейді."""
+        `withheld` (D108): қатарынан жауап ұсталған қадамдар. `no_progress` пен `test_hold` (red-team H2, C2).
+        Кіріс қақпасы мен фокуссыз хабарлама үшеуін де өзгертпей береді (H3); фокус ауысса — `_plan` нөлдейді (M1)."""
         return {"focus": focus, "bridge": bridge, "styles": list(E.push_style(styles, style)), "unanswered": unanswered,
-                "recall": recall, "withheld": withheld}
+                "recall": recall, "withheld": withheld, "no_progress": no_progress, "test_hold": test_hold}

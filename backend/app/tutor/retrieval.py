@@ -184,6 +184,7 @@ class GraphData:
     nodes: dict[int, NodeInfo] = field(default_factory=dict)   # үміткерлерден тыс көршілер
     states: dict[int, NodeState] = field(default_factory=dict)
     errors: list[tuple[str, str]] = field(default_factory=list)  # соңғы қате түсініктер (ат, GAP/MISC)
+    fanout: dict[int, int] = field(default_factory=dict)  # Red-team H4: алғышарт неше түйіннің алғышарты
 
 
 async def graph(conn: Any, student_id: str, node_ids: Iterable[int]) -> GraphData:
@@ -196,6 +197,8 @@ async def graph(conn: Any, student_id: str, node_ids: Iterable[int]) -> GraphDat
     data = GraphData()
     for item in _json(row["prereqs"]):
         data.prereqs.setdefault(int(item["node_id"]), []).append(int(item["prereq"]))
+        if item.get("fanout") is not None:
+            data.fanout[int(item["prereq"])] = int(item["fanout"])
     for item in _json(row["deps"]):
         data.deps.setdefault(int(item["of"]), []).append(int(item["node_id"]))
     data.nodes = {int(n["node_id"]): node_from(n) for n in _json(row["nodes"])}

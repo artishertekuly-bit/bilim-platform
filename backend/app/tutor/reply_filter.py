@@ -22,17 +22,32 @@ _LABEL_RE = re.compile(
 )
 _ROUTE_RE = re.compile(r"(?<![A-Za-z])(?:scenario|voice|style)=[A-Za-z0-9_]*;?[ \t]*|</?route>[ \t]*")
 _ROUTE_TAGS = ("<route>", "</route>")
-_MARKDOWN_RE = re.compile(r"\*\*|__")
+# Red-team: `**` жалпы алынады, бірақ екі жағында да сан/әріп тұрса (дәреже: `x**2`, `(a+b)**2`) қалады.
+# `__X__` жұбы (X — латын сөз): Python dunder атауы (`__init__`, `__name__`) не артынан `(` келсе — код, қалады;
+# әйтпесе қалың мәтін (`__asterisk__` → `asterisk`). Қалған жалқы `__` алынады, бір жағында ASCII әріп/сан/`_`
+# тұрса (`a__b`, `snake__case`) қалады. Жауап кириллмен жазылады, сондықтан `__жирный__` бірден алынады.
+_MARK_RE = re.compile(r"\*\*|__")
+_ASCII_PAIR_RE = re.compile(r"(?<![A-Za-z0-9_])__([A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)*)__(?![A-Za-z0-9_])")
+_OPEN_PAIR_RE = re.compile(r"__[A-Za-z0-9_]*")
+DUNDER_NAMES = frozenset({
+    "init", "name", "main", "str", "repr", "dict", "class", "len", "call", "doc", "file", "eq", "ne", "lt", "gt",
+    "add", "sub", "mul", "iter", "next", "enter", "exit", "getitem", "setitem", "new", "del", "slots", "all",
+    "version", "module", "builtins", "future", "import", "contains", "hash", "bool", "int", "float",
+})
 _TAIL_RE = re.compile(r"[A-Za-z0-9_=*]+$")
 _MAX_HOLD = max(len(label) for label in INTERNAL_LABELS) + len("scenario=") + 4
+
+
+def _ascii_word(ch: str) -> bool:
+    return bool(ch) and ch.isascii() and (ch.isalnum() or ch == "_")
 
 
 def _could_grow(tail: str) -> bool:
     """`tail` келесі бөлікпен бірге белгіге, маршрут фрагментіне не `**`/`__` жұбына айналуы мүмкін бе."""
     if not tail or len(tail) > _MAX_HOLD:
         return False
-    if tail.endswith(("*", "_")):
-        return True
+    if tail.endswith(("*", "_")) or _OPEN_PAIR_RE.fullmatch(tail):
+        return True   # `__ast` + `erisk__` — жұптың жабылуын күтеміз
     for label in INTERNAL_LABELS:
         if label.startswith(tail) or tail.startswith(label):
             return True
@@ -51,6 +66,7 @@ class ReplyFilter:
         self._visual = V.VisualTagFilter()
         self._held = ""
         self._out: list[str] = []
+        self._last = ""     # соңғы шығарылған таңба: бөлік басындағы `**`-тің сол жағы
         self.label_stripped = 0
 
     @property
@@ -64,13 +80,42 @@ class ReplyFilter:
     def _clean(self, text: str) -> str:
         text, labels = _LABEL_RE.subn("", text)
         text, routes = _ROUTE_RE.subn("", text)
-        text, marks = _MARKDOWN_RE.subn("", text)
+        text, marks = self._strip_markdown(text)
         self.label_stripped += labels + routes + marks
         return text
+
+    def _strip_markdown(self, text: str) -> tuple[str, int]:
+        count = 0
+
+        def ascii_pair(m: re.Match[str]) -> str:
+            nonlocal count
+            if m.group(1).lower() in DUNDER_NAMES or m.string[m.end():m.end() + 1] == "(":
+                return m.group(0)       # код: `__init__`, `__call__(…)`
+            count += 2
+            return m.group(1)
+
+        text = _ASCII_PAIR_RE.sub(ascii_pair, text)
+        out: list[str] = []
+        pos = 0
+        for m in _MARK_RE.finditer(text):
+            before = text[m.start() - 1] if m.start() else self._last
+            after = text[m.end():m.end() + 1]
+            if m.group(0) == "**":
+                keep = (before.isalnum() or (before != "" and before in ")]")) and (after.isalnum() or after == "(")
+            else:
+                keep = _ascii_word(before) or _ascii_word(after)
+            if keep:
+                continue
+            out.append(text[pos:m.start()])
+            pos = m.end()
+            count += 1
+        out.append(text[pos:])
+        return "".join(out), count
 
     def _emit(self, text: str) -> str:
         if text:
             self._out.append(text)
+            self._last = text[-1]
         return text
 
     def _process(self, piece: str, *, final: bool) -> str:

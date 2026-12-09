@@ -455,7 +455,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         prompt = "\n".join(m.content for m in gw.reply_messages)
         self.assertIn("Керей мен Жәнібек", prompt)
         self.assertIn("<student_message>", prompt)
-        self.assertEqual(gw.variants, ["light"])  # D108 (гибрид): 3A — тура түсіндіру, арзан модельде
+        self.assertEqual(gw.variants, [None])  # red-team: 3A — тура түсіндіру, сапалы модельде
 
     async def test_learning_turn_uses_six_queries(self) -> None:
         # D88: бір оқу қадамы — 6 statement (бұрын ~30), бөлек BEGIN/COMMIT жоқ. Атаулар алдын ала жүктелген.
@@ -490,6 +490,8 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("<route>scenario=", gw.reply_messages[1].content)
 
     async def test_gap_twice_goes_back_to_prerequisite(self) -> None:
+        # Red-team H4: ұйым/жер алғышарты сүзіледі, сондықтан мұнда алғышарт — оқиға түйіні.
+        self.db.nodes[2]["entity_type"] = "historical_event"
         self.db.tree[(STUDENT, 1)] = dict(initial_mastery=0.5, bloom_level="UNDERSTAND", review_count=1,
                                           fail_streak=1, error_type="GAP", last_interaction=NOW)
         gw = FakeGateway(tags(intent="ANSWER", evidence_mode="ACTIVE_CLAIM", arg_depth="ECHO", error_type="GAP"),
@@ -503,6 +505,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_focus_stays_when_reply_ignores_parent(self) -> None:
         # D87: тексерілмеген textbook_order аталығы жауапта аталмаса, фокус ауыспайды.
+        self.db.nodes[2]["entity_type"] = "historical_event"
         self.db.tree[(STUDENT, 1)] = dict(initial_mastery=0.5, bloom_level="UNDERSTAND", review_count=1,
                                           fail_streak=1, error_type="GAP", last_interaction=NOW)
         gw = FakeGateway(tags(intent="ANSWER", evidence_mode="ACTIVE_CLAIM", arg_depth="ECHO", error_type="GAP"))
@@ -510,6 +513,16 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         meta = self.reply_meta()
         self.assertEqual((meta["scenario"], meta["parent"]), ("5", 2))
         self.assertEqual(json.loads(self.db.conversations[self.conv]["state"])["focus"], 1)
+
+    async def test_organization_prerequisite_falls_back_to_scaffolding(self) -> None:
+        # Red-team H4: жалғыз алғышарт — ұйым («Ақ Орда», organization): 5-сценарий бөтен тақырыпқа бұрмайды, 4 қалады.
+        self.db.tree[(STUDENT, 1)] = dict(initial_mastery=0.5, bloom_level="UNDERSTAND", review_count=1,
+                                          fail_streak=1, error_type="GAP", last_interaction=NOW)
+        gw = FakeGateway(tags(intent="ANSWER", evidence_mode="ACTIVE_CLAIM", arg_depth="ECHO", error_type="GAP"))
+        await self.send(self.service(gw), "Білмеймін")
+        meta = self.reply_meta()
+        self.assertEqual((meta["scenario"], meta["parent"]), ("4", None))
+        self.assertNotIn("Ақ Орда", gw.reply_messages[1].content.split("<textbook>")[0])
 
     async def test_short_help_reply_keeps_focus_and_explains(self) -> None:
         # D87–D88: «Білмеймін, түсіндірші» — алдыңғы фокус сақталған қысқа жауап: эмбеддинг те, векторлық іздеу де

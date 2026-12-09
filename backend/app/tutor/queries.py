@@ -167,6 +167,13 @@ dep as (
   ) d
   where d.rk <= $3::int
 ),
+hub as (
+  -- Red-team H4: алғышарт неше түйіннің алғышарты (≥ 50 — мега-хаб, 5-сценарийге жарамайды); reverse индекспен.
+  select q.prerequisite_node_id as node_id, count(*)::int as fanout
+  from tutor.tutor_prerequisites q
+  where q.prerequisite_node_id in (select prerequisite_node_id from pre)
+  group by q.prerequisite_node_id
+),
 nb as (select pre.prerequisite_node_id as node_id from pre union select dep.node_id from dep),
 extra as (
   select {_NODE_JSON}
@@ -186,8 +193,9 @@ errs as (
   limit 3
 )
 select
-  (select coalesce(json_agg(json_build_object('node_id', pre.node_id, 'prereq', pre.prerequisite_node_id)), '[]'::json)
-     from pre) as prereqs,
+  (select coalesce(json_agg(json_build_object('node_id', pre.node_id, 'prereq', pre.prerequisite_node_id,
+                                              'fanout', coalesce(hub.fanout, 0))), '[]'::json)
+     from pre left join hub on hub.node_id = pre.prerequisite_node_id) as prereqs,
   (select coalesce(json_agg(json_build_object('of', dep.of_node, 'node_id', dep.node_id) order by dep.of_node, dep.rk),
                    '[]'::json) from dep) as deps,
   (select coalesce(json_agg(row_to_json(extra)), '[]'::json) from extra) as nodes,

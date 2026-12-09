@@ -164,9 +164,11 @@ class ReplyPromptTests(unittest.TestCase):
 
     def test_light_scenarios_use_cheap_variant(self) -> None:
         self.assertEqual([reply_variant(s) for s in ("INJECTION", "EMPATHY", "META", "GENERAL")], ["light"] * 4)
-        # D108 (гибрид): тура түсіндіру мен бекіту де арзан модельде; жетелеу, жауапты ұстау, түзету — сапалы модельде.
-        self.assertEqual([reply_variant(s) for s in ("1", "2", "3A", "11")], ["light"] * 4)
-        self.assertEqual([reply_variant(s) for s in ("3B", "4", "6B", "7", "8", "9", "10")], [None] * 7)
+        # D108 (гибрид): бекіту арзан модельде; red-team: тура түсіндіру (1, 2, 3A) — қайтадан сапалы модельде.
+        self.assertEqual(reply_variant("11"), "light")
+        self.assertEqual([reply_variant(s) for s in ("1", "2", "3A")], [None] * 3)
+        self.assertEqual([reply_variant(s, "narrow") for s in ("1", "2", "3A")], ["narrow"] * 3)
+        self.assertEqual([reply_variant(s) for s in ("3B", "4", "6B", "7", "8", "9", "10", "EMPATHY_HELP")], [None] * 8)
 
     def test_meta_guide_does_not_invent_missing_groups(self) -> None:
         # D105: қайталау тақырыбын бэкенд таңдайды (дайджесттегі «Қайталауға»), ереже қысқа.

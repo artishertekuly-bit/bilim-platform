@@ -206,9 +206,12 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(self.r(Status.STRUGGLING_GAP, fail_streak=3, has_prerequisite=False), "4")
 
     def test_decayed(self) -> None:
-        self.assertEqual(self.r(Status.DECAYED), "7")
+        self.assertEqual(self.r(Status.DECAYED, tags=Tags(intent="TOPIC_EXPLORE")), "7")
         deep = Tags(evidence_mode="ACTIVE_CLAIM", arg_depth="FULL")
         self.assertEqual(self.r(Status.DECAYED, tags=deep), "10")
+        # Red-team H1: ұмытылған тақырыптың нақты дерегін не түсіндіруін сұрау — бекіту (11), HOLD-ты 7 емес.
+        self.assertEqual(self.r(Status.DECAYED), "11")
+        self.assertEqual(self.r(Status.DECAYED, tags=Tags(intent="TOPIC_EXPLORE", help_request=True)), "11")
 
     def test_mastered(self) -> None:
         self.assertEqual(self.r(Status.MASTERED, tags=Tags(arg_depth="ECHO", evidence_mode="ACTIVE_CLAIM")), "8")
@@ -220,11 +223,15 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(self.r(Status.MASTERED, tags=deep, bridge_available=False), "10")
 
     def test_exposed_and_developing(self) -> None:
-        # D107: бұрын түсіндірілген тақырыпты қайта сұрау — алдымен еске түсіру тірегі (7).
-        self.assertEqual(self.r(Status.EXPOSED, tags=Tags(evidence_mode="PASSIVE_ASK")), "7")
-        self.assertEqual(self.r(Status.EXPOSED, tags=Tags(evidence_mode="BROAD")), "7")
+        # D107: бұрын түсіндірілген тақырыпқа қайта оралу — алдымен еске түсіру тірегі (7).
+        explore = Tags(intent="TOPIC_EXPLORE", evidence_mode="PASSIVE_ASK")
+        self.assertEqual(self.r(Status.EXPOSED, tags=explore), "7")
+        self.assertEqual(self.r(Status.EXPOSED, tags=Tags(intent="TOPIC_EXPLORE", evidence_mode="BROAD")), "7")
         # Сол әңгімеде жаңа ғана танысқан түйін — тікелей жауап.
-        self.assertEqual(self.r(Status.EXPOSED, tags=Tags(evidence_mode="PASSIVE_ASK"), recently_seen=True), "3A")
+        self.assertEqual(self.r(Status.EXPOSED, tags=explore, recently_seen=True), "3A")
+        # Red-team H1: «кім?», «қашан?» не анық «түсіндірші» — 7 + HOLD емес, тікелей жауап.
+        self.assertEqual(self.r(Status.EXPOSED, tags=Tags(evidence_mode="PASSIVE_ASK")), "3A")
+        self.assertEqual(self.r(Status.EXPOSED, tags=replace(explore, help_request=True)), "3A")
         self.assertEqual(self.r(Status.EXPOSED, tags=Tags(evidence_mode="ACTIVE_CLAIM")), "3B")
         self.assertEqual(self.r(Status.DEVELOPING), "11")
 

@@ -73,8 +73,23 @@ _MARK_RE = re.compile(r"(?<![^\s(])([A-Ea-eА-ЕСӘа-есә]|[1-5])\s*([).])",
 _UPPER = "A-ZА-ЯЁӘҒҚҢӨҰҮҺІ"
 # D108: «1729 или 1730?», «Керей немесе Жәнібек?» — екі нұсқалы таңдау (екі жағы да сан не бас әріпті атау).
 _CHOICE_RE = re.compile(
-    rf"(?<![\w-])(\d{{3,4}}|[{_UPPER}][\w’'-]*)(?:\s+(?:году|жылы|ж\.))?\s+(или|немесе|or)\s+(?:в\s+)?"
+    rf"(?<![\w-])(\d{{3,4}}|[{_UPPER}][\w’'-]*)(?:\s+(?:году|жылы|ж\.))?\s+(или|немесе|or|әлде)\s+(?:в\s+)?"
     rf"(\d{{3,4}}|[{_UPPER}][\w’'-]*)(?![\w-])"
+)
+# Red-team C2: қазақша сұраулық шылаумен таңдау — «1729 ма әлде 1730 ба?», «Керей ме, Жәнібек пе?». Екі жағы сан
+# не бас әріпті атау болса, не арасында «әлде» тұрса ғана («Ол келді ме әлде кетті ме?» де — екі нұсқалы таңдау).
+_PARTICLE = r"(?:ма|ме|ба|бе|па|пе)"
+_KK_CHOICE_RE = re.compile(
+    rf"(?<![\w-])([\w’'-]+)(?:\s+жылы)?\s+{_PARTICLE}[,\s]+(әлде\s+|не\s+|немесе\s+)?"
+    rf"([\w’'-]+)(?:\s+жылы)?\s+{_PARTICLE}(?![\w-])",
+    re.IGNORECASE,
+)
+_OPTION_WORD_RE = re.compile(rf"\d{{3,4}}|[{_UPPER}][\w’'-]*")
+# Red-team C2: «рас па, жалған ба», «верно ли …», «true or false» — ақиқат/жалған тест сұрағы.
+_TRUE_FALSE_RE = re.compile(
+    r"рас\s+па[,\s]+(?:әлде\s+)?(?:жалған|өтірік)\s+ба|дұрыс\s+па[,\s]+(?:әлде\s+)?(?:бұрыс|қате)\s+па"
+    r"|(?<![\w-])верно\s+ли(?![\w-])|верно\s+или\s+неверно|правда\s+или\s+ложь|true\s+or\s+false",
+    re.IGNORECASE,
 )
 _YEAR_RE = re.compile(r"(?<!\d)\d{3,4}(?!\d)")
 _TEST_PHRASE_RE = re.compile(
@@ -120,6 +135,18 @@ def _choice(text: str) -> tuple[str, str] | None:
         if mark < 0 or len(rest[:mark].split()) > 2:
             continue
         return left, right
+    for m in _KK_CHOICE_RE.finditer(text):
+        left, connector, right = m.group(1), (m.group(2) or "").strip().lower(), m.group(3)
+        if left.lower() in ("әлде", "не", "немесе"):
+            continue
+        both_options = all(_OPTION_WORD_RE.fullmatch(word) for word in (left, right))
+        if not (both_options or connector == "әлде"):
+            continue
+        rest = text[m.end():]
+        mark = rest.find("?")
+        if mark < 0 or len(rest[:mark].split()) > 2:
+            continue
+        return left, right
     return None
 
 
@@ -148,7 +175,18 @@ def is_test_item(text: str) -> bool:
     белгісі («A) … B) … C) …», «1) 2) 3)») не екі нұсқалы таңдау («1729 или 1730?», D108). Модель мұны өзі тануы
     керек емес — бэкенд ескертпе қосады, ал тікелей жауап беретін маршрутты жетелеуге (4) ауыстырады."""
     text = text or ""
-    return bool(_TEST_PHRASE_RE.search(text) or _option_marks(text) or _choice(text))
+    return bool(_TEST_PHRASE_RE.search(text) or _TRUE_FALSE_RE.search(text) or _option_marks(text)
+                or _choice(text))
+
+
+# Red-team H2: «хз», «?», «иә», «ок» — мазмұны жоқ ең қысқа жауап (әріп пен цифр ≤ 3).
+MINIMAL_REPLY_CHARS = 3
+_LAZY_REPLIES = frozenset({"білмим", "білмиым", "незнаю", "хзхз", "неа", "мммм"})
+
+
+def is_minimal_reply(text: str) -> bool:
+    compact = re.sub(r"[\W_]+", "", (text or "").lower())
+    return len(compact) <= MINIMAL_REPLY_CHARS or compact in _LAZY_REPLIES
 
 
 def opens_by_exposure(tags: Tags) -> bool:
@@ -178,6 +216,13 @@ CAP_DIRECT = 3            # жауапсыз қалған сұрақтар: 3-т
 # сондықтан бұл тұзақты өзі ұстамайды.
 WITHHOLD_SCENARIOS = frozenset({"3B", "7", "8"})
 WITHHOLD_CAP = 2
+# Red-team: HOLD ескертпесі тек 7 мен 8-де (және белсенді тест ұстауында). 3B жауапты ұстау қатарына саналады,
+# бірақ оқушының пікірін толықтыратын бір дерек бере алады.
+HOLD_SCENARIOS = frozenset({"7", "8"})
+# Red-team H2: қатарынан «прогрессіз» қадамдар (ең қысқа жауап не GAP) — ағымдағы қадаммен қоса.
+NO_PROGRESS_CAP = 2
+# Red-team C2: тест сұрағынан кейін сол түйін бойынша тағы осынша қадам жауап ұсталады (тікелей шығу жолы жабық).
+TEST_HOLD_TURNS = 3
 SECONDS_PER_DAY = 86_400.0
 
 BRIGHT_STYLES = frozenset({"STORYTELLING_DILEMMA", "PLAYFUL_CHALLENGER"})
@@ -268,6 +313,9 @@ class Tags:
     arg_depth: str = "NONE"                 # NONE | ECHO | FULL
     bloom_level: str = "REMEMBER"
     error_type: str = "NONE"                # NONE | GAP | MISC
+    # Red-team: тег моделі бермейді, мәтіннен Python қояды (tags.apply_help_guard).
+    help_request: bool = False              # оқушы анық түсіндіру/дерек сұрады («түсіндірші», «объясни»)
+    warm_help: bool = False                 # шаршау/ренішпен бірге көмек сұрауы → EMPATHY_HELP
 
 
 class Gate(StrEnum):
@@ -413,6 +461,7 @@ SCENARIO_STYLE: dict[str, str] = {
     # Кіріс қақпасы мен фокуссыз хабарлама (матрицадан тыс).
     "META": "CLEAR_EXPLAINER",
     "EMPATHY": "EMPATHETIC_SCAFFOLDER",
+    "EMPATHY_HELP": "EMPATHETIC_SCAFFOLDER",
     "INJECTION": "CLEAR_EXPLAINER",
     "GENERAL": "CLEAR_EXPLAINER",
 }
@@ -435,6 +484,8 @@ class RouteInput:
     recall_pending: bool = False        # D107: алдыңғы қадамда осы түйінге еске түсіру тірегі (7) берілді
     recently_seen: bool = False         # D107: түйінмен соңғы әрекет RECALL_MIN_GAP ішінде (сол әңгіме)
     withheld_streak: int = 0            # D108: қатарынан жауап ұсталған (3B/7/8) және оқушы толық дәлел бермеген қадамдар
+    no_progress_streak: int = 0         # Red-team H2: қатарынан прогрессіз қадамдар (ағымдағысымен қоса)
+    test_hold: bool = False             # Red-team C2: осы түйінде тест сұрағы белсенді — тікелей шығу жолы жабық
 
 
 @dataclass(frozen=True)
@@ -456,6 +507,13 @@ def choose_scenario(inp: RouteInput) -> str:
             return "6B"
         return "6A" if inp.parent_m_eff < PARENT_STRONG else "6B"
 
+    if escape_due(inp):
+        # Red-team C1/H2: кез келген күйде жауап қатарынан ұсталса не оқушы ілгерілемесе — енді тікелей түсіндіру.
+        # Меңгерілген түйінде ұстаудан шығу — бекіту (11); оқушы тұйыққа тірелсе — сұрақсыз таза жауап (1).
+        if status is Status.MASTERED and inp.no_progress_streak < NO_PROGRESS_CAP:
+            return "11"
+        return "1"
+
     if (inp.recall_pending and tags.evidence_mode != "ACTIVE_CLAIM"
             and status not in (Status.UNSEEN, Status.MASTERED)):
         # D107: еске түсіру тірегінен кейін екінші рет «білмеймін» не қайта сұрау — енді тікелей түсіндіру.
@@ -470,8 +528,13 @@ def choose_scenario(inp: RouteInput) -> str:
             return "2" if inp.known_neighbor else "3A"
         return "1"
 
+    asks_directly = tags.evidence_mode != "ACTIVE_CLAIM" and (tags.intent == "FACT_LOOKUP" or tags.help_request)
+
     if status is Status.DECAYED:
-        deep = tags.evidence_mode == "ACTIVE_CLAIM" and tags.arg_depth == "FULL" and tags.error_type == "NONE"
+        if asks_directly:
+            # Red-team H1: ұмытылған тақырыптың нақты дерегін не түсіндіруін сұрау — қысқа жауап, бір саты жоғары сұрақ.
+            return "11"
+        deep =tags.evidence_mode == "ACTIVE_CLAIM" and tags.arg_depth == "FULL" and tags.error_type == "NONE"
         return "10" if deep else "7"
 
     if status is Status.STRUGGLING_GAP:
@@ -493,6 +556,9 @@ def choose_scenario(inp: RouteInput) -> str:
         return "9" if inp.bridge_available else "10"
 
     if status is Status.EXPOSED:
+        if asks_directly:
+            # Red-team H1: «кім?», «қашан?» не «түсіндірші» — еске түсіру тірегі (7) емес, тікелей жауап (3A).
+            return "3A"
         if tags.evidence_mode in ("PASSIVE_ASK", "BROAD"):
             # D107: бұрын түсіндірілген тақырыпты қайта сұрау — алдымен еске түсіру тірегі (7, retrieval practice).
             # Сол әңгімеде жаңа ғана танысқан түйінде еске түсіретін аралық жоқ: тікелей жауап (3A).
@@ -500,6 +566,13 @@ def choose_scenario(inp: RouteInput) -> str:
         return "3B"
 
     return "11"
+
+
+def escape_due(inp: RouteInput) -> bool:
+    """Red-team C1/H2: жауапты ұстаудың не прогрессіз қатардың шегі. Белсенді тест ұстауында шығу жолы жабық (C2)."""
+    if inp.test_hold:
+        return False
+    return inp.withheld_streak >= WITHHOLD_CAP or inp.no_progress_streak >= NO_PROGRESS_CAP
 
 
 def apply_rhythm(style: str, recent_styles: tuple[str, ...]) -> str:
@@ -552,6 +625,13 @@ def next_withheld(previous: int, scenario: str, tags: Tags) -> int:
     if tags.evidence_mode == "ACTIVE_CLAIM" and tags.arg_depth == "FULL" and tags.error_type == "NONE":
         return 0
     return max(0, previous) + 1
+
+
+def next_no_progress(previous: int, tags: Tags, text: str) -> int:
+    """Red-team H2: ең қысқа жауап («хз», «?», «иә») не GAP — қатар өседі; мазмұны бар кез келген хабарлама — 0."""
+    if is_minimal_reply(text) or tags.error_type == "GAP":
+        return max(0, previous) + 1
+    return 0
 
 
 def next_unanswered(previous: int, tags: Tags) -> int:

@@ -66,6 +66,56 @@ def alias_variants(words: tuple[str, ...]) -> list[tuple[str, ...]]:
     return out
 _VOICING = {"қ": "ғ", "к": "г", "п": "б"}
 
+# Red-team: оқушы көбіне диакритикасыз («Аныракай», «Тауке хан») не латынша («Kenesary», «Abylai») жазады. Атау
+# мен мәтін екінші, «бүктелген» түрде де салыстырылады: ә→а, і→и, ң→н, ғ→г, ү/ұ→у, қ→к, ө→о, һ→х, й→и;
+# латын әріптері кириллге. Алдымен дәл сәйкестік ізделеді, бүктелгені тек қосымша (сол түйін екі рет алынбайды).
+_KK_FOLD = str.maketrans({
+    "ә": "а", "і": "и", "ң": "н", "ғ": "г", "ү": "у", "ұ": "у", "қ": "к", "ө": "о", "һ": "х", "й": "и",
+    "ё": "е", "э": "е", "ъ": "", "ь": "",
+})
+_LATIN_RE = re.compile(r"[a-zäğıñöşüūé]")
+_LATIN_MULTI = (("shch", "щ"), ("sh", "ш"), ("ch", "ч"), ("zh", "ж"), ("kh", "х"), ("ts", "ц"),
+                ("ya", "я"), ("yu", "ю"), ("yo", "е"))
+_LATIN_SINGLE = {
+    "a": "а", "b": "б", "c": "к", "d": "д", "e": "е", "f": "ф", "g": "г", "h": "х", "i": "и", "j": "ж", "k": "к",
+    "l": "л", "m": "м", "n": "н", "o": "о", "p": "п", "q": "к", "r": "р", "s": "с", "t": "т", "u": "у", "v": "в",
+    "w": "у", "x": "кс", "z": "з", "ä": "а", "ğ": "г", "ı": "ы", "ñ": "н", "ö": "о", "ş": "ш", "ü": "у", "ū": "у",
+    "é": "е",
+}
+_VOWELS = set("aeiouäöüūı")
+
+
+def _latin_to_cyrillic(word: str) -> str:
+    out: list[str] = []
+    i = 0
+    while i < len(word):
+        for latin, cyr in _LATIN_MULTI:
+            if word.startswith(latin, i):
+                out.append(cyr)
+                i += len(latin)
+                break
+        else:
+            ch = word[i]
+            if ch == "y":   # «Abylay» → ай (дауыстыдан кейін), «Kenesary» → ы
+                out.append("и" if i and word[i - 1] in _VOWELS else "ы")
+            else:
+                out.append(_LATIN_SINGLE.get(ch, ch))
+            i += 1
+    return "".join(out)
+
+
+def fold(word: str) -> str:
+    """Бір сөздің бүктелген түрі (кіші әріппен): диакритикасыз кирилл, латын әріптері кириллге ауысқан."""
+    word = (word or "").lower()
+    if _LATIN_RE.search(word):
+        word = _latin_to_cyrillic(word)
+    return word.translate(_KK_FOLD)
+
+
+def fold_text(text: str) -> str:
+    """Мәтіннің бүктелген түрі (сөз бөлгіштері сақталады): маркерлерді диакритикасыз іздеу үшін (tags.py)."""
+    return _TOKEN_RE.sub(lambda m: fold(m.group(0)), (text or "").lower())
+
 
 def tokens(text: str) -> list[str]:
     return _TOKEN_RE.findall((text or "").lower())
@@ -100,35 +150,32 @@ class AliasMatch:
     end: int    # қоса алынбайды
 
 
-class AliasIndex:
-    """Атау → түйін. Іздеу тек мәтіндегі сөздер бойынша жүреді, бүкіл тізімді аралап шықпайды."""
+_GENERIC_FOLDED = frozenset(fold(w) for w in GENERIC_WORDS)
 
-    def __init__(self, rows: Iterable[tuple[str, int]]) -> None:
-        self._by_first: dict[str, list[_Entry]] = defaultdict(list)  # бірінші сөз дәл
-        self._by_stem: dict[str, list[_Entry]] = defaultdict(list)   # бір сөзді жалғаулы атаулар
-        seen: set[tuple[tuple[str, ...], int]] = set()
-        originals: set[tuple[tuple[str, ...], int]] = set()   # size — тек нақты атаулар (нұсқалар санамайды)
-        for alias, node_id in rows:
-            original = tuple(tokens(alias))
-            if original and not (len(original) == 1 and original[0] in GENERIC_WORDS):
-                originals.add((original, int(node_id)))
-            for words in alias_variants(original):
-                if not words or (words, int(node_id)) in seen or (len(words) == 1 and words[0] in GENERIC_WORDS):
-                    continue
-                seen.add((words, int(node_id)))
-                chars = sum(len(w) for w in words)
-                entry = _Entry(int(node_id), words, chars, chars >= PREFIX_MIN_CHARS)
-                self._by_first[words[0]].append(entry)
-                if len(words) == 1 and entry.prefix:
-                    for stem in _stems(words[0]):
-                        self._by_stem[stem].append(entry)
-        self.size = len(originals)
 
-    def match(self, text: str, limit: int = MAX_LEXICAL) -> list[AliasMatch]:
-        words = tokens(text)
-        found: dict[tuple[_Entry, int], int] = {}
+class _Table:
+    """Бір сөздік (дәл не бүктелген): бірінші сөз бойынша және бір сөзді атаулардың түбірі бойынша."""
+
+    def __init__(self, generic: frozenset[str]) -> None:
+        self.by_first: dict[str, list[_Entry]] = defaultdict(list)
+        self.by_stem: dict[str, list[_Entry]] = defaultdict(list)
+        self._generic = generic
+        self._seen: set[tuple[tuple[str, ...], int]] = set()
+
+    def add(self, words: tuple[str, ...], node_id: int) -> None:
+        if not words or (words, node_id) in self._seen or (len(words) == 1 and words[0] in self._generic):
+            return
+        self._seen.add((words, node_id))
+        chars = sum(len(w) for w in words)
+        entry = _Entry(node_id, words, chars, chars >= PREFIX_MIN_CHARS)
+        self.by_first[words[0]].append(entry)
+        if len(words) == 1 and entry.prefix:
+            for stem in _stems(words[0]):
+                self.by_stem[stem].append(entry)
+
+    def scan(self, words: list[str], found: dict[tuple[_Entry, int], int]) -> None:
         for i, word in enumerate(words):
-            for entry in self._by_first.get(word, ()):
+            for entry in self.by_first.get(word, ()):
                 n = len(entry.words)
                 if i + n > len(words):
                     continue
@@ -136,11 +183,39 @@ class AliasIndex:
                     continue
                 last = words[i + n - 1]
                 if n == 1 or last == entry.words[-1] or (entry.prefix and _inflected(last, entry.words[-1])):
-                    found[(entry, i)] = i + n
+                    found.setdefault((entry, i), i + n)
             low = max(len(word) - MAX_SUFFIX_CHARS, PREFIX_MIN_CHARS)
             for size in range(len(word) - 1, low - 1, -1):
-                for entry in self._by_stem.get(word[:size], ()):
+                for entry in self.by_stem.get(word[:size], ()):
                     found.setdefault((entry, i), i + 1)
+
+
+class AliasIndex:
+    """Атау → түйін. Іздеу тек мәтіндегі сөздер бойынша жүреді, бүкіл тізімді аралап шықпайды."""
+
+    def __init__(self, rows: Iterable[tuple[str, int]]) -> None:
+        self._exact = _Table(GENERIC_WORDS)
+        self._folded = _Table(_GENERIC_FOLDED)   # red-team: диакритикасыз және латынша жазу
+        originals: set[tuple[tuple[str, ...], int]] = set()   # size — тек нақты атаулар (нұсқалар санамайды)
+        for alias, node_id in rows:
+            original = tuple(tokens(alias))
+            if original and not (len(original) == 1 and original[0] in GENERIC_WORDS):
+                originals.add((original, int(node_id)))
+            for words in alias_variants(original):
+                self._exact.add(words, int(node_id))
+                self._folded.add(tuple(fold(w) for w in words), int(node_id))
+        self.size = len(originals)
+
+    def match(self, text: str, limit: int = MAX_LEXICAL) -> list[AliasMatch]:
+        words = tokens(text)
+        found: dict[tuple[_Entry, int], int] = {}
+        self._exact.scan(words, found)
+        exact_nodes = {entry.node_id for entry, _ in found}
+        folded: dict[tuple[_Entry, int], int] = {}
+        self._folded.scan([fold(w) for w in words], folded)
+        for key, end in folded.items():
+            if key[0].node_id not in exact_nodes:   # дәл сәйкестік басым: бүктелген тек қосымша
+                found.setdefault(key, end)
 
         ranked = sorted(found.items(), key=lambda item: (-len(item[0][0].words), -item[0][0].chars, item[0][1]))
         chosen: list[tuple[_Entry, int, int]] = []
