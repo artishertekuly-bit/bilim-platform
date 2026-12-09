@@ -18,7 +18,7 @@ from ..llm_gateway import Message, PromptRef, wrap_untrusted
 from ..student_grade import grade_band
 from ..tone import STUDENT_ADDRESS
 
-REPLY_PROMPT_REF = PromptRef("tutor.reply", "2026-12-09.3")
+REPLY_PROMPT_REF = PromptRef("tutor.reply", "2026-12-09.4")
 # D93: the tutor serves every subject in the corpus; a question the corpus cannot answer gets this sentence.
 NOT_IN_DATABASE = "Бұл сұрақ бойынша платформаның дерекқорында мәлімет жоқ"
 # D103: сол сөйлем оқушының тілінде (жауап тек сол тілде жазылады).
@@ -54,6 +54,8 @@ DIRECT_ANSWER_SCENARIOS = frozenset({"1", "2", "3A", "9", "11"})
 TEST_ITEM_NOTE = ("The student sent a test question: never name the correct option (neither its letter nor its text), "
                   "and never confirm or rule out any option. This overrides scenario 4's «about 60% of the answer»: "
                   "give only general context about the concept, never the fact that decides between the options. "
+                  "Never give a comparison clue that singles out one option (e.g. «which of the two years is later?», "
+                  "«which comes between these events?», «the larger one»). "
                   "Ask 1 question that leads them to think.")
 # D108: дайын жауапты ұстайтын қадамдар (3B, 7, 8 және тест сұрағы). Динамикалық <notes> ішінде: кэш префиксі өзгермейді.
 HOLD_NOTE = ("HOLD THE ANSWER: do not state the name, date, place, outcome or option the student has to find, not even "

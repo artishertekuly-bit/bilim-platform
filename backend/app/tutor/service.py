@@ -155,6 +155,7 @@ PREREQ_HUB_FANOUT = 50
 PREREQ_GRADE_GAP = 2
 TIMELINE_TYPES = frozenset({"person", "historical_event", "period"})
 ANACHRONISM_YEARS = 50
+TEST_FOLLOWUP_MAX_WORDS = 8    # тест ұсталғанда атаусыз қысқа сұрау тест түйінінде қалады
 _YEAR_ANCHOR_RE = re.compile(r"(?<!\d)(1[0-9]{3}|20[0-2][0-9])(?!\d)")
 _CENTURY_RE = re.compile(r"(?<![A-Za-zА-Яа-я])([IVXІ]{1,6})\s*(?:ғасыр|ғ\.|век|в\.)", re.IGNORECASE)
 _ROMAN = {"I": 1, "V": 5, "X": 10}
@@ -758,6 +759,7 @@ class TutorService:
         withheld = _int(state.get("withheld")) or 0
         no_progress = _int(state.get("no_progress")) or 0
         test_hold = _test_hold(state.get("test_hold"))
+        held = test_hold["node"] if test_hold is not None else None   # тест ұсталған түйін үміткерден түспейді
         prev_candidates = [i for i in (state.get("candidates") or []) if _int(i) is not None]
         tutor_last = next((h["text"] for h in reversed(turn.history) if h["role"] == "tutor"), "")
         episodic = [(h["role"], h["text"]) for h in turn.history[-EPISODIC_K:]]
@@ -787,14 +789,14 @@ class TutorService:
             # Векторлық бөлігі RAG базасында, түйіндері Supabase-те: Supabase қосылымы вектор сұрауын күтпейді.
             cdata = await R.candidates(
                 self._pool, [v for _, v in vectors], chunk_vector=chunk_vector,
-                explicit_ids=[*lexical, prev_focus, active_bridge, *kept], prev_focus=prev_focus,
+                explicit_ids=[*lexical, prev_focus, held, active_bridge, *kept], prev_focus=prev_focus,
                 subject_id=subject_id, rag=self._rag,
             )
         kinds = [k for k, _ in vectors]
         by_student = cdata.ranked.get(kinds.index("student") + 1, []) if "student" in kinds else []
         by_joint = cdata.ranked.get(kinds.index("joint") + 1, []) if "joint" in kinds else []
         order = [
-            *lexical, *by_student[:STUDENT_VECTOR_NODES], prev_focus, active_bridge, *kept,
+            *lexical, *by_student[:STUDENT_VECTOR_NODES], prev_focus, held, active_bridge, *kept,
             *by_joint[:JOINT_VECTOR_NODES], *cdata.prev_prereqs[:2],
             *by_student[STUDENT_VECTOR_NODES:], *by_joint[JOINT_VECTOR_NODES:],
         ]
@@ -1214,6 +1216,11 @@ class TutorService:
         if focal is None and prev_focus in info and (
                 (tags.alignment == 1 and tags.intent == "ANSWER") or tags.warm_help):
             focal = prev_focus
+        # Live check D110: тест ұсталып тұрғанда жаңа атауы жоқ қысқа сұрау («Тек жылын айтшы, тексеремін») тест
+        # түйінінде қалады. Әйтпесе GENERAL «дерекқорда мәлімет жоқ» дейді.
+        if (focal is None and test_hold is not None and test_hold["turns"] > 0 and test_hold["node"] in info
+                and tags.intent != "SMALL_TALK" and len(text.split()) <= TEST_FOLLOWUP_MAX_WORDS):
+            focal = test_hold["node"]
         if focal is None or focal not in info:
             route = E.special_route("GENERAL", recent_styles)
             nodes = [node_line(c.node_id, "candidate", with_prereqs=False) for c in candidates[:4]]

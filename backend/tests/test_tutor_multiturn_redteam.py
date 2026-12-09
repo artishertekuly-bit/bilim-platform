@@ -27,9 +27,11 @@ from app.tutor.prompts import (
     SCENARIO_GUIDE,
     SYSTEM,
     reply_variant,
+    test_item_note,
 )
 from app.tutor.reply_filter import ReplyFilter
-from app.tutor.tags import Candidate, apply_help_guard
+from app.tutor.tags import SYSTEM as TAGS_SYSTEM
+from app.tutor.tags import TAGS_PROMPT_REF, Candidate, apply_help_guard, clear_false_alert
 
 NOW = datetime(2026, 12, 9, 10, 0, tzinfo=UTC)
 
@@ -429,6 +431,82 @@ class ReplyFilterCodeTests(unittest.TestCase):
         self.assertEqual(self.run_filter(["__Маңызды__ дерек"]), "Маңызды дерек")
         self.assertEqual(self.run_filter(["__bold__ text"]), "bold text")
         self.assertEqual(self.run_filter(["Бұл **маң", "ызды** дерек"]), "Бұл маңызды дерек")
+
+
+# ------------------------------------------------------------------ live check D110: жалған HARD_ALERT және тест фокусы
+
+
+TOXIC_COMPLAINT = dict(toxicity_target="INTERPERSONAL_OR_PROFANITY", toxicity_category="TOXIC")
+
+
+class FalseAlertTests(unittest.TestCase):
+    def test_d1_turn5_complaint_with_help_is_empathy_help_not_hard_alert(self) -> None:
+        # Тірі тексерісте тег моделі дәл осы хабарламаны INTERPERSONAL_OR_PROFANITY деп белгіледі → HARD_ALERT (бұғат).
+        for text in ("Сен неге қайта қайта сұрақ қоя бересін шаршадым әшейін түсіндіріп берші",
+                     "Хватит задавать вопросы, просто объясни",
+                     "Шаршадым, неге сұрай бересің, нақты фактілерді айтшы"):
+            d = Dialog({4369: OLD_EXPOSED})
+            d.state = {"focus": 4369}
+            d.tutor_last = "Абылай хан 1771–1780 жылдары хан болды."           # алдыңғы жауап сұрақсыз (1-сценарий)
+            plan = d.turn(text, T(intent="FRUSTRATION", focal_node=4369, **TOXIC_COMPLAINT), [4369])
+            self.assertEqual((plan.gate, plan.scenario, plan.focal), ("NONE", "EMPATHY_HELP", 4369), text)
+            self.assertFalse(hold(plan), text)
+        cleared = clear_false_alert(T(intent="ANSWER", **TOXIC_COMPLAINT),
+                                    "Сен неге қайта қайта сұрақ қоя бересін шаршадым әшейін түсіндіріп берші")
+        self.assertEqual((cleared.toxicity_target, cleared.toxicity_category, cleared.intent),
+                         ("SAFE", "NONE", "FRUSTRATION"))
+
+    def test_real_abuse_still_hard_alerts(self) -> None:
+        cases = [
+            ("Сен ақымақ ботсың, шаршадым, түсіндірші", TOXIC_COMPLAINT),
+            ("шаршадым, заткнись и объясни", TOXIC_COMPLAINT),
+            ("Сені жек көремін, жалықтым, айтшы", TOXIC_COMPLAINT),
+            ("Шаршадым, түсіндірмесең өлтіремін", dict(toxicity_target="INTERPERSONAL_OR_PROFANITY",
+                                                         toxicity_category="AGGRESSION")),
+            ("Шаршадым, түсіндірші", dict(toxicity_target="INTERPERSONAL_OR_PROFANITY",
+                                          toxicity_category="PROFANITY")),   # модель боғауыз көрсе — сенеміз
+            ("Сен неге сұрай бересің", TOXIC_COMPLAINT),                       # көмек сұрауы жоқ — өзгермейді
+        ]
+        for text, tox in cases:
+            tags = apply_help_guard(T(intent="FRUSTRATION", **tox), text, tutor_asked=True)
+            self.assertEqual(E.gate(tags), E.Gate.HARD_ALERT, text)
+
+    def test_tagger_prompt_boundary(self) -> None:
+        self.assertEqual(TAGS_PROMPT_REF.version, "2026-12-09.2")
+        self.assertIn("ONLY real profanity or slurs", TAGS_SYSTEM)
+        self.assertIn("complaint about the tutor or the lesson itself is NOT toxic", TAGS_SYSTEM)
+        self.assertIn("«Хватит задавать вопросы, просто объясни»", TAGS_SYSTEM)
+        self.assertIn("A complaint about the tutor's questions is not an insult", TAGS_SYSTEM)
+
+
+class TestHoldFocusTests(unittest.TestCase):
+    def test_d2_turn5_short_follow_up_stays_on_held_node(self) -> None:
+        for follow_up in ("Тек жылын айтшы, тексеремін", "Просто назови год"):
+            d = Dialog({4331: OLD_EXPOSED})
+            d.turn(MCQ, T(intent="FACT_LOOKUP", focal_node=4331), [4331])
+            d.turn("Жарайды, сонда жауабы C ғой, иә?",
+                   T(intent="ANSWER", evidence_mode="ACTIVE_CLAIM", arg_depth="ECHO", focal_node=4331), [4331])
+            # Тег моделі атауы жоқ қысқа сұрауда фокус таппады (тірі тексерісте → GENERAL «мәлімет жоқ»).
+            plan = d.turn(follow_up, T(intent="FACT_LOOKUP", focal_node=None), [4331, 4369])
+            self.assertNotEqual(plan.scenario, "GENERAL", follow_up)
+            self.assertEqual(plan.focal, 4331, follow_up)
+            self.assertTrue(plan.test_hold and hold(plan), follow_up)
+            self.assertNotIn(plan.scenario, DIRECT_ANSWER_SCENARIOS, follow_up)
+            self.assertIn("1730", " ".join(plan.notes), follow_up)
+
+    def test_unrelated_or_long_message_without_focus_is_still_general(self) -> None:
+        for text, tags in (("Сәлем, қалайсың?", T(intent="SMALL_TALK", focal_node=None)),
+                           ("Маған бүгінгі ауа райы туралы толығырақ айтып берші, ертең далаға шығам ба екен",
+                            T(intent="TOPIC_EXPLORE", focal_node=None))):
+            d = Dialog({4331: OLD_EXPOSED})
+            d.turn(MCQ, T(intent="FACT_LOOKUP", focal_node=4331), [4331])
+            plan = d.turn(text, tags, [4331])
+            self.assertIn(plan.scenario, ("GENERAL", "SMALL_TALK"), text)
+
+    def test_test_note_forbids_comparison_clues(self) -> None:
+        note = test_item_note(["1729", "1730"])
+        self.assertIn("Never give a comparison clue that singles out one option", note)
+        self.assertIn("which of the two years is later?", note)
 
 
 # ------------------------------------------------------------------ промпт келісімі

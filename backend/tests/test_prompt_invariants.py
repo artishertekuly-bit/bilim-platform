@@ -67,7 +67,7 @@ class PromptInvariantTests(unittest.TestCase):
         for ref in refs:
             self.assertEqual(ref.version, "2026-12-08.1", ref.id)
         # D108: тьютор жауабының промпты (дауыстар, HOLD, anti-echo) бөлек көтерілді.
-        self.assertEqual(tutor.REPLY_PROMPT_REF.version, "2026-12-09.3")
+        self.assertEqual(tutor.REPLY_PROMPT_REF.version, "2026-12-09.4")
         self.assertEqual(learning_analysis_prompt.PROMPT_VERSION, "2026-12-08.1")
 
     def test_tutor_prefix_stays_cacheable_and_language_neutral(self) -> None:
