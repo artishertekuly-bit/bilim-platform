@@ -85,6 +85,22 @@ from .prompts import (
     test_item_note,
 )
 from .reply_filter import ReplyFilter
+from .contracts import DomainPack, TurnDiagnostics
+from .domain import HISTORY, SubjectSlugs
+# GAP-Core Phase A: тарихтың алғышарт ережелері пакетке көшті; бұрынғы атаулар кері үйлесімділік үшін қалады.
+from .domain.generic import PREREQ_GRADE_GAP, PREREQ_HUB_FANOUT  # noqa: F401
+from .domain.history import (  # noqa: F401
+    _CENTURY_RE,
+    _ROMAN,
+    _YEAR_ANCHOR_RE,
+    ANACHRONISM_YEARS,
+    PREREQ_EXCLUDED_TYPES,
+    TIMELINE_TYPES,
+    _roman,
+    prereq_eligible,
+    time_anchor,
+)
+from .targets import resolve_targets, target_names
 from ..evidence import record_evidence, remediation_topics, tutor_evidence
 from ..student_grade import student_grade
 from .tags import (
@@ -147,49 +163,17 @@ def _int(value: Any) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
-# Red-team H4: textbook_order алғышарттары тексерілмеген (11 012 байланыс, 0 curated). 5/6А-сценарийдің «алғышарт
-# тақырыбы» детерминистік сүзгіден өтеді: жер/ұйым түйіні, мега-хаб (≥ 50 түйіннің алғышарты), тым төмен сынып
-# және хронологиясы кейін келетін тұлға/оқиға алынбайды. Ешқайсысы қалмаса — 5 → 4 (бөтен тақырыпқа бұрылмайды).
-PREREQ_EXCLUDED_TYPES = frozenset({"location", "organization"})
-PREREQ_HUB_FANOUT = 50
-PREREQ_GRADE_GAP = 2
-TIMELINE_TYPES = frozenset({"person", "historical_event", "period"})
-ANACHRONISM_YEARS = 50
 TEST_FOLLOWUP_MAX_WORDS = 8    # тест ұсталғанда атаусыз қысқа сұрау тест түйінінде қалады
-_YEAR_ANCHOR_RE = re.compile(r"(?<!\d)(1[0-9]{3}|20[0-2][0-9])(?!\d)")
-_CENTURY_RE = re.compile(r"(?<![A-Za-zА-Яа-я])([IVXІ]{1,6})\s*(?:ғасыр|ғ\.|век|в\.)", re.IGNORECASE)
-_ROMAN = {"I": 1, "V": 5, "X": 10}
+
+# GAP-Core Phase A: байланыс/салыстыру сұрағының мақсаттары (targets.resolve_targets). off — есептелмейді;
+# shadow (әдепкі) — есептеліп, meta["gap_targets"]-ке жазылады, маршрут пен контекст өзгермейді; on — қолданылады.
+GAP_TARGETS_ENV = "TUTOR_GAP_TARGETS"
+GAP_TARGETS_MODES = ("off", "shadow", "on")
 
 
-def _roman(value: str) -> int:
-    digits = [_ROMAN.get(ch, 0) for ch in value.upper().replace("І", "I")]
-    total = 0
-    for i, digit in enumerate(digits):
-        total += -digit if i + 1 < len(digits) and digit < digits[i + 1] else digit
-    return total
-
-
-def time_anchor(description: str) -> int | None:
-    """Сипаттамадағы ең ерте уақыт белгісі: жыл («1730») не ғасыр («XVIII ғасыр» → 1700). Жоқ болса — None."""
-    text = description or ""
-    years = [int(y) for y in _YEAR_ANCHOR_RE.findall(text)]
-    years += [(c - 1) * 100 for c in (_roman(m) for m in _CENTURY_RE.findall(text)) if 1 <= c <= 21]
-    return min(years) if years else None
-
-
-def prereq_eligible(focal: R.NodeInfo, prereq: R.NodeInfo, fanout: int = 0) -> bool:
-    """Red-team H4: алғышарт ретінде оқушыға түсіндіруге жарай ма (LLM-сіз, тек түйін деректерімен)."""
-    if prereq.entity_type in PREREQ_EXCLUDED_TYPES or fanout >= PREREQ_HUB_FANOUT:
-        return False
-    if focal.grade is not None and prereq.grade is not None and prereq.grade < focal.grade - PREREQ_GRADE_GAP:
-        return False
-    if focal.entity_type in TIMELINE_TYPES and prereq.entity_type in TIMELINE_TYPES:
-        if (focal.order_key is not None and prereq.order_key is not None and prereq.order_key > focal.order_key):
-            return False
-        focal_year, prereq_year = time_anchor(focal.description), time_anchor(prereq.description)
-        if focal_year is not None and prereq_year is not None and prereq_year - focal_year > ANACHRONISM_YEARS:
-            return False   # «Ш. Уәлиханов (XIX ғ.)» → «Абылай хан (XVIII ғ.)» алғышарты емес
-    return True
+def gap_targets_mode() -> str:
+    value = os.getenv(GAP_TARGETS_ENV, "shadow").strip().lower()
+    return value if value in GAP_TARGETS_MODES else "shadow"
 
 
 def _test_hold(value: Any) -> dict[str, Any] | None:
@@ -247,6 +231,7 @@ class TurnPlan:
     digest: str | None = None
     notes: list[str] = field(default_factory=list)
     next_state: dict[str, Any] = field(default_factory=dict)
+    pair: int | None = None         # GAP-Core Phase A: осы жауапта фокуспен байланыстырылатын екінші мақсат
     coverage: float | None = None   # D105: жауап жаңа фокус түйіннің ақпаратын қаншалық қамтыды (ашу шарты)
     test_item: bool = False         # D105/D108: оқушы тест сұрағын жіберді (кез келген сценарийде танылады)
     test_hold: bool = False         # Red-team C2: осы қадамда тест ұстауы белсенді (жаңа сұрақ не алдыңғысының ізі)
@@ -296,14 +281,17 @@ class TutorService:
         self._clock = clock or (lambda: datetime.now(UTC))
         self._bg_tasks: set[asyncio.Task[Any]] = set()
         self._aliases = aliases or AliasCache(self._load_aliases)
+        self._subjects = SubjectSlugs()   # GAP-Core: subject_id → пән пакеті (warm-да жүктеледі)
 
     async def _load_aliases(self) -> list[tuple[str, int]]:
         async with self._pool.acquire() as conn:
             return await R.alias_rows(conn)
 
     async def warm(self) -> None:
-        """Іске қосылғанда фонда: атаулар индексі бірінші хабарламаны күттірмейді (D88)."""
+        """Іске қосылғанда фонда: атаулар индексі бірінші хабарламаны күттірмейді (D88). Пән slug-тары да осында
+        бір рет жүктеледі (GAP-Core): оқу қадамына жаңа SQL қосылмайды."""
         await self._aliases.warm()
+        await self._subjects.load(self._rag)
 
     def _gateway(self) -> LLMGateway:
         if self._gateway_instance is None:
@@ -831,6 +819,15 @@ class TutorService:
         tags = apply_help_guard(to_tags(parsed, alias_to_node), guard_text, tutor_asked="?" in tutor_last[-300:])
         graph = await graph_task
 
+        # GAP-Core Phase A: байланыс/салыстыру сұрағының мақсаттары (пәннің басымдығымен, LLM-сіз).
+        gap_mode = gap_targets_mode()
+        pack, pack_source = self._subjects.pack_for(turn.subject_id)
+        diag = self._diagnose_targets(gap_mode, tags, lexical, info, guard_text, pack) if not meta_like else None
+        pair: int | None = None
+        if gap_mode == "on" and diag is not None and diag.pair is not None:
+            pair = diag.pair
+            tags = replace(tags, focal_node=diag.focal, bridge_node=pair)
+
         # 2-қадам: кіріс қақпасы.
         gate = E.gate(tags)
         if gate is E.Gate.HARD_ALERT:
@@ -847,6 +844,7 @@ class TutorService:
             lengths=turn.lengths, prev_recall=_int(state.get("recall")), withheld=withheld,
             no_progress=no_progress, test_hold=test_hold,
             remediation=frozenset(t.node_id for t in await self._remediation(turn.student_id)),
+            pair=pair, pack=pack,
         )
 
         # 3-қадам: контекст. 1-қадамның кілт сөздері — сүзгі емес, басымдық (D87).
@@ -869,18 +867,22 @@ class TutorService:
             extra_entities = [e for i in [*lexical, prev_focus] if i in info for e in info[i].entity_ids]
             limit, max_chars = R.CONTEXT_BUDGETS[context_scope]
             focal_info = info.get(plan.focal) if plan.focal is not None else None
+            # GAP-Core Phase A: жұп мақсат (тек `on`) фокуспен бірдей деңгейде ізделеді.
+            pair_info = info.get(plan.pair) if plan.pair is not None and focal_info is not None else None
+            primary_infos = [n for n in (focal_info, pair_info) if n is not None]
             node_chunk_rows: list[tuple[str, str, int, int]] = []
             if plan.chunk_entities or extra_entities:
                 # D105: чанктар граф қашықтығы бойынша (фокус → көрші → басқа); бюджетті фокустың өзі толтыра алады.
                 node_chunk_rows = await R.node_chunks(
                     self._rag, plan.chunk_entities, terms, subject_id=subject_id, extra_entity_ids=extra_entities[:40],
-                    focal_entity_ids=list(focal_info.entity_ids) if focal_info else (),
+                    focal_entity_ids=[e for n in primary_infos for e in n.entity_ids] if primary_infos else (),
                     limit=R.NODE_CANDIDATES,
                 )
             chunk_rows = R.compose_chunk_rows(
                 node_chunk_rows, cdata.chunks, terms, limit=limit, max_chars=max_chars,
-                focal_names=[focal_info.name] if focal_info else (),
+                focal_names=[n.name for n in primary_infos] if primary_infos else (),
                 focal_description=focal_info.description if focal_info else "",
+                target_names=[target_names(n.name) for n in primary_infos] if pair_info is not None else (),
             )
             chunks = [content for _, content in chunk_rows]
             if self._visuals is not None and chunks and not visual_paced:
@@ -985,6 +987,8 @@ class TutorService:
             meta["test_hold"] = True
         if next_state.get("no_progress"):
             meta["no_progress"] = next_state["no_progress"]
+        if diag is not None and (diag.gaps or diag.relation_query):
+            meta["gap_targets"] = self._targets_meta(gap_mode, diag, pack, pack_source, applied=pair is not None)
         # D108: жауап сапасының арзан метрикалары (LLM-сіз).
         meta["question_marks"] = reply_text.count("?") + reply_text.count("？")
         meta["label_stripped"] = tag_filter.label_stripped
@@ -1008,6 +1012,30 @@ class TutorService:
                     await record_evidence(conn, [evidence], label="tutor:evidence")
         await queue.put(("done", {"message_id": turn.tutor_message_id, "suggestions": suggestions,
                                   "visuals": V.visuals_from_meta(visual_meta)}))
+
+    @staticmethod
+    def _diagnose_targets(
+        mode: str, tags: E.Tags, lexical: Sequence[int], info: dict[int, R.NodeInfo], text: str, pack: DomainPack,
+    ) -> TurnDiagnostics | None:
+        """GAP-Core Phase A. `off` — None. Қате болса да қадам жалғасады (бұрынғы мінез-құлық): бұл диагностика."""
+        if mode == "off" or not info:
+            return None
+        try:
+            return resolve_targets(tags, lexical=lexical, info=info, text=text, pack=pack)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("tutor target resolution failed: %s", type(exc).__name__)
+            return None
+
+    @staticmethod
+    def _targets_meta(mode: str, diag: TurnDiagnostics, pack: DomainPack, source: str, *, applied: bool
+                      ) -> dict[str, Any]:
+        """meta["gap_targets"]: оқушы мәтінісіз, тек id, рөл мен детерминистік кодтар (Phase C-де meta["gap"]-қа кіреді)."""
+        return {
+            "mode": mode, "pack": pack.key, "pack_source": source, "relation": diag.relation_query,
+            "applied": applied,
+            "targets": [[t.node_id, t.role, t.source] for t in diag.targets],
+            "gaps": [{"class": g.cls, "subtype": g.subtype, "evidence": g.evidence} for g in diag.gaps],
+        }
 
     async def _find_visuals(
         self, subject_id: str | None, chunk_ids: list[str], terms: list[str], shown: list[str],
@@ -1165,8 +1193,12 @@ class TutorService:
         withheld: int = 0,
         no_progress: int = 0,
         test_hold: dict[str, Any] | None = None,
+        pair: int | None = None,
+        pack: DomainPack = HISTORY,
     ) -> TurnPlan:
-        """2-қадам: маршрут пен контекст түйіндері. Граф пен күй GRAPH-тан келді; ағаш мұнда жазылмайды (§3.5)."""
+        """2-қадам: маршрут пен контекст түйіндері. Граф пен күй GRAPH-тан келді; ағаш мұнда жазылмайды (§3.5).
+        `pack` — пәннің ережелері (алғышарт сүзгісі); `pair` — GAP-Core Phase A жұп мақсаты (тек `on`).
+        Тікелей шақыру (тесттер) үшін әдепкі пакет — тарих, бұрынғы мінез-құлықпен бірдей."""
         alias = {c.node_id: c.alias for c in candidates}
         next_unanswered = E.next_unanswered(unanswered, tags)
         st = graph.states
@@ -1177,7 +1209,9 @@ class TutorService:
         kept = {"withheld": withheld, "no_progress": no_progress, "test_hold": test_hold}
 
         def eligible(node_id: int, p: int) -> bool:
-            return p in info and node_id in info and prereq_eligible(info[node_id], info[p], graph.fanout.get(p, 0))
+            if p not in info or node_id not in info:
+                return False
+            return pack.prereq_eligible(info[node_id], info[p], graph.fanout.get(p, 0))
 
         def node_line(node_id: int, role: str, with_prereqs: bool = True) -> NodeLine:
             node = info[node_id]
@@ -1309,6 +1343,10 @@ class TutorService:
             roles[parent] = "parent"
         if route.graph_action == "FORWARD" and bridge is not None:
             roles[bridge] = "bridge"
+        pair = pair if pair is not None and pair != focal and pair in info else None
+        if pair is not None:
+            # GAP-Core Phase A: байланыс сұрағының екінші мақсаты осы жауапта түсіндіріледі («келесі тақырып» емес).
+            roles[pair] = "pair"
         if route.scenario == "2":
             # D105: 2-сценарийдің байланыстыратын тақырыбын бэкенд таңдайды: оқушы көрген көршілердің ішінен граф
             # бойынша ең жақыны (алғышарт/тәуелді), содан кейін ең жақсы меңгергені. Модель өзі іздемейді.
@@ -1352,6 +1390,8 @@ class TutorService:
             chunk_entities = list(info[parent].entity_ids) + chunk_entities
         elif route.graph_action == "FORWARD" and bridge is not None:
             chunk_entities += list(info[bridge].entity_ids)
+        if pair is not None:
+            chunk_entities += [e for e in info[pair].entity_ids if e not in chunk_entities]
 
         if route.graph_action == "BACKWARD" and parent is not None:
             next_focus, next_bridge = parent, None
@@ -1363,7 +1403,7 @@ class TutorService:
         return TurnPlan(
             scenario=route.scenario, style=route.style, status=status.value, focal=focal,
             parent=parent if route.graph_action == "BACKWARD" else None,
-            bridge=bridge if route.graph_action == "FORWARD" else None,
+            bridge=bridge if route.graph_action == "FORWARD" else None, pair=pair,
             tag_bridge=tags.bridge_node, paste_suspect=paste, update_focal=update_focal, test_item=test_item,
             test_hold=test_active, options=options, nodes=nodes, chunk_entities=chunk_entities[:40], notes=notes,
             next_state=self._next_state(next_focus, next_bridge, recent_styles, route.style, next_unanswered,

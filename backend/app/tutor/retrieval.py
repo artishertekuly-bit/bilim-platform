@@ -415,10 +415,14 @@ def compose_chunk_rows(
     max_chars: int | None = CHUNK_EXCERPT_CHARS,
     focal_names: Sequence[str] = (),
     focal_description: str = "",
+    target_names: Sequence[Sequence[str]] = (),
 ) -> list[tuple[str, str]]:
     """(chunk_id, мәтін) тізімі: ранг = қашықтық салмағы + кілт сөз ұпайы + фокус ақпаратының үлесі × INFO_WEIGHT;
     тең болса — түйін чанктары, содан кейін векторлық реттілік. `node_rows` — (id, мәтін, ұпай[, қашықтық]);
-    қашықтығы жоқ жол көрші саналады. Үзінді фокус сипаттамасының деректері бар сөйлемдерді де сақтайды."""
+    қашықтығы жоқ жол көрші саналады. Үзінді фокус сипаттамасының деректері бар сөйлемдерді де сақтайды.
+
+    GAP-Core Phase A: `target_names` — ≥ 2 мақсаттың атаулары (primary, pair). Екеуін бірге атайтын чанкқа
+    CO_MENTION_BONUS қосылады, ал әр мақсатты атайтын кемінде 1 чанк контекстке кіреді (бар болса)."""
     names = [n for n in focal_names if n and n.strip()]
     units = info_units((focal_description or "")[:DESCRIPTION_UNITS_CHARS])
 
@@ -432,18 +436,63 @@ def compose_chunk_rows(
     for order, (chunk_id, content) in enumerate(vector_rows, start=len(node_rows)):
         weight = TIER_WEIGHT[0] if any(mentions(content or "", name) for name in names) else VECTOR_WEIGHT
         ranked.append((weight + keyword_score(content, terms) + info(content), order, chunk_id, content))
+    targets = [tuple(n for n in names if n and n.strip()) for names in target_names]
+    multi = sum(1 for names in targets if names) >= 2
+    covers: dict[str, frozenset[int]] = {}
+    if multi:
+        for k, (score, order, chunk_id, content) in enumerate(ranked):
+            covered = frozenset(t for t, names in enumerate(targets)
+                                if any(mentions(content or "", name) for name in names))
+            covers[chunk_id] = covers.get(chunk_id, frozenset()) | covered
+            if len(covered) >= 2:
+                ranked[k] = (score + CO_MENTION_BONUS, order, chunk_id, content)
     ranked.sort(key=lambda item: (-item[0], item[1]))
     excerpt_terms = [*terms, *((u, 1) for u in sorted(units) if all(u != t for t, _ in terms))]
     seen: set[str] = set()
-    out: list[tuple[str, str]] = []
+    picked: list[tuple[str, str]] = []
+    pool: list[tuple[str, str]] = []
     for _, _, chunk_id, content in ranked:
         if chunk_id in seen or not (content or "").strip():
             continue
         seen.add(chunk_id)
-        out.append((chunk_id, excerpt(content, excerpt_terms, max_chars) if max_chars else content))
-        if len(out) >= limit:
-            break
-    return out
+        (picked if len(picked) < limit else pool).append((chunk_id, content))
+    if multi:
+        picked = _cover_targets(picked, pool, covers, len(targets), limit)
+    return [(chunk_id, excerpt(content, excerpt_terms, max_chars) if max_chars else content)
+            for chunk_id, content in picked]
+
+
+CO_MENTION_BONUS = 4   # Phase A: екі мақсатты бірге атайтын чанк (мысалы, «Абылай … Ресей» бір абзацта)
+
+
+def _cover_targets(
+    picked: list[tuple[str, str]], pool: list[tuple[str, str]], covers: dict[str, frozenset[int]], count: int,
+    limit: int,
+) -> list[tuple[str, str]]:
+    """Әр мақсатқа кемінде 1 чанк: жоқ мақсатты атайтын ең жоғары рангтағы чанк, басқа мақсаттың жалғыз чанкы
+    болмаған ең төменгі таңдалғанның орнына қойылады (не бос орын болса — қосылады). Рет рангпен сақталады."""
+    rank = {chunk_id: i for i, (chunk_id, _) in enumerate([*picked, *pool])}
+    out = list(picked)
+    for target in range(count):
+        if any(target in covers.get(c, frozenset()) for c, _ in out):
+            continue
+        extra = next((row for row in pool if target in covers.get(row[0], frozenset())), None)
+        if extra is None:
+            continue
+        if len(out) < limit:
+            out.append(extra)
+        else:
+            def sole(row: tuple[str, str]) -> bool:
+                mine = covers.get(row[0], frozenset())
+                others = frozenset().union(*(covers.get(c, frozenset()) for c, _ in out if c != row[0]))
+                return bool(mine - others)
+            victim = next((row for row in reversed(out) if not sole(row)), None)
+            if victim is None:
+                continue
+            out.remove(victim)
+            out.append(extra)
+        pool = [row for row in pool if row[0] != extra[0]]
+    return sorted(out, key=lambda row: rank[row[0]])
 
 
 async def digest(conn: Any, student_id: str, now: datetime, limit: int = 8) -> str:
