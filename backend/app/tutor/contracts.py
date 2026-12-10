@@ -119,3 +119,7 @@ class DomainPack(Protocol):
     def visual_conflict(self, title: str, context_texts: Sequence[str]) -> str | None:
         """Сурет мәтін контекстіне қайшы ма; қайшы болса — себеп коды, әйтпесе None."""
         ...
+
+    def preserve_spans(self, text: str) -> list[tuple[int, int]]:
+        """Phase C: шығыс сүзгісі (`ReplyFilter`) өзгертпейтін аралықтар (код, формула, HTML тег)."""
+        ...

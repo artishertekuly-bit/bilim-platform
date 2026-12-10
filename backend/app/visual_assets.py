@@ -3,7 +3,7 @@
 Tutor суретті LLM-ге ешқашан жібермейді (0 vision token): модель тек 1 жолдық мәтін белгісін көреді
 (`app/tutor/visuals.py`), ал `.webp` клиентке статикалық URL арқылы барады.
 
-* Пәндер қатаң бөлек: `kz_history` (corpus slug `history`) және `world_history`.
+* Пәндер қатаң бөлек: `kz_history` (corpus slug `history`), `world_history`, `geography`, `informatics`.
 * Байлау OpenAI-сыз: 1) `anchor_exact` — қалыпқа келтірілген `md_anchor` чанк мәтінінің ішінде (сол кітап,
   алдымен сол §); 2) `entity_overlap` — title + entities + md_anchor сөздерінің чанкпен қиылысуы
   (алдымен сол §, содан кейін сол кітап).
@@ -23,7 +23,9 @@ from pathlib import Path
 from typing import Any, Iterable, Sequence
 from urllib.parse import quote
 
-SUBJECT_SLUGS = {"kz_history": "history", "world_history": "world_history"}
+# Сурет пәнінің кілті → corpus slug. GAP-Core Phase C: география мен информатика (сурет қалтасы `<кілт>/<кітап>/`).
+SUBJECT_SLUGS = {"kz_history": "history", "world_history": "world_history", "geography": "geography",
+                 "informatics": "informatics"}
 SUBJECT_BY_SLUG = {slug: key for key, slug in SUBJECT_SLUGS.items()}
 ASSET_TYPES = frozenset({"map", "table", "diagram", "chart", "portrait", "artifact", "scene", "photo"})
 PEDAGOGICAL_VALUES = frozenset({"essential", "supporting"})

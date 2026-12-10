@@ -102,6 +102,7 @@ from .domain.history import (  # noqa: F401
     time_anchor,
 )
 from .targets import resolve_targets, target_names
+from .trace import build_trace, pending_from, resolve_prev
 from .diagnostics import SPECIAL_SCENARIOS, decide, diagnose
 from .validation import DEFERRAL_ALLOWED_SCENARIOS, QuestionGuard, chunk_title, filter_visuals, validate_reply
 from ..evidence import record_evidence, remediation_topics, tutor_evidence
@@ -783,12 +784,16 @@ class TutorService:
         kept = prev_candidates if short else []
         cdata = R.CandidateData()
         subject_id = await self._corpus_subject(turn)
+        # GAP-Core: пәннің пакеті мен кітаптары warm-да жүктелген кэштен (қадамға SQL қосылмайды). Кітаптар белгілі
+        # болса, CANDIDATES сол пәнмен шектеледі (Phase C); белгісіз болса — бұрынғы шектелмеген сұрау.
+        pack, pack_source = self._subjects.pack_for(turn.subject_id)
+        subject_books = self._subjects.books_for(subject_id)
         if not meta_like:
             # Векторлық бөлігі RAG базасында, түйіндері Supabase-те: Supabase қосылымы вектор сұрауын күтпейді.
             cdata = await R.candidates(
                 self._pool, [v for _, v in vectors], chunk_vector=chunk_vector,
                 explicit_ids=[*lexical, prev_focus, held, active_bridge, *kept], prev_focus=prev_focus,
-                subject_id=subject_id, rag=self._rag,
+                subject_id=subject_id, rag=self._rag, books=subject_books,
             )
         kinds = [k for k, _ in vectors]
         by_student = cdata.ranked.get(kinds.index("student") + 1, []) if "student" in kinds else []
@@ -831,8 +836,7 @@ class TutorService:
 
         # GAP-Core Phase A: байланыс/салыстыру сұрағының мақсаттары (пәннің басымдығымен, LLM-сіз).
         gap_mode = gap_targets_mode()
-        pack, pack_source = self._subjects.pack_for(turn.subject_id)
-        diag = self._diagnose_targets(gap_mode, tags, lexical, info, guard_text, pack) if not meta_like else None
+        diag =self._diagnose_targets(gap_mode, tags, lexical, info, guard_text, pack) if not meta_like else None
         pair: int | None = None
         if gap_mode == "on" and diag is not None and diag.pair is not None:
             pair = diag.pair
@@ -883,10 +887,11 @@ class TutorService:
         visual_paced = not visual_request and not V.pace_allows(since_visual)
         visual_candidates: list[V.VisualCandidate] = []
         visual_dropped: dict[str, str] = {}
+        per_target: dict[int, int] = {}
         visual_notes: list[str] = []
         terms: list[tuple[str, int]] = []
         if plan.scenario not in NO_TEXTBOOK_SCENARIOS:
-            terms = R.keyword_terms(parsed.hl_keywords, parsed.ll_keywords)
+            terms = R.keyword_terms(parsed.hl_keywords, parsed.ll_keywords, expand=pack.expand_term)
             # Аты аталған ұғымдар мен алдыңғы фокустың чанктары да кілт сөз бойынша таңдалады (D87).
             extra_entities = [e for i in [*lexical, prev_focus] if i in info for e in info[i].entity_ids]
             limit, max_chars = R.CONTEXT_BUDGETS[context_scope]
@@ -909,6 +914,12 @@ class TutorService:
                 target_names=[target_names(n.name) for n in primary_infos] if pair_info is not None else (),
             )
             chunks = [content for _, content in chunk_rows]
+            if primary_infos and (gap_mode != "off" or diag_mode != "off" or val_mode != "off"):
+                # Phase C trace: промпттағы чанктардың қаншасы әр мақсатты атайды (тек сан, мәтін жоқ).
+                per_target = {
+                    n.node_id: sum(1 for c in chunks if any(mentions(c, name) for name in target_names(n.name)))
+                    for n in primary_infos
+                }
             if self._visuals is not None and chunks and not visual_paced:
                 # Промптағы чанктар бірінші, қалған табылғандары кейін (сурет рейтингі осы ретпен).
                 prompt_ids = [cid for cid, _ in chunk_rows]
@@ -926,7 +937,8 @@ class TutorService:
                         visual_candidates, prompt_ids=prompt_ids,
                         prompt_titles=[t for t in (chunk_title(c) for _, c in chunk_rows) if t],
                         target_names=[name for n in primary_infos for name in target_names(n.name)],
-                        query_texts=list(dict.fromkeys([text, search])), pack=pack,
+                        # Мақсат атаулары да контекст: «Рсеймен» опечаткасында да «Ресей» шет мемлекет болып танылады.
+                        query_texts=list(dict.fromkeys([text, search, *(n.name for n in primary_infos)])), pack=pack,
                         recent_ids=shown_visuals[-2:],
                     )
                     if val_mode == "on":
@@ -947,7 +959,7 @@ class TutorService:
         # 4-қадам: жауап ағыны. Жеңіл сценарийлер — арзан модель (D88).
         variant = reply_variant(plan.scenario, context_scope)
         # D108: [[VISUAL:…]], ішкі белгілер мен `**`/`__` клиентке де, сақталатын мәтінге де бармайды.
-        tag_filter = ReplyFilter()
+        tag_filter = ReplyFilter(pack=pack)   # Phase C: пәннің код/формула аралықтары өзгермейді
         # GAP-Core Phase B: сұрақ саясаты ағында (тек on және max_questions == 0 болса мәтінді өзгертеді).
         qguard = QuestionGuard(decision.questions.max_questions if decision is not None else 1,
                                enforce=val_mode == "on")
@@ -1026,17 +1038,26 @@ class TutorService:
             meta["test_hold"] = True
         if next_state.get("no_progress"):
             meta["no_progress"] = next_state["no_progress"]
-        if diag is not None and (diag.gaps or diag.relation_query):
-            meta["gap_targets"] = self._targets_meta(gap_mode, diag, pack, pack_source, applied=pair is not None)
-        if decision is not None and turn_diag is not None and diag_mode != "off":
-            meta["gap_diagnostics"] = self._decision_meta(diag_mode, turn_diag, decision)
-        if val_mode != "off":
+        # GAP-Core Phase C: Phase A/B нәтижелері бір `meta["gap"]` v1 конвертінде (тек код пен id, ≤ 1 KB).
+        # Осы қадамның GAP-тары `pending_gaps` болып FINALIZE-тың өз күй жазбасымен келесі қадамға өтеді.
+        next_state.pop("pending_gaps", None)
+        if gap_mode != "off" or diag_mode != "off" or val_mode != "off":
+            gaps_now = turn_diag if turn_diag is not None else diag
             checked = (validate_reply(reply_text, scenario=plan.scenario,
                                       previous_tutor=tutor_history[-1] if tutor_history else "",
                                       question_flags=qguard.flags)
-                       if messages else None)
-            meta["gap_validation"] = {"mode": val_mode, "flags": list(checked.flags) if checked else [],
-                                      "visual_dropped": visual_dropped}
+                       if messages and val_mode != "off" else None)
+            meta["gap"] = build_trace(
+                subject=self._subjects.slug_for(turn.subject_id), pack=pack,
+                modes={"targets": gap_mode, "diagnostics": diag_mode, "validation": val_mode},
+                diag=gaps_now, decision=decision if diag_mode != "off" else None, scenario=plan.scenario,
+                targets_applied=pair is not None, chunks=len(chunks), per_target=per_target,
+                visual_dropped=visual_dropped, validation_flags=checked.flags if checked else (),
+                prev=resolve_prev(state.get("pending_gaps"), current=gaps_now, tags=tags, text=guard_text),
+            )
+            pending = pending_from(gaps_now)
+            if pending:
+                next_state["pending_gaps"] = pending
         # D108: жауап сапасының арзан метрикалары (LLM-сіз).
         meta["question_marks"] = reply_text.count("?") + reply_text.count("？")
         meta["label_stripped"] = tag_filter.label_stripped
@@ -1084,27 +1105,6 @@ class TutorService:
         except Exception as exc:  # noqa: BLE001
             logger.warning("tutor gap diagnostics failed: %s", type(exc).__name__)
             return None
-
-    @staticmethod
-    def _decision_meta(mode: str, diagnostics: TurnDiagnostics, decision: DecisionPlan) -> dict[str, Any]:
-        """meta["gap_diagnostics"]: стратегия, сұрақ саясаты, GAP кодтары (оқушы мәтінісіз)."""
-        q = decision.questions
-        return {
-            "mode": mode, "strategy": decision.strategy, "max_questions": q.max_questions, "hold": q.hold_answer,
-            "notes_applied": mode == "on" and bool(decision.notes),
-            "gaps": [{"class": g.cls, "subtype": g.subtype, "evidence": g.evidence} for g in diagnostics.gaps],
-        }
-
-    @staticmethod
-    def _targets_meta(mode: str, diag: TurnDiagnostics, pack: DomainPack, source: str, *, applied: bool
-                      ) -> dict[str, Any]:
-        """meta["gap_targets"]: оқушы мәтінісіз, тек id, рөл мен детерминистік кодтар (Phase C-де meta["gap"]-қа кіреді)."""
-        return {
-            "mode": mode, "pack": pack.key, "pack_source": source, "relation": diag.relation_query,
-            "applied": applied,
-            "targets": [[t.node_id, t.role, t.source] for t in diag.targets],
-            "gaps": [{"class": g.cls, "subtype": g.subtype, "evidence": g.evidence} for g in diag.gaps],
-        }
 
     async def _find_visuals(
         self, subject_id: str | None, chunk_ids: list[str], terms: list[str], shown: list[str],

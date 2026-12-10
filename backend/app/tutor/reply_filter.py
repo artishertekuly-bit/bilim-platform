@@ -12,15 +12,21 @@
 from __future__ import annotations
 
 import re
+from typing import TYPE_CHECKING
 
 from . import visuals as V
 from .prompts import INTERNAL_LABELS
+
+if TYPE_CHECKING:
+    from .contracts import DomainPack
 
 _ROUTE_WORDS = ("scenario=", "voice=", "style=")
 _LABEL_RE = re.compile(
     r"(?<![A-Za-z0-9_])(?:" + "|".join(re.escape(label) for label in INTERNAL_LABELS) + r")(?![A-Za-z0-9_])[ \t]*:?[ \t]*"
 )
-_ROUTE_RE = re.compile(r"(?<![A-Za-z])(?:scenario|voice|style)=[A-Za-z0-9_]*;?[ \t]*|</?route>[ \t]*")
+# GAP-Core Phase C: мәні тырнақшадан басталса (`<div style="color:red">`, `style='…'`), бұл HTML/CSS — алынбайды;
+# ішкі маршрут ағуы (`style=CLEAR_EXPLAINER`, `scenario=3A;`) бұрынғыдай алынады.
+_ROUTE_RE = re.compile(r"(?<![A-Za-z.\-])(?:scenario|voice|style)=(?![\"'])[A-Za-z0-9_]*;?[ \t]*|</?route>[ \t]*")
 _ROUTE_TAGS = ("<route>", "</route>")
 # Red-team: `**` жалпы алынады, бірақ екі жағында да сан/әріп тұрса (дәреже: `x**2`, `(a+b)**2`) қалады.
 # `__X__` жұбы (X — латын сөз): Python dunder атауы (`__init__`, `__name__`) не артынан `(` келсе — код, қалады;
@@ -36,6 +42,7 @@ DUNDER_NAMES = frozenset({
 })
 _TAIL_RE = re.compile(r"[A-Za-z0-9_=*]+$")
 _MAX_HOLD = max(len(label) for label in INTERNAL_LABELS) + len("scenario=") + 4
+_MAX_CODE_HOLD = 400
 
 
 def _ascii_word(ch: str) -> bool:
@@ -62,7 +69,8 @@ class ReplyFilter:
     """`VisualTagFilter` интерфейсімен бірдей: `feed`, `finish`, `text`, `ids`; қосымша `label_stripped` — алынған ішкі
     белгі мен Markdown жұбының саны (meta метрикасы)."""
 
-    def __init__(self) -> None:
+    def __init__(self, pack: DomainPack | None = None) -> None:
+        self._pack = pack   # Phase C: `pack.preserve_spans` — өзгертілмейтін аралықтар (код, формула, HTML)
         self._visual = V.VisualTagFilter()
         self._held = ""
         self._out: list[str] = []
@@ -78,6 +86,23 @@ class ReplyFilter:
         return "".join(self._out)
 
     def _clean(self, text: str) -> str:
+        spans = self._pack.preserve_spans(text) if self._pack is not None and text else []
+        if not spans:
+            return self._clean_plain(text)
+        out: list[str] = []
+        pos = 0
+        for start, end in spans:
+            if start < pos:
+                continue
+            out.append(self._clean_plain(text[pos:start]))
+            out.append(text[start:end])
+            pos = end
+        out.append(self._clean_plain(text[pos:]))
+        return "".join(out)
+
+    def _clean_plain(self, text: str) -> str:
+        if not text:
+            return text
         text, labels = _LABEL_RE.subn("", text)
         text, routes = _ROUTE_RE.subn("", text)
         text, marks = self._strip_markdown(text)
@@ -121,6 +146,13 @@ class ReplyFilter:
     def _process(self, piece: str, *, final: bool) -> str:
         buf = self._held + piece
         self._held = ""
+        if not final and self._pack is not None and self._pack.allow_code_blocks and buf.count("`") % 2:
+            # Phase C: жабылмаған `код` аралығы (≤ _MAX_CODE_HOLD) келесі бөлікті күтеді — бөлік шекарасында бөлінген
+            # `**kwargs` те `preserve_spans`-қа бүтін түседі. Тым ұзын болса, бұрынғыдай шығарылады.
+            tick = buf.rfind("`")
+            if len(buf) - tick <= _MAX_CODE_HOLD:
+                buf, self._held = buf[:tick], buf[tick:]
+                return self._emit(self._clean(buf))
         if not final:
             angle = buf.rfind("<", max(0, len(buf) - len(_ROUTE_TAGS[1])))
             if angle >= 0 and any(tag.startswith(buf[angle:]) and tag != buf[angle:] for tag in _ROUTE_TAGS):

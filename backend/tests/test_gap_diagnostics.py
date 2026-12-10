@@ -283,10 +283,14 @@ class ServiceModeTests(unittest.IsolatedAsyncioTestCase):
         meta, text, streamed, notes = await self.turn("on", "on")
         self.assertEqual(text, "Қазақ хандығы 1465 жылы құрылды. Оны Керей мен Жәнібек құрды.")
         self.assertEqual(streamed.rstrip(), text)           # клиент сұрақты көрмеді
-        diag = meta["gap_diagnostics"]
-        self.assertEqual((diag["mode"], diag["strategy"], diag["max_questions"]), ("on", "REPAIR_SIMPLIFY", 0))
-        self.assertTrue({"REPEAT_REQUEST", "FACT_DEMAND", "OVER_QUESTIONED"} <= {g["subtype"] for g in diag["gaps"]})
-        self.assertEqual(meta["gap_validation"]["flags"], ["QUESTION_TRIMMED"])
+        gap = meta["gap"]                                   # Phase C: бір конверт
+        decision = gap["decision"]
+        self.assertEqual((gap["modes"]["diagnostics"], decision["strategy"], decision["max_questions"]),
+                         ("on", "REPAIR_SIMPLIFY", 0))
+        subtypes = {e["gap_subtype"] for e in gap["events"]}
+        self.assertTrue({"REPEAT_REQUEST", "FACT_DEMAND", "OVER_QUESTIONED"} <= subtypes)
+        self.assertEqual(gap["validation_flags"], ["QUESTION_TRIMMED"])
+        self.assertEqual(gap["shadow"], {})
         self.assertEqual(meta["question_marks"], 0)
         for note in (REPAIR_NOTE, FACTS_NOTE, POLICY_NO_QUESTION_NOTE, DEFERRAL_NOTE):
             self.assertIn(note, notes)
@@ -295,17 +299,21 @@ class ServiceModeTests(unittest.IsolatedAsyncioTestCase):
         meta, text, streamed, notes = await self.turn(None, None)
         self.assertEqual(text, "".join(self.PIECES))
         self.assertEqual(streamed, text)
-        self.assertEqual(meta["gap_diagnostics"]["mode"], "shadow")
-        self.assertFalse(meta["gap_diagnostics"]["notes_applied"])
-        self.assertEqual(meta["gap_validation"], {"mode": "shadow", "flags": ["QUESTION_TRIMMED"], "visual_dropped": {}})
+        gap = meta["gap"]
+        self.assertEqual((gap["modes"]["diagnostics"], gap["modes"]["validation"]), ("shadow", "shadow"))
+        self.assertEqual(gap["shadow"], {"notes": 4, "validation": True})        # есептелді, қолданылмады
+        self.assertEqual(gap["validation_flags"], ["QUESTION_TRIMMED"])         # «on болса кесілер еді»
+        self.assertEqual(gap["knowledge"]["visual_dropped"], {})
         for note in (REPAIR_NOTE, FACTS_NOTE, POLICY_NO_QUESTION_NOTE, DEFERRAL_NOTE):
             self.assertNotIn(note, notes)
 
     async def test_off_computes_nothing(self) -> None:
         meta, text, _, _ = await self.turn("off", "off")
         self.assertEqual(text, "".join(self.PIECES))
-        self.assertNotIn("gap_diagnostics", meta)
-        self.assertNotIn("gap_validation", meta)
+        gap = meta["gap"]                                   # targets shadow-да: конверт бар, Phase B бөлігі бос
+        self.assertEqual((gap["modes"]["diagnostics"], gap["modes"]["validation"]), ("off", "off"))
+        self.assertEqual((gap["decision"]["strategy"], gap["validation_flags"]), (None, []))
+        self.assertEqual([e for e in gap["events"] if e["gap_class"] == "COMMUNICATION"], [])
 
 
 if __name__ == "__main__":

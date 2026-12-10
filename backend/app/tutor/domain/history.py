@@ -37,6 +37,25 @@ DEFAULT_RANK = 2
 
 # Сурет пен мәтіннің қарама-қарсы полюстері: «Сыртқы саясат» суреті «ішкі саясат» туралы жауапқа қосылмайды.
 _POLES: tuple[tuple[str, str], ...] = (("сыртқы", "ішкі"), ("внешн", "внутрен"), ("foreign", "domestic"))
+# Phase C (Phase B edge case #1): «Абылай ханның Ресеймен байланысы» — «сыртқы» сөзі жоқ, бірақ шет мемлекетпен
+# байланыс сұрағы сыртқы саясат контексі. Мемлекет атауы сөз басында (жалғауымен: «Ресеймен», «Қытайға»).
+_FOREIGN_STATES_RE = re.compile(
+    r"(?<![^\W\d_])(?:ресей|росси|орыс|патшалы|цин|қытай|китай|жоңғар|жонгар|джунгар|хиуа|хива|бұхар|бухар|"
+    r"қоқан|кокан|осман|иран|парсы|персия|моңғол|монгол|англи|британ|франци|герман|жапон|япони|russia|china|qing)",
+    re.IGNORECASE,
+)
+_FOREIGN_RELATION_RE = re.compile(r"қарым-қатынас|дипломат|елшілі|елші|внешнеполит|посольств|посол\b", re.IGNORECASE)
+_INNER_RE = re.compile(r"ішкі|внутрен|domestic", re.IGNORECASE)
+_OUTER_RE = re.compile(r"сыртқы|внешн|foreign", re.IGNORECASE)
+_INNER_CODES = {"ішкі": "POLARITY:ішкі/сыртқы", "внутрен": "POLARITY:внутрен/внешн",
+                "domestic": "POLARITY:domestic/foreign"}
+
+
+def external_context(context: str) -> bool:
+    """Сұрау шет мемлекетпен байланыс не дипломатия туралы ма (сөзбе-сөз «сыртқы» болмаса да)."""
+    if _FOREIGN_RELATION_RE.search(context):
+        return True
+    return bool(_FOREIGN_STATES_RE.search(context)) and relation_query(context)
 
 
 def _roman(value: str) -> int:
@@ -97,7 +116,14 @@ class HistoryDomainPack:
             for pole, opposite in ((left, right), (right, left)):
                 if pole in own and opposite not in own and opposite in context and pole not in context:
                     return f"POLARITY:{pole}/{opposite}"
+        # «ішкі саясат» суреті шет мемлекетпен байланыс сұрағына (сөзбе-сөз «сыртқы»-сыз) қосылмайды.
+        inner = _INNER_RE.search(own)
+        if inner and not _OUTER_RE.search(own) and not _INNER_RE.search(context) and external_context(context):
+            return _INNER_CODES[inner.group(0).lower()]
         return None
+
+    def preserve_spans(self, text: str) -> list[tuple[int, int]]:
+        return []
 
 
 HISTORY = HistoryDomainPack()

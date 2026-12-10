@@ -46,7 +46,7 @@ class RegistryTests(unittest.TestCase):
         self.assertIs(registry.for_subject("world_history"), HISTORY)
 
     def test_unknown_subject_is_generic_not_history(self) -> None:
-        self.assertIs(registry.for_subject("geography"), GENERIC)
+        self.assertIs(registry.for_subject("chemistry"), GENERIC)
         self.assertIs(registry.for_subject(None), GENERIC)
 
     def test_subject_slugs_cold_cache_uses_corpus_default(self) -> None:
@@ -64,7 +64,7 @@ class RegistryTests(unittest.TestCase):
         import asyncio
         geo, hist = str(uuid.uuid4()), str(uuid.uuid4())
         slugs = SubjectSlugs()
-        asyncio.run(self._load(slugs, [dict(id=hist, slug="history"), dict(id=geo, slug="geography")]))
+        asyncio.run(self._load(slugs, [dict(id=hist, slug="history"), dict(id=geo, slug="chemistry")]))
         self.assertEqual(slugs.pack_for(hist), (HISTORY, "slug"))
         self.assertEqual(slugs.pack_for(geo), (GENERIC, "slug"))
 
@@ -198,26 +198,32 @@ class ServiceModeTests(unittest.IsolatedAsyncioTestCase):
     async def test_on_swaps_focus_and_adds_pair_role(self) -> None:
         meta, prompt = await self.turn("on")
         self.assertEqual(meta["focal"], ABYLAI)
-        self.assertEqual(meta["gap_targets"]["targets"], [[ABYLAI, "primary", "tagger"], [RUSSIA, "pair", "tagger"]])
-        self.assertTrue(meta["gap_targets"]["applied"])
-        self.assertEqual(meta["gap_targets"]["pack"], "history")
-        self.assertEqual({g["subtype"] for g in meta["gap_targets"]["gaps"]}, {"FOCUS_INVERSION", "LEXICAL_MISS"})
+        gap = meta["gap"]                              # Phase C: бір конверт (бұрынғы meta["gap_targets"])
+        self.assertEqual(gap["decision"]["targets"], [ABYLAI, RUSSIA])
+        self.assertEqual(gap["modes"]["targets"], "on")
+        self.assertNotIn("targets", gap["shadow"])     # қолданылды
+        self.assertEqual(gap["pack"], "history@1")
+        system = {e["gap_subtype"]: e for e in gap["events"] if e["gap_class"] == "SYSTEM"}
+        self.assertEqual(set(system), {"FOCUS_INVERSION", "LEXICAL_MISS"})
+        self.assertEqual(system["FOCUS_INVERSION"]["action"], "SWAP_TARGETS")
+        self.assertEqual(system["LEXICAL_MISS"]["evidence"], f"fuzzy:*->{RUSSIA}")   # оқушы сөзі trace-ке кірмейді
         self.assertIn("Негізгі тақырып: Абылай хан", prompt)
         self.assertIn("Осы жауапта байланыстырылатын тақырып: Ресей", prompt)
 
     async def test_shadow_default_logs_but_does_not_interfere(self) -> None:
         meta, prompt = await self.turn(None)          # жалау қойылмаған → shadow
         self.assertEqual(meta["focal"], RUSSIA)       # бұрынғы мінез-құлық
-        self.assertEqual(meta["gap_targets"]["mode"], "shadow")
-        self.assertFalse(meta["gap_targets"]["applied"])
-        self.assertEqual(meta["gap_targets"]["targets"][0], [ABYLAI, "primary", "tagger"])
+        self.assertEqual(meta["gap"]["modes"]["targets"], "shadow")
+        self.assertEqual(meta["gap"]["shadow"]["targets"], [ABYLAI, RUSSIA])   # есептелді, қолданылмады
         self.assertNotIn(ROLE_LABELS["pair"], prompt)
         self.assertIn("Негізгі тақырып: Ресей", prompt)
 
     async def test_off_computes_nothing(self) -> None:
         meta, prompt = await self.turn("off")
         self.assertEqual(meta["focal"], RUSSIA)
-        self.assertNotIn("gap_targets", meta)
+        self.assertEqual(meta["gap"]["modes"]["targets"], "off")
+        self.assertEqual([e for e in meta["gap"]["events"] if e["gap_class"] == "SYSTEM"], [])
+        self.assertEqual(meta["gap"]["decision"]["targets"], [])
 
 
 if __name__ == "__main__":

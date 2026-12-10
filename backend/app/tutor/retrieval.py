@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -111,12 +111,16 @@ def state_from(row: Any) -> NodeState:
 # ------------------------------------------------------------------ атаулар (aliases.py кэші)
 
 
-async def alias_rows(conn: Any, *, page_rows: int = ALIAS_PAGE_ROWS) -> list[tuple[str, int]]:
-    """Оқуға жарайтын түйіндердің атаулары, беттеп (keyset): бір үлкен сұрау баяу желіде statement_timeout-қа ұшырайды."""
+async def alias_rows(
+    conn: Any, *, page_rows: int = ALIAS_PAGE_ROWS, books: Sequence[str] = (),
+) -> list[tuple[str, int]]:
+    """Оқуға жарайтын түйіндердің атаулары, беттеп (keyset): бір үлкен сұрау баяу желіде statement_timeout-қа ұшырайды.
+    `books` берілсе — тек сол пәннің кітаптарындағы түйіндер (Phase C); бос — бәрі (бұрынғыдай)."""
     out: list[tuple[str, int]] = []
     last: tuple[int, str] = (-1, "")
+    scope = [list(books)] if books else []
     while True:
-        rows = await conn.fetch(Q.ALIAS_PAGE, last[0], last[1], page_rows)
+        rows = await conn.fetch(Q.ALIAS_PAGE_SCOPED if books else Q.ALIAS_PAGE, last[0], last[1], page_rows, *scope)
         out.extend((r["alias"], int(r["node_id"])) for r in rows)
         if len(rows) < page_rows:
             return out
@@ -143,6 +147,7 @@ async def candidates(
     prev_focus: int | None,
     subject_id: str | None,
     rag: Any = None,
+    books: Sequence[str] = (),
 ) -> CandidateData:
     """Векторларға жақын түйіндер (әр векторға ≤ 6), аталған id-лердің түйіндері, алдыңғы фокустың алғышарттары
     және `chunk_vector`-ші (1-ден) вектор бойынша чанктар. Векторлық бөлігі RAG базасында бір барып-қайтуда
@@ -166,7 +171,12 @@ async def candidates(
         data.chunks = [(c["chunk_id"], c["content"]) for c in _json(hits["chunks"])]
     if not entities and not ids and prev_focus is None:
         return data
-    row = await db.fetchrow(Q.CANDIDATES, ords, entities, distances, ids, prev_focus, VECTOR_NODE_LIMIT)
+    # Phase C: пәннің кітаптары белгілі болса — түйіндер сол пәнмен шектеледі (бөтен пәннің аты аталса да кірмейді).
+    if books:
+        row = await db.fetchrow(Q.CANDIDATES_SCOPED, ords, entities, distances, ids, prev_focus, VECTOR_NODE_LIMIT,
+                                list(books))
+    else:
+        row = await db.fetchrow(Q.CANDIDATES, ords, entities, distances, ids, prev_focus, VECTOR_NODE_LIMIT)
     for item in _json(row["ranked"]):
         data.ranked.setdefault(int(item["ord"]), []).append(int(item["node_id"]))
     data.nodes = {int(n["node_id"]): node_from(n) for n in _json(row["nodes"])}
@@ -256,11 +266,15 @@ def _expand_term(term: str) -> list[str]:
     return keep + numbers
 
 
-def keyword_terms(hl_keywords: Sequence[str], ll_keywords: Sequence[str]) -> list[tuple[str, int]]:
-    """1-қадамның hl/ll кілт сөздері (personarag §7) → (кіші әріппен, салмақ). Көп сөзді мен санды — 2."""
+def keyword_terms(
+    hl_keywords: Sequence[str], ll_keywords: Sequence[str], *, expand: Callable[[str], list[str]] | None = None,
+) -> list[tuple[str, int]]:
+    """1-қадамның hl/ll кілт сөздері (personarag §7) → (кіші әріппен, салмақ). Көп сөзді мен санды — 2.
+    `expand` — пәннің ережесі (Phase C: `pack.expand_term`); әдепкі — тарихтың жыл аралығы."""
+    expand = expand or _expand_term
     out: dict[str, int] = {}
     for raw in [*ll_keywords, *hl_keywords]:
-        for term in _expand_term(" ".join((raw or "").lower().split())):
+        for term in expand(" ".join((raw or "").lower().split())):
             if len(term) < MIN_KEYWORD_CHARS and not term.isdigit() or term in out or term in GENERIC_WORDS:
                 continue
             out[term] = 2 if (" " in term or any(ch.isdigit() for ch in term)) else 1

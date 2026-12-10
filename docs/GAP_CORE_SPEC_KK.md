@@ -75,6 +75,7 @@ Phase B/C қосады: `tagger_examples`, `reply_domain_rules`, `preserve_spans
 
 ```json
 "gap": {"v": 1, "subject": "history", "pack": "history@1",
+  "modes": {"targets": "on", "diagnostics": "shadow", "validation": "shadow"},
   "events": [{"stage": "diagnostics", "gap_class": "SYSTEM", "gap_subtype": "FOCUS_INVERSION",
               "evidence": "tagger:location->rank:person", "action": "SWAP_TARGETS"}],
   "decision": {"strategy": "DIRECT", "scenario": "3A", "max_questions": 1, "hold": false, "targets": [4369, 53]},
@@ -82,7 +83,9 @@ Phase B/C қосады: `tagger_examples`, `reply_domain_rules`, `preserve_spans
   "validation_flags": [], "shadow": {"targets": [53]}, "prev": {"REPEAT_REQUEST": "RESOLVED"}}
 ```
 
-- Оқушы мәтіні trace-ке кірмейді, тек детерминистік кодтар; көлемі ≤ ~1 KB.
+- Оқушы мәтіні trace-ке кірмейді, тек детерминистік кодтар (evidence-тегі ASCII емес таңбалар `*`-ге ауысады);
+  көлемі ≤ 1 KB. `modes` — әр жалаудың режимі: RSR-да «әрекет жасалған» GAP = режимі `on`; `shadow` — есептелген,
+  бірақ қолданылмаған шешімдер.
 - `resolved_next_turn`: қосымша UPDATE жоқ. Алдыңғы қадамның GAP-тары `conversation.state.pending_gaps`-те
   (FINALIZE-тың өз statement-і), келесі қадам оларды бағалап, өз `meta.gap.prev`-іне жазады:
   Communication — сол subtype қайталанбаса, хабарлама бос болмаса, шаршау белгісі болмаса;

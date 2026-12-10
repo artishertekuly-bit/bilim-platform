@@ -116,14 +116,17 @@ select
                    '[]'::json) from ch) as chunks
 """
 
-CANDIDATES = f"""/* tutor:candidates */
+# GAP-Core Phase C: пәннің кітаптары белгілі болса (`$7`), түйіндер сол кітаптармен шектеледі — пәндер арасында
+# entity атаулары қайталанса да («Ресей» тарихта да, географияда да) бөтен пәннің түйіні кірмейді. Кітаптар
+# белгісіз болса (кэш әлі жоқ) — бұрынғы шектелмеген сұрау, параметрлері де бұрынғыдай алтау.
+_CANDIDATES_TEMPLATE = """/* tutor:candidates */
 with ent as (
   select e.ord, e.entity, e.distance
   from unnest($1::int[], $2::text[], $3::float8[]) as e(ord, entity, distance)
 ),
 vn as (
   select e.ord, n.node_id, min(e.distance) as distance
-  from ent e join tutor.tutor_nodes n on n.lightrag_entity_ids @> array[e.entity] and n.is_learnable
+  from ent e join tutor.tutor_nodes n on n.lightrag_entity_ids @> array[e.entity] and n.is_learnable{scope}
   group by e.ord, n.node_id
 ),
 ranked as (
@@ -131,7 +134,7 @@ ranked as (
 ),
 pre as (
   select p.prerequisite_node_id as node_id from tutor.tutor_prerequisites p
-  join tutor.tutor_nodes n on n.node_id = p.prerequisite_node_id and n.is_learnable
+  join tutor.tutor_nodes n on n.node_id = p.prerequisite_node_id and n.is_learnable{scope}
   where p.node_id = $5::bigint
 ),
 ids as (
@@ -140,9 +143,9 @@ ids as (
   union select pre.node_id from pre
 ),
 nodes as (
-  select {_NODE_JSON}
+  select {node_json}
   from tutor.tutor_nodes n join ids on ids.node_id = n.node_id
-  where n.is_learnable
+  where n.is_learnable{scope}
 )
 select
   (select coalesce(json_agg(json_build_object('ord', r.ord, 'node_id', r.node_id) order by r.ord, r.rk), '[]'::json)
@@ -150,6 +153,9 @@ select
   (select coalesce(json_agg(row_to_json(nodes)), '[]'::json) from nodes) as nodes,
   (select coalesce(json_agg(pre.node_id), '[]'::json) from pre) as prev_prereqs
 """
+BOOK_SCOPE = " and n.book = any($7::text[])"
+CANDIDATES = _CANDIDATES_TEMPLATE.format(scope="", node_json=_NODE_JSON)
+CANDIDATES_SCOPED = _CANDIDATES_TEMPLATE.format(scope=BOOK_SCOPE, node_json=_NODE_JSON)
 
 GRAPH = f"""/* tutor:graph */
 with c as (select distinct x as node_id from unnest($2::bigint[]) as x),
@@ -321,10 +327,13 @@ PARAGRAPH_TITLES = """/* tutor:paragraph_titles */
 select topic_id, paragraph_title from corpus.paragraphs where topic_id = any($1::text[])
 """
 
-ALIAS_PAGE = """/* tutor:alias_page */
+_ALIAS_PAGE_TEMPLATE = """/* tutor:alias_page */
 select a.node_id, a.alias from tutor.tutor_node_aliases a
-join tutor.tutor_nodes n on n.node_id = a.node_id and n.is_learnable
+join tutor.tutor_nodes n on n.node_id = a.node_id and n.is_learnable{scope}
 where (a.node_id, a.alias) > ($1::bigint, $2::text)
 order by a.node_id, a.alias
 limit $3::int
 """
+ALIAS_PAGE = _ALIAS_PAGE_TEMPLATE.format(scope="")
+# Phase C: бір пәннің атаулары (`$4` — пәннің кітаптары); бос болса — бұрынғы ALIAS_PAGE.
+ALIAS_PAGE_SCOPED = _ALIAS_PAGE_TEMPLATE.format(scope=" and n.book = any($4::text[])")
