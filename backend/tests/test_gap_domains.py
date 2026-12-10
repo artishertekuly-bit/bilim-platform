@@ -155,6 +155,45 @@ def gap_diag() -> TurnDiagnostics:
     )
 
 
+class OodPowerAndStopWordTests(unittest.TestCase):
+    """OOD 2026-12-10: бос орынды `i ** 2` барлық пакетте сақталады; пакеттің жалпы сөздері мақсат өзегі емес."""
+
+    TEXT = "Квадрат: i ** 2 және x ** 2, (a + b) ** 2, x**2. **Маңызды** ереже."
+    EXPECTED = "Квадрат: i ** 2 және x ** 2, (a + b) ** 2, x**2. Маңызды ереже."
+
+    def test_spaced_power_survives_every_pack_and_chunking(self) -> None:
+        for pack in (None, HISTORY, GEOGRAPHY, INFORMATICS, GENERIC):
+            for size in (1, 2, 3, 5, len(self.TEXT)):
+                filt = ReplyFilter(pack=pack)
+                out = "".join(filt.feed(self.TEXT[i:i + size]) for i in range(0, len(self.TEXT), size))
+                self.assertEqual(out + filt.finish(), self.EXPECTED, (getattr(pack, "key", None), size))
+
+    def test_prose_bold_with_spaces_is_still_stripped(self) -> None:
+        for pack in (HISTORY, GEOGRAPHY):
+            filt = ReplyFilter(pack=pack)
+            self.assertNotIn("**", filt.feed("Абылай ** хан ** — қолбасшы.") + filt.finish())
+
+    def test_pack_generic_and_title_words_are_stop_words(self) -> None:
+        from app.tutor.targets import content_words, stop_words, target_names
+        stop = stop_words(HISTORY)
+        self.assertEqual(content_words("Қасым ханның қасқа жолы", stop), ["касым", "каска", "жолы"])
+        self.assertEqual(content_words("Деректер", stop), [])
+        self.assertEqual(target_names("Аңырақай шайқасы"), ("Аңырақай шайқасы", "аңырақай"))
+        self.assertTrue(stop_words(GENERIC) <= stop and stop_words(GEOGRAPHY) is not None)
+
+    def test_geography_relation_needs_two_named_places(self) -> None:
+        info = {PLACE: NodeInfo(node_id=PLACE, name="Іле Алатауы", entity_type="location", description="",
+                                entity_ids=("Іле Алатауы",), grade=8, paragraph_no="1", topic_id="t", order_key=1),
+                3: NodeInfo(node_id=3, name="Балқаш көлі", entity_type="natural_object", description="",
+                            entity_ids=("Балқаш көлі",), grade=8, paragraph_no="1", topic_id="t", order_key=3)}
+        on = resolve_targets(Tags(focal_node=PLACE), lexical=[PLACE, 3], info=info,
+                             text="Іле Алатауы мен Балқаш көлінің байланысы", pack=GEOGRAPHY)
+        self.assertEqual((on.relation_query, on.focal, on.pair), (True, PLACE, 3))
+        off = resolve_targets(Tags(focal_node=PLACE), lexical=[PLACE], info=info,
+                              text="Іле Алатауының биіктігі мен ауданын айтшы", pack=GEOGRAPHY)
+        self.assertEqual((off.relation_query, off.pair), (False, None))
+
+
 class TraceTests(unittest.TestCase):
     MODES = {"targets": "on", "diagnostics": "on", "validation": "shadow"}
 

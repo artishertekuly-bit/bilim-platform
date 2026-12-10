@@ -75,6 +75,7 @@ class ReplyFilter:
         self._held = ""
         self._out: list[str] = []
         self._last = ""     # соңғы шығарылған таңба: бөлік басындағы `**`-тің сол жағы
+        self._last2 = ""    # соңғы 2 таңба: бөлік басындағы ` ** `-тің сол жақ операнды («i ** 2»)
         self.label_stripped = 0
 
     @property
@@ -122,11 +123,20 @@ class ReplyFilter:
         text = _ASCII_PAIR_RE.sub(ascii_pair, text)
         out: list[str] = []
         pos = 0
+        context = self._last2 + text
+        shift = len(self._last2)
         for m in _MARK_RE.finditer(text):
             before = text[m.start() - 1] if m.start() else self._last
             after = text[m.end():m.end() + 1]
             if m.group(0) == "**":
                 keep = (before.isalnum() or (before != "" and before in ")]")) and (after.isalnum() or after == "(")
+                if not keep and before == " " and after == " ":
+                    # OOD: бос орынмен жазылған дәреже `i ** 2`, `(a + b) ** 2` — екі жағында ASCII операнд.
+                    # Қалың мәтін `**сөз**` жабысып жазылады, ал кирилл прозадағы жалқы ` ** ` бұрынғыдай алынады.
+                    left = context[shift + m.start() - 2] if shift + m.start() >= 2 else ""
+                    right = text[m.end() + 1:m.end() + 2]
+                    keep = ((_ascii_word(left) or (left != "" and left in ")]"))
+                            and (_ascii_word(right) or right == "("))
             else:
                 keep = _ascii_word(before) or _ascii_word(after)
             if keep:
@@ -141,6 +151,7 @@ class ReplyFilter:
         if text:
             self._out.append(text)
             self._last = text[-1]
+            self._last2 = (self._last2 + text)[-2:]
         return text
 
     def _process(self, piece: str, *, final: bool) -> str:
@@ -153,6 +164,11 @@ class ReplyFilter:
             if len(buf) - tick <= _MAX_CODE_HOLD:
                 buf, self._held = buf[:tick], buf[tick:]
                 return self._emit(self._clean(buf))
+        if not final and buf.endswith("** "):
+            # ` ** ` бөлік соңында: оң операнд келгенше ұсталады (`i ** ` + `2`).
+            cut = len(buf) - 3
+            buf, self._held = buf[:cut], buf[cut:]
+            return self._emit(self._clean(buf))
         if not final:
             angle = buf.rfind("<", max(0, len(buf) - len(_ROUTE_TAGS[1])))
             if angle >= 0 and any(tag.startswith(buf[angle:]) and tag != buf[angle:] for tag in _ROUTE_TAGS):

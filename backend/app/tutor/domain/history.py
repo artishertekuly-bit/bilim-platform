@@ -93,6 +93,10 @@ class HistoryDomainPack:
     visual_key: str | None = None   # екі пәнде әртүрлі: кілт slug-тан (visual_assets.SUBJECT_BY_SLUG)
     clarifying_visual_types = frozenset({"map", "diagram", "portrait", "artifact", "table"})
     allow_code_blocks = False
+    # OOD F1/F3: мақсат атауының өзегі бола алмайтын тарихи жалпы сөздер мен атақтар (жалғаулы түрлері де,
+    # targets.stop_words): «Қасым ханның қасқа жолы» → «ханның» емес, «Қоқан хандығы» → «қоқан».
+    generic_words = frozenset({"шайқас", "соғыс", "көтеріліс", "хандық", "империя", "заң", "заңдар", "саясат"})
+    title_words = frozenset({"хан", "сұлтан", "батыр", "би", "қаған", "патша", "төре"})
 
     def target_rank(self, entity_type: str) -> int:
         return TARGET_RANK.get(entity_type, DEFAULT_RANK)

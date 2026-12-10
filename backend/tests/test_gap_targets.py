@@ -226,5 +226,120 @@ class ServiceModeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(meta["gap"]["decision"]["targets"], [])
 
 
+# OOD stress test 2026-12-10 (live, Contabo + Supabase түйіндері): F1–F3 жарықшақтарының регрессиясы.
+KASYM, TAUKE, KASYM_LAW, KENESARY, KENESARY_ARMY, DATA, IDIOM, MAP_TERM, KOKAND = (
+    3547, 3638, 3573, 5201, 5233, 9618, 8776, 3979, 5212)
+OOD_INFO = {
+    KASYM: node(KASYM, "Қасым хан", "person"),
+    TAUKE: node(TAUKE, "Тәуке хан", "person"),
+    KASYM_LAW: node(KASYM_LAW, "Қасым ханның қасқа жолы", "artifact"),
+    KENESARY: node(KENESARY, "Кенесары хан", "artifact"),        # корпуста осылай типтелген
+    KENESARY_ARMY: node(KENESARY_ARMY, "Кенесары ханның жасағы", "organization"),
+    DATA: node(DATA, "Деректер", "term"),
+    IDIOM: node(IDIOM, "Сөзсіз тізе бүгу", "concept"),
+    MAP_TERM: node(MAP_TERM, "Қазы-қарта", "term"),
+    KOKAND: node(KOKAND, "Қоқан хандығы", "organization"),
+}
+OOD1 = "Қасым хан мен Тауке ханның заңдарының айырмашылығы не?"
+OOD2_T2 = "нақты жылдары мен деректерін берші, жалпы сөзсіз"
+
+
+class OodFuzzyTests(unittest.TestCase):
+    """F1: fuzzy — тек нақты 1 әріптік қате, атаудың мазмұнды сөздері бойынша; жалпы сөз/атақ head емес."""
+
+    def test_title_inflection_is_not_a_fuzzy_match(self) -> None:
+        self.assertIsNone(fuzzy_mentions(OOD1, "Қасым ханның қасқа жолы"))   # бұрын «ханның» → 3573
+        self.assertIsNone(fuzzy_mentions(OOD1, "Кенесары ханның жасағы"))
+
+    def test_generic_word_inside_phrase_is_not_a_fuzzy_match(self) -> None:
+        self.assertIsNone(fuzzy_mentions("бұл жерде карта немесе сызба бар ма?", "Қазы-қарта"))
+        self.assertIsNone(fuzzy_mentions(OOD2_T2, "Сөзсіз тізе бүгу"))
+        self.assertIsNone(fuzzy_mentions(OOD2_T2, "Деректер"))
+
+    def test_exact_token_is_not_lexical_miss(self) -> None:
+        self.assertIsNone(fuzzy_mentions("Ресейдің саясаты", "Ресей"))        # қашықтық 0 — дәл сөз
+        self.assertIsNone(fuzzy_mentions("Кенесары ханның Қоқанмен соғысы", "Кенесары ханның жасағы"))
+        self.assertEqual(fuzzy_mentions("Кенесрының соғысы", "Кенесары хан"), "кенесрының")   # нақты 1 әріп
+
+    def test_head_word_skips_titles_and_generic_words(self) -> None:
+        self.assertEqual(target_names("Қоқан хандығы"), ("Қоқан хандығы", "қоқан"))
+        self.assertEqual(target_names("Бұланты шайқасы"), ("Бұланты шайқасы", "бұланты"))
+        self.assertEqual(target_names("Қасым ханның қасқа жолы")[1], "қасым")
+
+    def test_ood1_keeps_both_named_khans_without_false_gaps(self) -> None:
+        # Live OOD-1: тегер заң артефактін (3573) фокус етті; бұрын Қасым хан мақсаттан түсіп, жалған LEXICAL_MISS болды.
+        tags = Tags(intent="TOPIC_EXPLORE", focal_node=KASYM_LAW, bridge_node=TAUKE)
+        diag = resolve_targets(tags, lexical=[KASYM, TAUKE], info=OOD_INFO, text=OOD1, pack=HISTORY)
+        self.assertTrue(diag.relation_query)
+        self.assertEqual((diag.focal, diag.pair), (KASYM, TAUKE))
+        self.assertNotIn("LEXICAL_MISS", {g.subtype for g in diag.gaps})
+
+
+class OodFocusProtectionTests(unittest.TestCase):
+    """F2: term/concept не fuzzy тегердің фокусын ығыстырмайды."""
+
+    def test_ood2_data_term_never_hijacks_kenesary(self) -> None:
+        tags = Tags(intent="FACT_LOOKUP", focal_node=KENESARY)
+        diag = resolve_targets(tags, lexical=[DATA], info=OOD_INFO, text=OOD2_T2, pack=HISTORY)
+        self.assertEqual((diag.focal, diag.pair), (KENESARY, None))
+        self.assertEqual(diag.gaps, ())
+
+    def test_term_with_relation_keyword_still_cannot_take_focus(self) -> None:
+        tags = Tags(focal_node=KENESARY)
+        diag = resolve_targets(tags, lexical=[KENESARY, DATA], info=OOD_INFO,
+                               text="Кенесары хан мен деректердің байланысы", pack=HISTORY)
+        self.assertEqual(diag.focal, KENESARY)
+        self.assertNotIn("FOCUS_INVERSION", {g.subtype for g in diag.gaps})
+
+    def test_only_explicit_top_rank_target_inverts_a_weak_focus(self) -> None:
+        # Тұлға (rank 0, дәл аталған) жерді (rank 3) ығыстырады — Абылай/Ресей ережесі сақталды.
+        diag = resolve_targets(Tags(focal_node=RUSSIA), lexical=[ABYLAI], info=INFO, text=ABYLAI_TEXT, pack=HISTORY)
+        self.assertEqual((diag.focal, diag.pair), (ABYLAI, RUSSIA))
+        # Артефакт (rank 2) ұйымды (rank 3) ығыстырмайды: тек ең басым түр ауыстырады.
+        diag = resolve_targets(Tags(focal_node=KOKAND, bridge_node=KENESARY), lexical=[KOKAND, KENESARY],
+                               info=OOD_INFO, text="Кенесары ханның Қоқан хандығымен қандай қатынасы болды?",
+                               pack=HISTORY)
+        self.assertEqual((diag.focal, diag.pair), (KOKAND, KENESARY))
+        self.assertNotIn("FOCUS_INVERSION", {g.subtype for g in diag.gaps})
+
+    def test_fuzzy_only_target_never_becomes_primary(self) -> None:
+        info = {1: node(1, "Ресей", "location"), 2: node(2, "Абылай хан", "person")}
+        # «Абылйдың» — 1 әріптік қате: Абылай хан (rank 0) тек fuzzy табылды, сондықтан фокусты алмайды.
+        diag = resolve_targets(Tags(focal_node=1), lexical=[1], info=info, text="Ресей мен Абылйдың байланысы",
+                               pack=HISTORY)
+        self.assertEqual((diag.focal, diag.pair), (1, 2))
+        self.assertIn("LEXICAL_MISS", {g.subtype for g in diag.gaps})
+        self.assertNotIn("FOCUS_INVERSION", {g.subtype for g in diag.gaps})
+
+
+class OodRelationQueryTests(unittest.TestCase):
+    """F3: «мен/бен/пен/және/и» — екі жағында екі түрлі мазмұнды түйін аталса ғана байланыс."""
+
+    def test_common_noun_coordination_is_not_relation(self) -> None:
+        diag = resolve_targets(Tags(focal_node=KENESARY), lexical=[DATA], info=OOD_INFO, text=OOD2_T2, pack=HISTORY)
+        self.assertFalse(diag.relation_query)
+
+    def test_two_named_khans_are_relation(self) -> None:
+        diag = resolve_targets(Tags(focal_node=KASYM), lexical=[KASYM, TAUKE], info=OOD_INFO,
+                               text="Қасым хан мен Тәуке хан", pack=HISTORY)
+        self.assertTrue(diag.relation_query)
+        self.assertEqual((diag.focal, diag.pair), (KASYM, TAUKE))
+
+    def test_russian_conjunction_and_keywords(self) -> None:
+        info = {1: node(1, "Кенесары Қасымұлы", "person"), 2: node(2, "Қоқан хандығы", "organization")}
+        diag = resolve_targets(Tags(focal_node=2), lexical=[1, 2], info=info, text="Кенесары и Кокандское ханство",
+                               pack=HISTORY)
+        self.assertEqual((diag.relation_query, diag.focal, diag.pair), (True, 1, 2))
+        diag = resolve_targets(Tags(focal_node=KASYM), lexical=[KASYM, TAUKE], info=OOD_INFO,
+                               text="Сравни Касым хана и Тауке хана", pack=HISTORY)
+        self.assertEqual((diag.relation_query, diag.focal, diag.pair), (True, KASYM, TAUKE))
+
+    def test_single_named_entity_with_connector_is_not_relation(self) -> None:
+        diag = resolve_targets(Tags(focal_node=KASYM), lexical=[KASYM], info=OOD_INFO,
+                               text="Қасым хан және оның заңдары туралы айтшы", pack=HISTORY)
+        self.assertFalse(diag.relation_query)
+        self.assertEqual((diag.focal, diag.pair), (KASYM, None))
+
+
 if __name__ == "__main__":
     unittest.main()

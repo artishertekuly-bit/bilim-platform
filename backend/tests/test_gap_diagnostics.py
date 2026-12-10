@@ -316,5 +316,91 @@ class ServiceModeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([e for e in gap["events"] if e["gap_class"] == "COMMUNICATION"], [])
 
 
+# OOD stress test 2026-12-10: F4 (маркерлер) және F5 (max_questions=1 бойынша QuestionGuard) регрессиясы.
+class OodMarkerTests(unittest.TestCase):
+    def test_confusion_and_simplify_request_is_repair_without_questions(self) -> None:
+        diag = diag_for("шатасып кеттім, қарапайым мысалмен бөліп айтшы", intent="TOPIC_EXPLORE")
+        self.assertIn("REPEAT_REQUEST", subtypes(diag))
+        decision = decide(diag, plan(), tutor_last=PREV_TUTOR)
+        self.assertEqual((decision.strategy, decision.questions.max_questions), ("REPAIR_SIMPLIFY", 0))
+        self.assertIn(REPAIR_NOTE, decision.notes)
+
+    def test_new_repeat_markers_kk_ru_and_folded(self) -> None:
+        for text in ("шатастым", "түк ұқпадым", "ұқпадым ғой", "жеңілдетіп айтшы", "оңайырақ түсіндірші",
+                     "шатасып кеттим", "тук укпадым", "не догоняю", "я запутался", "запуталась совсем",
+                     "можно попроще?"):
+            self.assertIn("REPEAT_REQUEST", subtypes(diag_for(text, tutor_last="Жақсы.")), text)
+
+    def test_negated_or_historical_forms_do_not_trigger_repair(self) -> None:
+        for text in ("шатаспадым, бәрі анық", "түсіндім, рахмет", "қарапайым халық қалай өмір сүрді?",
+                     "салықты жеңілдетіп отырды ма?", "Тәуке хан заңдарды оңай қабылдатты ма?"):
+            self.assertNotIn("REPEAT_REQUEST", subtypes(diag_for(text, tutor_last="Жақсы.")), text)
+
+    def test_fact_demand_without_fluff_is_direct_facts(self) -> None:
+        diag = diag_for("жалпы сөзсіз нақты жылдарын берші", tutor_last="Кенесары хан туралы айтайын.")
+        self.assertEqual(subtypes(diag), {"FACT_DEMAND"})
+        decision = decide(diag, plan("4"), tutor_last="")
+        self.assertEqual((decision.strategy, decision.questions.max_questions), ("DIRECT_FACTS", 0))
+        for text in ("нақты дата керек", "без воды, только даты", "дай конкретные факты", "конкретные даты"):
+            self.assertIn("FACT_DEMAND", subtypes(diag_for(text, tutor_last="Жақсы.")), text)
+
+
+class OodQuestionGuardOneTests(unittest.TestCase):
+    TWO = "Жеті жарғы елді біріктірді. Неге солай болды деп ойлайсың? Тағы қандай заң білесің?"
+    KEPT = "Жеті жарғы елді біріктірді. Неге солай болды деп ойлайсың? "
+
+    def test_second_trailing_question_trimmed_for_any_chunking(self) -> None:
+        for size in range(1, len(self.TWO) + 1):
+            guard = QuestionGuard(1, enforce=True)
+            self.assertEqual(stream(guard, self.TWO, size), self.KEPT, size)
+            self.assertEqual(guard.flags, ("QUESTION_TRIMMED",))
+            self.assertEqual(guard.text, self.KEPT)
+        self.assertEqual(analyze_questions(self.TWO, 1), (self.KEPT, ("QUESTION_TRIMMED",)))
+
+    def test_shadow_one_question_records_would_trim(self) -> None:
+        guard = QuestionGuard(1, enforce=False)
+        self.assertEqual(stream(guard, self.TWO, 4), self.TWO)
+        self.assertEqual(guard.flags, ("QUESTION_TRIMMED",))
+
+    def test_single_allowed_question_is_kept(self) -> None:
+        text = "Жеті жарғы елді біріктірді. Неге солай болды деп ойлайсың?"
+        for size in (1, 3, 100):
+            guard = QuestionGuard(1, enforce=True)
+            self.assertEqual(stream(guard, text, size), text)
+            self.assertEqual(guard.flags, ())
+
+    def test_all_questions_reply_keeps_first_and_is_never_empty(self) -> None:
+        for size in (1, 5, 100):
+            guard = QuestionGuard(1, enforce=True)
+            self.assertEqual(stream(guard, "Қай хан? Қай жылы?", size), "Қай хан? ")
+            self.assertEqual(guard.flags, ("QUESTION_TRIMMED",))
+
+    def test_mid_text_overflow_is_flagged_not_trimmed(self) -> None:
+        text = "Неге? Қашан? Дерек."
+        guard = QuestionGuard(1, enforce=True)
+        self.assertEqual(stream(guard, text, 2), text)
+        self.assertEqual(guard.flags, ("QUESTION_OVERFLOW",))
+
+    def test_question_mark_inside_code_is_not_a_question(self) -> None:
+        code = "Си тілінде `x = a > b ? a : b` деп жазылады. Python-да ```\nprint(a if a > b else b)  # ?\n``` болады."
+        for maximum in (0, 1):
+            for size in (1, 3, 7, len(code)):
+                guard = QuestionGuard(maximum, enforce=True)
+                self.assertEqual(stream(guard, code, size), code, (maximum, size))
+                self.assertEqual(guard.flags, ())
+        tail = code + " Түсінікті ме?"
+        guard = QuestionGuard(1, enforce=True)
+        self.assertEqual(stream(guard, tail, 3), tail)
+        self.assertEqual(guard.flags, ())
+
+    def test_quoted_question_inside_sentence_is_not_a_boundary(self) -> None:
+        text = "Жеті жарғы елді біріктірді. Осыны «неге мұндай заң керек болды?» деген жағынан айтайын ба?"
+        for size in (1, 4, 100):
+            guard = QuestionGuard(1, enforce=True)
+            self.assertEqual(stream(guard, text, size), text)
+            self.assertEqual(guard.flags, ())
+
+
+
 if __name__ == "__main__":
     unittest.main()
