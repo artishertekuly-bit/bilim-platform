@@ -63,6 +63,17 @@ HOLD_NOTE = ("HOLD THE ANSWER: do not state the name, date, place, outcome or op
 # Red-team H2: оқушы қатарынан сұраққа жауап бермей не ілгерілемей тұрғанда — сұрақсыз жауап.
 NO_QUESTION_NOTE = ("The student has not engaged with the last questions: ask NO question in this reply. Explain "
                     "clearly and simply, then stop.")
+# GAP-Core Phase B: Communication GAP жөндеу ескертпелері (динамикалық <notes>; тұрақты SYSTEM префиксі өзгермейді).
+POLICY_NO_QUESTION_NOTE = "Ask NO question in this reply: it must contain no question mark at all."
+REPAIR_NOTE = ("The student did not understand your previous explanation: explain it again with simpler words and one "
+               "fresh concrete example, from a different angle.")
+REPAIR_AVOID_NOTE = "Do not reuse this sentence from your previous reply: «{snippet}»."
+FACTS_NOTE = ("The student asked for concrete facts: give 2–3 concrete facts from <textbook> (who, when, where, what "
+              "happened) in short, simple sentences.")
+ANTI_REPEAT_NOTE = ("Your recent replies were too similar to each other: do not repeat their wording; say it "
+                    "differently and more briefly.")
+DEFERRAL_NOTE = ("Answer fully in this reply: never postpone part of the answer to «the next topic», «the next lesson» "
+                 "or «later».")
 SCOPE_NOTES = {
     "narrow": ("The student asked about one specific thing: answer briefly and precisely in 1–3 sentences. If the "
                "scenario asks a question, the short reply still ends with at most one question mark."),

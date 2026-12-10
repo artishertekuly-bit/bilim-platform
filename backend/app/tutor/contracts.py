@@ -69,6 +69,7 @@ class DecisionPlan:
     strategy: str                         # DIRECT | SCAFFOLD | HOLD | REPAIR_SIMPLIFY | DIRECT_FACTS | EMPATHY_FACTS
     questions: QuestionPolicy = field(default_factory=QuestionPolicy)
     targets: tuple[int, ...] = ()
+    notes: tuple[str, ...] = ()           # Phase B: жауап промптының динамикалық <notes> жолдары (бар notes-тан кейін)
 
 
 @dataclass(frozen=True)
