@@ -8,6 +8,8 @@ world_history), so a § filter would never find them. A query is a subject plus 
     `year_sort` must fall in that range (± YEAR_TOLERANCE). Metadata hits rank first, then similarity.
   * broad (empty, or only the subject's own name, «Қазақстан тарихы» / «Дүниежүзі тарихы»): a stratified sample.
     Eras take turns and each era cycles its subtopics, so a 20–50 item set covers every period evenly.
+    Geography (Phase 3A) has no `year_sort`: its 7 sections are the eras (ordered by name), and a narrow query
+    qualifies by metadata words or similarity only.
 
 Both keep one question per `fact_key` / `concept_key`. Rows the learner saw recently and the SQL prefilter are in
 `ExaminerService._bank_mcqs`; everything here is pure.
@@ -34,7 +36,7 @@ _CENTURY_RE = re.compile(r"(?<![\w])([IVXLC]{1,6}|\d{1,2})\s*(?:ғасыр\w*|ғ
 _ROMAN = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100}
 # Words that mark a date or a whole subject, not a topic (Kazakh, and Russian for lang='ru', D101).
 _DATE_WORDS = ("ғасыр", "жылы", "жылдар", "жылғы", "жыл", "век", "год")
-_GENERIC_WORDS = ("тарих", "барлық", "жалпы", "толық", "кезең", "пәні", "сұрақ", "истори", "вопрос")
+_GENERIC_WORDS = ("тарих", "барлық", "жалпы", "толық", "кезең", "пәні", "сұрақ", "истори", "вопрос", "географ")
 
 
 @dataclass(frozen=True)

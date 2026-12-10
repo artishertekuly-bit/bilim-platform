@@ -2,8 +2,12 @@
 
     python -m app.examiner.bank.import_json --input history=../data/question_bank/kz_history_full.json [--write]
 
-The file root is a list of items: `question`, `options` {A..D}, `correct_answer` | `answer`, `fact_key`, `era`,
-`subtopic`, `period_label` | `period`, `year_sort`, `explanation`. Other keys are ignored.
+The file root is a list of items: `question`, `options` {A..D}, `correct_answer` | `answer`, `fact_key`,
+`era` | `section`, `subtopic`, `period_label` | `period` | `region_scope`, `year_sort`, `explanation`; optional
+`skill_type` / `exam_level` are kept in ecd_evidence. Other keys are ignored. Geography (Phase 3A) has no years:
+`year_sort` is NULL there and its items are never linked to a § (no textbook in the corpus).
+
+Cost guard: the subject's existing fact keys are loaded before any embedding call, so a re-run embeds nothing ($0).
 
 Database cost is fixed, not per item (the pooler is ~0.5 s away): per subject one query loads the existing
 fact keys and generated-question vectors, one loads the § centroids (only when linking topics), and each batch
@@ -54,6 +58,22 @@ CORPUS_KEY = "corpus"
 GENERATOR_MODEL = "import:json"
 PROMPT_VERSION = "import-json-2026-11-24"
 T6_MODES = ("strict", "report", "off")
+DEFAULT_BATCH = 50
+# Source key → canonical key; applied only when the canonical key is absent (history / world_history unchanged).
+ALIASES = {"answer": "correct_answer", "period": "period_label", "region_scope": "period_label", "section": "era"}
+YEARLESS_SUBJECTS = frozenset({"geography"})    # items carry no year_sort: stored as NULL
+UNLINKED_SUBJECTS = frozenset({"geography"})    # no textbook chunks: never linked to a §, no corpus embeddings
+
+
+def normalize(raw: Any) -> Any:
+    """One key set for every bank file (see ALIASES)."""
+    if not isinstance(raw, Mapping):
+        return raw
+    out = dict(raw)
+    for alias, canonical in ALIASES.items():
+        if out.get(canonical) is None and alias in out:
+            out[canonical] = out.pop(alias)
+    return out
 
 
 # ---------------------------------------------------------------- items
@@ -68,8 +88,10 @@ class ImportItem:
     era: str
     subtopic: str
     period_label: str
-    year_sort: int
+    year_sort: int | None
     explanation: str
+    skill_type: str | None = None
+    exam_level: str | None = None
 
     @property
     def correct_text(self) -> str:
@@ -83,10 +105,12 @@ def _text(value: Any) -> str | None:
     return value.strip() if isinstance(value, str) else None
 
 
-def parse_item(raw: Any) -> ImportItem | None:
-    """Structure only. None — the item cannot become an MCQ."""
+def parse_item(raw: Any, *, require_year: bool = True) -> ImportItem | None:
+    """Structure only. None — the item cannot become an MCQ. `require_year=False` (geography): a missing year is
+    NULL, but a present one must still be an integer."""
     if not isinstance(raw, Mapping):
         return None
+    raw = normalize(raw)
     options = raw.get("options")
     if not isinstance(options, Mapping) or set(options) != set(OPTION_KEYS):
         return None
@@ -103,8 +127,13 @@ def parse_item(raw: Any) -> ImportItem | None:
     else:
         return None
     year = raw.get("year_sort")
-    if isinstance(year, bool) or not isinstance(year, int):
+    if year is None and not require_year:
+        pass
+    elif isinstance(year, bool) or not isinstance(year, int):
         return None
+    extra = {name: raw.get(name) for name in ("skill_type", "exam_level")}
+    extra = {k: str(v).strip() for k, v in extra.items()
+             if isinstance(v, (str, int)) and not isinstance(v, bool) and str(v).strip()}
     fields = {name: _text(raw.get(name)) for name in ("fact_key", "question", "era", "subtopic", "explanation")}
     fields["period_label"] = _text(raw.get("period_label", raw.get("period")))
     if any(value is None for value in fields.values()) or not fields["fact_key"] or not fields["question"]:
@@ -112,7 +141,7 @@ def parse_item(raw: Any) -> ImportItem | None:
     return ImportItem(
         fact_key=fields["fact_key"], stem=fields["question"], options=texts, correct_index=correct,
         era=fields["era"], subtopic=fields["subtopic"], period_label=fields["period_label"], year_sort=year,
-        explanation=fields["explanation"],
+        explanation=fields["explanation"], **extra,
     )
 
 
@@ -138,13 +167,18 @@ def t6_problems(item: ImportItem) -> list[str]:
 
 def to_row(item: ImportItem, *, topic_id: str | None, embedding: Sequence[float] | None) -> dict[str, Any]:
     correct_id = OPTION_IDS[item.correct_index]
+    evidence: dict[str, Any] = {"code_check_target": {"correct_option_id": correct_id},
+                                "evidence": item.explanation, "support_quote": ""}
+    if item.skill_type:
+        evidence["skill_type"] = item.skill_type
+    if item.exam_level:
+        evidence["exam_level"] = item.exam_level
     return {
         "topic_id": topic_id,
         "question_content": {"stem": item.stem,
                              "options": [{"id": i, "text": t} for i, t in zip(OPTION_IDS, item.options)]},
         "ecd_skill": item.subtopic or item.era or "fact_recall",
-        "ecd_evidence": {"code_check_target": {"correct_option_id": correct_id},
-                         "evidence": item.explanation, "support_quote": ""},
+        "ecd_evidence": evidence,
         "reference_context": {"text": item.explanation},
         "embedding": None if embedding is None else _vector_literal(embedding),
         "era": item.era, "subtopic": item.subtopic, "year_sort": item.year_sort,
@@ -380,7 +414,7 @@ class FileStats:
 @dataclass
 class Options:
     write: bool = False
-    batch_size: int = 200
+    batch_size: int = DEFAULT_BATCH
     t6_mode: str = "report"
     embed: bool = True
     link_topics: bool = True
@@ -400,11 +434,12 @@ async def import_items(raw_items: Sequence[Any], *, slug: str, path: str, state:
     embed = options.embed and options.write and embedder is not None
     link = embed and options.link_topics and state.centroids is not None and len(state.centroids) > 0
     small_model = embedder.model_name(QUESTIONS_KEY) if embed else None
+    require_year = slug not in YEARLESS_SUBJECTS
     for batch in _batches(raw_items, options.batch_size):
         candidates: list[ImportItem] = []
         for raw in batch:
             stats.read += 1
-            item = parse_item(raw)
+            item = parse_item(raw, require_year=require_year)
             if item is None:
                 continue
             stats.valid += 1
@@ -489,7 +524,7 @@ async def run(inputs: Sequence[tuple[str, Path]], *, repo: ImportRepo, embedder:
         if slug not in states:
             states[slug] = await repo.load_subject(slug)
         state = states[slug]
-        link = options.link_topics and path.resolve() not in no_link
+        link = options.link_topics and path.resolve() not in no_link and slug not in UNLINKED_SUBJECTS
         if link and options.write and options.embed and state.centroids is None:
             state.centroids = await repo.topic_centroids(state.subject_id)
         file_options = Options(**{**options.__dict__, "link_topics": link})
@@ -511,7 +546,7 @@ def build_parser() -> argparse.ArgumentParser:
     mode.add_argument("--dry-run", dest="write", action="store_false", help="default: validate and count only")
     mode.add_argument("--write", dest="write", action="store_true")
     parser.set_defaults(write=False)
-    parser.add_argument("--batch-size", type=int, default=200)
+    parser.add_argument("--batch-size", type=int, default=DEFAULT_BATCH)
     parser.add_argument("--t6-mode", choices=T6_MODES, default="report")
     parser.add_argument("--no-embed", action="store_true", help="insert without vectors and without a §")
     parser.add_argument("--no-topic-link", action="append", type=Path, default=[], metavar="PATH",

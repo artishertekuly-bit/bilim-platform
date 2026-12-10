@@ -157,7 +157,7 @@ class ImportJsonTest(unittest.TestCase):
     def test_cli_defaults(self) -> None:
         args = build_parser().parse_args(["--input", "history=a.json", "--input", "history=b.json"])
         self.assertFalse(args.write)
-        self.assertEqual((args.batch_size, args.t6_mode, args.no_embed), (200, "report", False))
+        self.assertEqual((args.batch_size, args.t6_mode, args.no_embed), (50, "report", False))
         self.assertEqual([slug for slug, _ in args.input], ["history", "history"])
         self.assertTrue(build_parser().parse_args(["--input", "history=a.json", "--write"]).write)
 

@@ -2,11 +2,13 @@
 
     python -m app.examiner.bank.import_translations --lang ru \
         --input history=../data/question_bank/kz_history_full_ru.json \
-        --input world_history=../data/question_bank/world_history_full_ru.json [--write]
+        --input world_history=../data/question_bank/world_history_full_ru.json \
+        --input geography=../data/question_bank/geography_full_ru.json [--write]
 
 No embedding and no LLM call ($0): the translation reuses the parent's question_id, vector and answer key. An item
 joins its Kazakh parent by (subject, fact_key); the Phase 1 importer keeps no source `id`, and fact_key is unique per
-subject. `period` / `answer` are read as `period_label` / `correct_answer`. Guards, each counted and skipped:
+subject. Keys are normalized as in `import_json` (`answer`, `period` / `region_scope`, `section`); geography has no
+year. Guards, each counted and skipped:
   * invalid: not a 4-option MCQ with stem, answer, era, subtopic, period, year and explanation (`parse_item`);
   * unmatched: no Kazakh parent (filtered out in Phase 1, or never imported); no orphan translation is written;
   * answer mismatch: the correct letter differs from the parent's (the shared option ids would mark another answer);
@@ -25,21 +27,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from .import_json import OPTION_IDS, _load_file, _parse_input, parse_item
-
-ALIASES = {"period": "period_label", "answer": "correct_answer"}
-DEFAULT_BATCH = 50
-
-
-def normalize(raw: Any) -> Any:
-    """One key set for every translation file: `period` → `period_label`, `answer` → `correct_answer`."""
-    if not isinstance(raw, Mapping):
-        return raw
-    out = dict(raw)
-    for alias, canonical in ALIASES.items():
-        if out.get(canonical) is None and alias in out:
-            out[canonical] = out.pop(alias)
-    return out
+from .import_json import (  # noqa: F401  (ALIASES / normalize are re-exported for callers of this module)
+    ALIASES,
+    DEFAULT_BATCH,
+    OPTION_IDS,
+    YEARLESS_SUBJECTS,
+    _load_file,
+    _parse_input,
+    normalize,
+    parse_item,
+)
 
 
 @dataclass(frozen=True)
@@ -86,9 +83,10 @@ class Stats:
 def match(raw_items: Sequence[Any], parents: Mapping[str, Parent], stats: Stats) -> list[Translation]:
     out: list[Translation] = []
     seen: set[str] = set()
+    require_year = stats.slug not in YEARLESS_SUBJECTS
     for raw in raw_items:
         stats.total += 1
-        item = parse_item(normalize(raw))
+        item = parse_item(raw, require_year=require_year)
         if item is None:
             stats.invalid += 1
             continue
