@@ -288,7 +288,7 @@ class SubjectScopeTests(unittest.TestCase):
         self.assertEqual(args, (-1, "", R.ALIAS_PAGE_ROWS, ["geo8.md"]))
         asyncio.run(R.alias_rows(conn))
         self.assertEqual(conn.calls[-1], (Q.ALIAS_PAGE, (-1, "", R.ALIAS_PAGE_ROWS)))
-        self.assertNotIn("n.book", Q.ALIAS_PAGE)
+        self.assertNotIn("n.book = any", Q.ALIAS_PAGE)
 
     def test_subject_books_loaded_once_in_warm_cache(self) -> None:
         class Rag:

@@ -445,7 +445,7 @@ class ExaminerService:
                      as has_chapters
             from corpus.textbooks t
             join corpus.subjects s on s.id = t.subject_id
-            order by s.sort_order nulls last, s.name_kk, t.grade
+            order by s.sort_order nulls last, s.name_kk, t.grade, t.book
             """
         )
         subjects: dict[str, SubjectCatalogItem] = {}
@@ -1102,7 +1102,7 @@ class ExaminerService:
             "scope": scope.model_dump(), "topics": list(topic_ids or []), "book_title": "",
             "mix": mix.model_dump(), "topic_text": topic, **_lang_extra(lang),
         }
-        # sessions.book is required; a subject without textbooks (world_history) keeps its slug there.
+        # sessions.book is required; a subject without textbooks (geography) keeps its slug there.
         return items, snapshot, book or subject["slug"]
 
     @staticmethod
@@ -2983,7 +2983,7 @@ class ExaminerService:
             book,
         )
         if row is None and subject_id is not None:
-            # D97: a subject without textbooks (world_history) has a mixed test only.
+            # D97: a subject without textbooks (geography) has a mixed test only.
             name = await self._pool.fetchval("select name_kk from corpus.subjects where id = $1::uuid", subject_id)
             row = {"subject_id": subject_id, "title": "", "grade": 0, "name_kk": name or ""}
         return SubjectProfile(

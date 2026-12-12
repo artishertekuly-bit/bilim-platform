@@ -10,6 +10,8 @@
   («хандық» → «хандығы», «Абылай хан» → «Абылай ханның»). Алдыңғы сөздер дәл сәйкес келуі керек.
 * Көп сөзді, содан кейін ұзынырақ атау басым. Ұзын сәйкестіктің ішіндегі қысқасы алынбайды:
   «Қазақ хандығын» мәтінінде «Қазақ хандығы» бар, «Қазақ» жоқ.
+* Оқушы қазақ әрпін нақты жазса, ол атауда да сол әріп болуы керек: «қатар» — «Катар» емес, «ең» — «Ен» емес.
+* Атау иесінің кітабы да сақталады: `books` берілсе, тек сол пәннің түйіндері ізделеді (routing.py).
 * Атаулар тізімі процесс жадында сақталады (TTL), іске қосылғанда фонда жүктеледі, ескіргенде фонда жаңарады (D88).
   Жаңарту сәтсіз болса, ескі тізім қолданыла береді.
 """
@@ -22,8 +24,9 @@ import math
 import re
 import time
 from collections import defaultdict
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Collection, Iterable
 from dataclasses import dataclass
+from typing import Any
 
 logger = logging.getLogger("bilim.tutor")
 
@@ -42,6 +45,13 @@ GENERIC_WORDS = frozenset({
     "сурет", "карта", "кесте", "сызба", "диаграмма", "инфографика", "мәтін", "оқулық", "сабақ", "тақырып",
     "параграф", "тапсырма", "сұрақ", "жауап", "мысал",
 })
+# Қызметші сөздер, есімдіктер мен сан есімдер: корпуста «Мен», «Үш» деген түйіндер бар, ал мәтіндегі «мен» —
+# жалғаулық. GENERIC_WORDS-тан бөлек: targets.py оны жалғауымен қарайды («алты» «Алтын Орданы» өшіріп тастар еді).
+FUNCTION_WORDS = frozenset({
+    "мен", "пен", "бен", "және", "немесе", "сен", "біз", "сіз", "ол", "олар", "бұл", "осы", "сол", "өз",
+    "бір", "екі", "үш", "төрт", "бес", "алты", "жеті", "сегіз", "тоғыз", "он",
+})
+_NOT_NAMES = GENERIC_WORDS | FUNCTION_WORDS   # жалғыз өзі атау бола алмайтын сөздер
 # Атақ бөлек не бірге жазылады: «Шыңғысхан» = «Шыңғыс хан», «Төле би» = «Төлеби». Екі нұсқа да индекстеледі, әйтпесе
 # «Шыңғыс хан» тек «Шыңғыс» (Шоқанның әкесі) түйінімен сәйкесіп, бөтен адам туралы жауап шығады.
 TITLE_WORDS = ("хан", "сұлтан", "батыр", "би")
@@ -51,7 +61,7 @@ SPLIT_TITLES = ("хан",)          # бір сөзді атаудан бөлі�
 def is_generic_name(name: str) -> bool:
     """Бір сөзді жалпы атау («Тарих», «Хан», «Сурет»): оқу түйіні бола алмайды (nodes.build_drafts, tree_audit)."""
     words = tokens(name)
-    return len(words) == 1 and words[0] in GENERIC_WORDS
+    return len(words) == 1 and words[0] in _NOT_NAMES
 
 
 def alias_variants(words: tuple[str, ...]) -> list[tuple[str, ...]]:
@@ -140,6 +150,7 @@ class _Entry:
     words: tuple[str, ...]
     chars: int
     prefix: bool  # соңғы сөзге жалғау рұқсат па (атау ≥ PREFIX_MIN_CHARS)
+    raw: tuple[str, ...] = ()   # бүктелген сөздікте — атаудың түпнұсқа жазылуы (letters_agree)
 
 
 @dataclass(frozen=True)
@@ -150,7 +161,16 @@ class AliasMatch:
     end: int    # қоса алынбайды
 
 
-_GENERIC_FOLDED = frozenset(fold(w) for w in GENERIC_WORDS)
+_GENERIC_FOLDED = frozenset(fold(w) for w in _NOT_NAMES)
+_KK_LETTERS = frozenset("әіңғүұқөһ")
+
+
+def letters_agree(text_word: str, name_word: str) -> bool:
+    """Бүктелген сәйкестікте оқушы нақты жазған қазақ әрпі атауда да тұр ма: «қатар» ↔ «катар» — жоқ, «Аныракай» ↔
+    «аңырақай» — иә (оқушы диакритикасыз жазған). Түбір соңының ұяңдауы («хандық» → «хандығы») сәйкес саналады."""
+    if _LATIN_RE.search(text_word) or _LATIN_RE.search(name_word):
+        return True
+    return all(t not in _KK_LETTERS or t == n or (t == "ғ" and n == "қ") for t, n in zip(text_word, name_word))
 
 
 class _Table:
@@ -160,14 +180,14 @@ class _Table:
         self.by_first: dict[str, list[_Entry]] = defaultdict(list)
         self.by_stem: dict[str, list[_Entry]] = defaultdict(list)
         self._generic = generic
-        self._seen: set[tuple[tuple[str, ...], int]] = set()
+        self._seen: set[tuple[tuple[str, ...], int, tuple[str, ...]]] = set()
 
-    def add(self, words: tuple[str, ...], node_id: int) -> None:
-        if not words or (words, node_id) in self._seen or (len(words) == 1 and words[0] in self._generic):
+    def add(self, words: tuple[str, ...], node_id: int, raw: tuple[str, ...] = ()) -> None:
+        if not words or (words, node_id, raw) in self._seen or (len(words) == 1 and words[0] in self._generic):
             return
-        self._seen.add((words, node_id))
+        self._seen.add((words, node_id, raw))
         chars = sum(len(w) for w in words)
-        entry = _Entry(node_id, words, chars, chars >= PREFIX_MIN_CHARS)
+        entry = _Entry(node_id, words, chars, chars >= PREFIX_MIN_CHARS, raw)
         self.by_first[words[0]].append(entry)
         if len(words) == 1 and entry.prefix:
             for stem in _stems(words[0]):
@@ -193,20 +213,26 @@ class _Table:
 class AliasIndex:
     """Атау → түйін. Іздеу тек мәтіндегі сөздер бойынша жүреді, бүкіл тізімді аралап шықпайды."""
 
-    def __init__(self, rows: Iterable[tuple[str, int]]) -> None:
-        self._exact = _Table(GENERIC_WORDS)
+    def __init__(self, rows: Iterable[tuple[Any, ...]]) -> None:
+        """`rows` — (атау, node_id[, кітап])."""
+        self._exact = _Table(_NOT_NAMES)
         self._folded = _Table(_GENERIC_FOLDED)   # red-team: диакритикасыз және латынша жазу
         originals: set[tuple[tuple[str, ...], int]] = set()   # size — тек нақты атаулар (нұсқалар санамайды)
-        for alias, node_id in rows:
+        self._book: dict[int, str] = {}
+        for alias, node_id, *book in rows:
+            if book and book[0]:
+                self._book[int(node_id)] = str(book[0])
             original = tuple(tokens(alias))
-            if original and not (len(original) == 1 and original[0] in GENERIC_WORDS):
+            if original and not (len(original) == 1 and original[0] in _NOT_NAMES):
                 originals.add((original, int(node_id)))
             for words in alias_variants(original):
                 self._exact.add(words, int(node_id))
-                self._folded.add(tuple(fold(w) for w in words), int(node_id))
+                self._folded.add(tuple(fold(w) for w in words), int(node_id), words)
         self.size = len(originals)
+        self.books: frozenset[str] = frozenset(self._book.values())
 
-    def match(self, text: str, limit: int = MAX_LEXICAL) -> list[AliasMatch]:
+    def match(self, text: str, limit: int = MAX_LEXICAL, books: Collection[str] | None = None) -> list[AliasMatch]:
+        """`books` — тек осы кітаптардың түйіндері (бір пән); None — бәрі."""
         words = tokens(text)
         found: dict[tuple[_Entry, int], int] = {}
         self._exact.scan(words, found)
@@ -214,8 +240,13 @@ class AliasIndex:
         folded: dict[tuple[_Entry, int], int] = {}
         self._folded.scan([fold(w) for w in words], folded)
         for key, end in folded.items():
-            if key[0].node_id not in exact_nodes:   # дәл сәйкестік басым: бүктелген тек қосымша
+            entry, start = key
+            if entry.node_id in exact_nodes:   # дәл сәйкестік басым: бүктелген тек қосымша
+                continue
+            if all(letters_agree(t, n) for t, n in zip(words[start:end], entry.raw)):
                 found.setdefault(key, end)
+        if books is not None:
+            found = {key: end for key, end in found.items() if self._book.get(key[0].node_id) in books}
 
         ranked = sorted(found.items(), key=lambda item: (-len(item[0][0].words), -item[0][0].chars, item[0][1]))
         chosen: list[tuple[_Entry, int, int]] = []
@@ -255,7 +286,7 @@ class AliasCache:
 
     def __init__(
         self,
-        loader: Callable[[], Awaitable[Iterable[tuple[str, int]]]],
+        loader: Callable[[], Awaitable[Iterable[tuple[Any, ...]]]],
         *,
         ttl_s: float = ALIAS_CACHE_TTL_S,
         retry_s: float = ALIAS_RETRY_S,

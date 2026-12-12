@@ -6,7 +6,7 @@ pgvector базасында тұрады (Contabo, Dokploy; PHASE4.md). Мұнд
 `world_history` = Дүниежүзі тарихы), сондықтан оқулар `subject_id` бойынша сүзіледі.
 Негізгі схемалар (`public`, `auth`, `games`, `examiner`, `tutor`) Supabase-те, әр сервистің өз пулында қалады:
 олармен JOIN екі сұрауға бөлінеді де, Python-да біріктіріледі. Supabase-тегі `corpus.textbooks` тек FK үшін
-(`tutor_nodes.book`, `game_questions.book`) қалады, оған жаңа кітап қосылмайды.
+(`tutor_nodes.book`, `game_questions.book`) қалады: тьютор түйіндері құрылатын пәннің кітаптары оған миграциямен қосылады.
 
 * Бір процеске бір пул (`get_pool`): Examiner, Tutor мен CLI-лер ортақ қолданады.
   Өлшемі `RAG_DB_MAX_CONNECTIONS` (әдепкіде 10), Supabase-тің шектеуіне тәуелсіз.

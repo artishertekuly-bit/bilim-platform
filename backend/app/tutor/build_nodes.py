@@ -1,12 +1,18 @@
 """Tutor түйіндерін құру/жаңарту (офлайн, бір рет және жаңа кітап индекстелгенде; personarag §2.1).
 
-    python -m app.tutor.build_nodes --dry-run   # тек санақ
-    python -m app.tutor.build_nodes             # tutor схемасына жазу
+    python -m app.tutor.build_nodes --dry-run                   # тек санақ (әдепкі пән: history)
+    python -m app.tutor.build_nodes                             # tutor схемасына жазу
+    python -m app.tutor.build_nodes --subject world_history     # басқа пән: тек соның түйіндері өзгереді
 
 `tutor_svc` рөлімен (`TUTOR_DATABASE_URL`) іске қосылады. LLM шақырылмайды. Корпус (chunk_meta, entity-лер,
 байланыстар) `RAG_DATABASE_URL` берілсе — RAG базасынан оқылады, tutor кестелері әрқашан Supabase-ке жазылады.
-Қайта құрғанда `node_id` сақталады (`norm_key` бойынша upsert), сондықтан оқушы ағаштары бұзылмайды:
-бұл құрылымда жоқ болып қалған түйін өшірілмей, `is_learnable = false` болады.
+Қайта құрғанда `node_id` сақталады (пән ішіндегі `norm_key` бойынша upsert), сондықтан оқушы ағаштары бұзылмайды:
+бұл құрылымда жоқ болып қалған түйін өшірілмей, `is_learnable = false` болады. Бір іске қосу бір пәнді ғана
+жаңартады: басқа пәннің түйіндері, атаулары мен алғышарттары өзгермейді.
+
+Жаңа пәннің кітаптары алдымен Supabase-тегі `corpus.textbooks`-та болуы керек (`tutor_nodes.book` FK-сы).
+Жаңа пән диалогқа бірден шығады, сондықтан оны хабарламаны пәнге бағыттайтын код (routing.py) deploy болғаннан
+кейін ғана құру керек.
 """
 
 from __future__ import annotations
@@ -63,20 +69,21 @@ async def load_inputs(conn, subject_id: str) -> tuple[list[Entity], dict[str, Ch
     return entities, positions, edges
 
 
-async def write(conn, drafts, prerequisites) -> dict[str, int]:
+async def write(conn, subject_id: str, drafts, prerequisites) -> dict[str, int]:
+    """Бір пәннің түйіндері, атаулары және `textbook_order` алғышарттары бір транзакцияда."""
     async with conn.transaction():
         rows = [
-            (d.norm_key, d.canonical_name, d.entity_type, d.entity_ids, d.book, d.grade, d.paragraph_no,
+            (subject_id, d.norm_key, d.canonical_name, d.entity_type, d.entity_ids, d.book, d.grade, d.paragraph_no,
              d.topic_id, d.order_key, d.description, d.is_learnable)
             for d in drafts
         ]
         await conn.executemany(
             """
             insert into tutor.tutor_nodes
-              (norm_key, canonical_name, entity_type, lightrag_entity_ids, book, grade, paragraph_no, topic_id,
-               order_key, description, is_learnable)
-            values ($1, $2, $3, $4::text[], $5, $6::smallint, $7, $8, $9, $10, $11)
-            on conflict (norm_key) do update set
+              (subject_id, norm_key, canonical_name, entity_type, lightrag_entity_ids, book, grade, paragraph_no,
+               topic_id, order_key, description, is_learnable)
+            values ($1::uuid, $2, $3, $4, $5::text[], $6, $7::smallint, $8, $9, $10, $11, $12)
+            on conflict (subject_id, norm_key) do update set
               canonical_name = excluded.canonical_name, entity_type = excluded.entity_type,
               lightrag_entity_ids = excluded.lightrag_entity_ids, book = excluded.book, grade = excluded.grade,
               paragraph_no = excluded.paragraph_no, topic_id = excluded.topic_id, order_key = excluded.order_key,
@@ -89,22 +96,27 @@ async def write(conn, drafts, prerequisites) -> dict[str, int]:
             """
             with r as (
               update tutor.tutor_nodes set is_learnable = false, built_at = now()
-              where is_learnable and not (norm_key = any($1::text[])) returning 1
+              where subject_id = $1::uuid and is_learnable and not (norm_key = any($2::text[])) returning 1
             ) select count(*)::int from r
             """,
-            keys,
+            subject_id, keys,
         )
-        id_rows = await conn.fetch("select node_id, norm_key from tutor.tutor_nodes")
+        id_rows = await conn.fetch(
+            "select node_id, norm_key from tutor.tutor_nodes where subject_id = $1::uuid", subject_id)
         node_id = {r["norm_key"]: r["node_id"] for r in id_rows}
 
-        await conn.execute("delete from tutor.tutor_node_aliases")
+        await conn.execute(
+            "delete from tutor.tutor_node_aliases a using tutor.tutor_nodes n "
+            "where n.node_id = a.node_id and n.subject_id = $1::uuid", subject_id)
         alias_rows = [(alias, node_id[d.norm_key]) for d in drafts for alias in sorted(d.aliases) if alias]
         await conn.executemany(
             "insert into tutor.tutor_node_aliases (alias, node_id) values ($1, $2) on conflict do nothing",
             alias_rows,
         )
 
-        await conn.execute("delete from tutor.tutor_prerequisites where source = 'textbook_order'")
+        await conn.execute(
+            "delete from tutor.tutor_prerequisites p using tutor.tutor_nodes n "
+            "where n.node_id = p.node_id and n.subject_id = $1::uuid and p.source = 'textbook_order'", subject_id)
         prereq_rows = [(node_id[node], node_id[prereq]) for node, prereq in prerequisites]
         await conn.executemany(
             """
@@ -119,6 +131,8 @@ async def write(conn, drafts, prerequisites) -> dict[str, int]:
 async def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--dry-run", action="store_true", help="жазбай, тек санақты шығару")
+    parser.add_argument("--subject", default=rag_db.DEFAULT_SUBJECT_SLUG, metavar="SLUG",
+                        help="corpus.subjects.slug (әдепкі: %(default)s); тек осы пәннің түйіндері өзгереді")
     args = parser.parse_args(argv)
 
     load_dotenv(BACKEND_DIR / ".env")
@@ -126,18 +140,18 @@ async def main(argv: list[str] | None = None) -> int:
     try:
         rag = await rag_db.get_pool()
         async with pool.acquire() as conn:
-            # Тек Қазақстан тарихы: tutor_nodes пәнсіз (norm_key бірегей, retire бәріне ортақ, book FK Supabase-тегі
-            # corpus.textbooks-қа), сондықтан басқа пәнді бұл скрипт құрмайды (PHASE4.md).
-            subject_id = await rag_db.subject_id_for(rag or conn)
+            subject_id = await rag_db.subject_id_for(rag or conn, args.subject)
             if subject_id is None:
-                raise SystemExit(f"corpus.subjects-те '{rag_db.DEFAULT_SUBJECT_SLUG}' жоқ")
+                raise SystemExit(f"corpus.subjects-те '{args.subject}' жоқ")
             entities, positions, edges = await load_inputs(rag or conn, subject_id)
+            if not positions:   # бос корпуспен жазу пәннің барлық түйінін is_learnable = false қылар еді
+                raise SystemExit(f"'{args.subject}' пәнінің индекстелген оқулығы жоқ")
             drafts = build_drafts(entities, positions)
             prerequisites = textbook_prerequisites(drafts, edges)
-            stats = {"entities": len(entities), "chunks_with_position": len(positions), "edges": len(edges),
-                     **summary(drafts, prerequisites)}
+            stats = {"subject": args.subject, "entities": len(entities), "chunks_with_position": len(positions),
+                     "edges": len(edges), **summary(drafts, prerequisites)}
             if not args.dry_run:
-                stats.update(await write(conn, drafts, prerequisites))
+                stats.update(await write(conn, subject_id, drafts, prerequisites))
             print(json.dumps(stats, ensure_ascii=False, indent=2))
     finally:
         await pool.close()

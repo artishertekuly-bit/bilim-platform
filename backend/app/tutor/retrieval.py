@@ -113,15 +113,15 @@ def state_from(row: Any) -> NodeState:
 
 async def alias_rows(
     conn: Any, *, page_rows: int = ALIAS_PAGE_ROWS, books: Sequence[str] = (),
-) -> list[tuple[str, int]]:
-    """Оқуға жарайтын түйіндердің атаулары, беттеп (keyset): бір үлкен сұрау баяу желіде statement_timeout-қа ұшырайды.
+) -> list[tuple[str, int, str | None]]:
+    """Оқуға жарайтын түйіндердің атаулары мен кітабы, беттеп (keyset): бір үлкен сұрау баяу желіде statement_timeout-қа ұшырайды.
     `books` берілсе — тек сол пәннің кітаптарындағы түйіндер (Phase C); бос — бәрі (бұрынғыдай)."""
-    out: list[tuple[str, int]] = []
+    out: list[tuple[str, int, str | None]] = []
     last: tuple[int, str] = (-1, "")
     scope = [list(books)] if books else []
     while True:
         rows = await conn.fetch(Q.ALIAS_PAGE_SCOPED if books else Q.ALIAS_PAGE, last[0], last[1], page_rows, *scope)
-        out.extend((r["alias"], int(r["node_id"])) for r in rows)
+        out.extend((r["alias"], int(r["node_id"]), r.get("book")) for r in rows)
         if len(rows) < page_rows:
             return out
         last = (int(rows[-1]["node_id"]), rows[-1]["alias"])

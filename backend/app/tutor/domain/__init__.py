@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Collection
 from typing import Any
 
 from ... import rag_db
@@ -81,6 +82,10 @@ class SubjectSlugs:
         if subject_id is None:
             return ()
         return self._books.get(str(subject_id), ())
+
+    def with_books(self, books: Collection[str]) -> tuple[str, ...]:
+        """Осы кітаптардың кемінде бірі бар пәндер (оқуға жарайтын түйіні бар пәндер: routing.py)."""
+        return tuple(sorted(s for s, own in self._books.items() if not set(own).isdisjoint(books)))
 
     def pack_for(self, subject_id: str | None) -> tuple[DomainPack, str]:
         """(пакет, қайдан анықталды): `slug` — кэштен; `default` — пән белгісіз не кэш әлі жоқ."""

@@ -48,7 +48,7 @@ from . import engine as E
 from . import queries as Q
 from . import retrieval as R
 from . import visuals as V
-from .aliases import AliasCache, is_short_reply, mentions
+from .aliases import AliasCache, AliasIndex, is_short_reply, mentions
 from .dto import (
     BlockState,
     Conversation,
@@ -86,6 +86,7 @@ from .prompts import (
     test_item_note,
 )
 from .reply_filter import ReplyFilter
+from .routing import RouterCache, named_subject
 from .contracts import DecisionPlan, DomainPack, TurnDiagnostics
 from .domain import HISTORY, SubjectSlugs
 # GAP-Core Phase A: тарихтың алғышарт ережелері пакетке көшті; бұрынғы атаулар кері үйлесімділік үшін қалады.
@@ -293,8 +294,9 @@ class TutorService:
         self._bg_tasks: set[asyncio.Task[Any]] = set()
         self._aliases = aliases or AliasCache(self._load_aliases)
         self._subjects = SubjectSlugs()   # GAP-Core: subject_id → пән пакеті (warm-да жүктеледі)
+        self._router = RouterCache(self._rag)   # хабарламаны пәнге бағыттау (оқуға жарайтын пән ≥ 2 болса)
 
-    async def _load_aliases(self) -> list[tuple[str, int]]:
+    async def _load_aliases(self) -> list[tuple[str, int, str | None]]:
         async with self._pool.acquire() as conn:
             return await R.alias_rows(conn)
 
@@ -303,6 +305,9 @@ class TutorService:
         бір рет жүктеледі (GAP-Core): оқу қадамына жаңа SQL қосылмайды."""
         await self._aliases.warm()
         await self._subjects.load(self._rag)
+        index = await self._aliases.get()
+        if index is not None:
+            await self._router.warm(self._subjects.with_books(index.books))
 
     def _gateway(self) -> LLMGateway:
         if self._gateway_instance is None:
@@ -323,6 +328,7 @@ class TutorService:
             await asyncio.gather(*self._bg_tasks, return_exceptions=True)
         self._bg_tasks.clear()
         await self._aliases.close()
+        await self._router.close()
 
     # ============================================================== каталог және диалог
 
@@ -342,9 +348,34 @@ class TutorService:
             return turn.subject_id
         return await rag_db.subject_id_for(self._rag)
 
+    def _route(self, turn: _Turn, search: str, index: AliasIndex | None) -> tuple[list[int], dict[str, Any] | None]:
+        """Хабарламаның пәні (routing.py): `turn.subject_id` соған ауысады. Қайтарады: сол пәнде аты аталған түйіндер
+        және meta жазбасы. Ағымдағы пән — алдыңғы қадамдікі (`state.subject`), ол жоқ болса — диалогтікі. Ешқандай
+        түйін атамайтын қысқа жауап («иә», «түсінбедім») пәнді ауыстырмайды."""
+        if index is None:
+            return [], None
+        routable = self._subjects.with_books(index.books)
+        if len(routable) < 2:
+            return [m.node_id for m in index.match(search)], None
+        current = turn.state.get("subject")
+        if current not in routable:
+            current = turn.subject_id
+        router = self._router.get(routable)
+        asked = next((s for s in routable if self._subjects.slug_for(s) == named_subject(search)), None)
+        chosen, margin = asked or current, 0.0
+        if asked is None and router is not None and not (is_short_reply(search) and not index.match(search, limit=1)):
+            route = router.route(
+                search, current, lambda s: bool(index.match(search, limit=1, books=self._subjects.books_for(s))))
+            chosen, margin = route.subject_id, route.margin
+        turn.subject_id = chosen
+        books = self._subjects.books_for(chosen)
+        lexical = [m.node_id for m in index.match(search, books=books or None)]
+        return lexical, {"from": self._subjects.slug_for(current), "to": self._subjects.slug_for(chosen),
+                         "margin": margin, "subject_id": chosen, "previous": current, "asked": asked is not None}
+
     async def current_conversation(self, student_id: str, subject_id: str | None = None) -> Conversation:
         """Without `subject_id` (D93) the student has one conversation for every subject: the most recent one,
-        or a new one keyed by the first subject. Retrieval is not filtered by subject in either case."""
+        or a new one keyed by the main subject (Қазақстан тарихы). The subject of every message is found by `_route`."""
         subjects = await self.subjects()
         if subject_id is not None and not any(s.id == subject_id for s in subjects):
             raise not_found()
@@ -360,7 +391,9 @@ class TutorService:
                 if latest is not None:
                     conv_id, subject_id = latest["conversation_id"], latest["subject_id"]
                 elif subjects:
-                    subject_id = subjects[0].id
+                    # Жаңа диалог негізгі пәннен басталады; әр хабарламаның пәнін тьютор өзі анықтайды (_route).
+                    default = await rag_db.subject_id_for(self._rag) if len(subjects) > 1 else None
+                    subject_id = next((s.id for s in subjects if s.id == default), subjects[0].id)
                 else:
                     raise not_found()
             if conv_id is None:
@@ -769,7 +802,7 @@ class TutorService:
         # 0-қадам: үміткерлер. Реті: мәтінде аты аталған түйіндер → оқушы мәтінінің векторы → алдыңғы фокус пен
         # көпір → (қысқа жауапта) алдыңғы үміткерлер → біріккен вектор (§7.1) → алдыңғы фокустың алғышарттары.
         index = await self._aliases.get()
-        lexical = [m.node_id for m in index.match(search)] if index is not None else []
+        lexical, route = self._route(turn, search, index)
         meta_like = bool(_META_RE.search(text) or _META_RE.search(search))
         short = is_short_reply(text) and not lexical
         if meta_like or (short and prev_focus is not None):
@@ -1003,6 +1036,10 @@ class TutorService:
             plan.coverage = round(E.coverage(reply_text, info[plan.focal].description), 2)
         next_state = self._settle_focus(plan, info, reply_text)
         next_state["candidates"] = ordered
+        if route is not None:
+            # Фокус жаңа пәнге көшпесе (сәлемдесу, шағым), күй ескі пәнде қалады: фокус пен пән бір-біріне сай болады.
+            moved = plan.focal is not None or route["previous"] is None or route["asked"]
+            next_state["subject"] = route["subject_id"] if moved else route["previous"]
         if visual is not None or shown_visuals:
             next_state["shown_visuals"] = V.remember(shown_visuals, visual.id) if visual else shown_visuals
         since_next = V.next_since(since_visual, visual is not None)
@@ -1023,6 +1060,8 @@ class TutorService:
         if turn.lang != "kk":  # D103: kk жазбасы бұрынғыдай; ru/en-да тіл мен іздеудің қазақша сұрауы
             meta["lang"] = turn.lang
             meta["search_kk"] = search[:500]
+        if route is not None:
+            meta["subject_route"] = {k: route[k] for k in ("from", "to", "margin")}
         if visual_candidates:  # D105
             meta["visual_candidates"] = [c.id for c in visual_candidates]
             meta["visuals"] = visual_meta

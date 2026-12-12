@@ -328,7 +328,7 @@ select topic_id, paragraph_title from corpus.paragraphs where topic_id = any($1:
 """
 
 _ALIAS_PAGE_TEMPLATE = """/* tutor:alias_page */
-select a.node_id, a.alias from tutor.tutor_node_aliases a
+select a.node_id, a.alias, n.book from tutor.tutor_node_aliases a
 join tutor.tutor_nodes n on n.node_id = a.node_id and n.is_learnable{scope}
 where (a.node_id, a.alias) > ($1::bigint, $2::text)
 order by a.node_id, a.alias
